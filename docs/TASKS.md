@@ -42,6 +42,13 @@
 - [ ] Submission status transitions: auto-update status based on verdict (REVIEWED → NEEDS_REVISION if any CRITICAL issues)
 - [ ] Responsive layout
 
+## Eval Harness
+
+- [x] Phase 1 — `lib/eval/` harness (runner, metrics, formatter), `scripts/run-eval.ts` CLI (`npm run eval`), `evals/cases/` (originally 6 provisional/example cases, later expanded and human-reviewed — see below), `evals/README.md`. Measures verdict accuracy, missing-doc P/R/F1, production-validation success rate, cross-run consistency against the production `runReview()` pipeline. No DB writes, no prompt/model changes.
+- [x] Phase 1 fix pass — reclassified a mislabeled `remodel-wall-removal` missing-doc label to `PROVISIONAL_NOT_HUMAN_REVIEWED`; renamed "schema validity" → "production-validation success rate" throughout `lib/eval/`, `evals/README.md`, and tests to stop overstating raw structured-output reliability; changed insufficient-data consistency from a misleading defaulted `1`/100% to `null`/N/A (run- and case-level); added `lib/eval/__tests__/runner.test.ts`; clarified in `evals/README.md` what missing-doc P/R/F1 and consistency actually measure and that repeats are correlated observations, not independent samples; added raw counts alongside percentages in the Markdown summary.
+- [x] Added `HUMAN_REVIEWED` to `LabelStatus` (`lib/eval/types.ts`), documented it in `evals/README.md`, and accepted it in `scripts/run-eval.ts`'s case-shape validator — provenance value only, no case files relabeled.
+- [x] Decomposed the single blended cross-run consistency metric into four independent signals (`lib/eval/metrics.ts`, `lib/eval/runner.ts`, `lib/eval/format.ts`, `evals/README.md`): renamed the original `computeDelta()`-based metric to `issueLevelConsistency` (unchanged computation), and added `verdictPairwiseConsistency` (verdict-only pairwise match), `missingDocSetConsistency` (canonicalized missing-doc exact-set pairwise match), and `verdictSeverityConsistency` (per-repeat internal check of a repeat's verdict against its own issue severities under the documented production mapping in `buildSystemPrompt()`). Added `scripts/reanalyze-baseline.ts` to recompute all four metrics from an already-persisted run's JSON with no live API calls, writing a separate `<runId>.decomposed-consistency.json` artifact rather than mutating the original. No prompt/schema/DB changes.
+
 ## Backlog (V2+)
 
 - [ ] File and PDF uploads (plans, photos, specs) — AI reviews actual documents

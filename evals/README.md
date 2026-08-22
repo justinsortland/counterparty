@@ -1,0 +1,447 @@
+# Counterparty AI Review Eval Harness
+
+Phase 1: a repeatable benchmark harness for `lib/ai/reviewer.ts` (the production
+AI permit review pipeline). It measures the CURRENT production pipeline as a
+baseline. It does not yet compare against any alternative prompt or model —
+that is Phase 2 work.
+
+For the frozen v5→v8 prompt-calibration experiment history that used this
+harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
+
+## What this benchmark measures
+
+- **Verdict accuracy** — does `runReview()`'s `verdict` match a hand-authored
+  expected verdict, exactly (`LIKELY_APPROVE` / `CONDITIONAL` / `LIKELY_REJECT`)?
+- **Missing-doc precision / recall / F1** — does the `missingDocs` list match a
+  hand-authored expected list, after both are passed through the same
+  `canonicalizeMissingDocs()` production uses? **Read the caveat below before
+  trusting this number** — for the majority of expected labels (the
+  `DERIVED_FROM_PROFILE_RULES` ones) this is primarily a pipeline-plumbing
+  check, not a test of the model's document-requirement reasoning.
+- **Production-validation success rate** — what fraction of Anthropic
+  responses survive the real `validateAndNormalize()` path inside
+  `runReview()` without throwing. **This is not a raw-JSON-schema-validity
+  measure** — see the caveat below.
+- **Four decomposed consistency/semantic signals** — for N repeats of the
+  same case (same inputs, `temperature: 0`), how stable/self-consistent is
+  the model's output? These are FOUR distinct, independently-computed
+  metrics, not sub-parts of one blended number — see "Metric definitions"
+  below for exact agreement criteria per metric:
+  - **Issue-level consistency** — whole-output (verdict + issues +
+    missingDocs) structural agreement, via `computeDelta()`.
+  - **Verdict pairwise consistency** — verdict-only agreement.
+  - **Missing-doc set consistency** — canonicalized missing-doc exact-set
+    agreement.
+  - **Verdict/severity semantic consistency** — NOT pairwise; checks each
+    individual output's own internal consistency against the documented
+    production verdict/severity mapping.
+
+  See the repeated-observations caveat below before reading N repeats as N
+  independent samples.
+
+## What this benchmark does NOT measure
+
+- **Document understanding / OCR.** `runReview()` never receives file bytes or
+  document content — it only ever receives `ArtifactMeta` (`fileName`,
+  `mimeType`, `sizeBytes`, `documentLabel`). There is no OCR or vision call
+  anywhere in this codebase. This harness fabricates only that metadata for
+  its fixtures; it says nothing about how well the model would read an actual
+  site plan or structural calc PDF, because production never gives it one.
+- **Real-world code-citation accuracy.** `codeReference` values are not
+  checked against any authoritative code database.
+- **Category-level issue detection** (e.g. "did it correctly flag a Setback
+  issue"). Deferred to Phase 2 (`mustFlagCategories`).
+- **Anything beyond the fixed model/prompt currently in production.** There is
+  no prompt-v2 or model-variant comparison in this harness yet.
+- **Independent document-requirement inference, for most missing-doc cases.**
+  See "What missing-doc precision/recall/F1 actually measures" below.
+- **Raw structured-output reliability of the model's JSON.** See "What
+  production-validation success rate actually measures" below.
+
+## What missing-doc precision/recall/F1 actually measures
+
+`buildUserMessage()` in `lib/ai/reviewer.ts` does not ask the model to
+independently figure out which documents a permit type requires. It calls
+`computeCoverage()` first and hands the model an explicit, pre-computed
+"Not yet confirmed" list of required documents the applicant hasn't attached
+— the model is instructed to flag `missingDocs` only from that list, using
+the exact wording given.
+
+That means for every `DERIVED_FROM_PROFILE_RULES` case in this benchmark
+(the ones where applicability is unconditional and unambiguous), this metric
+primarily measures **whether the production pipeline correctly propagates
+already-computed document-coverage information into the model's structured
+`missingDocs` output** — not whether the model can independently reason about
+which documents a permit type needs. That's still a meaningful thing to
+check (a regression here means the model is dropping or garbling data that
+was handed to it directly), but it should not be read as "the model knows
+what documents this permit needs."
+
+Cases with a conditionally-worded required document (e.g. "Elevations (if
+exterior changes are involved)") require more actual reasoning from the
+model, because `computeCoverage()` still surfaces the doc as "not yet
+confirmed" even when its applicability is genuinely ambiguous, and the model
+must decide whether to flag it. Phase 1 does not isolate or separately
+benchmark that harder reasoning capability — the aggregate P/R/F1 number
+blends both kinds of cases together. See "Case labeling status" below for
+which specific labels fall into which bucket.
+
+## What production-validation success rate actually measures
+
+`validateAndNormalize()` in `lib/ai/reviewer.ts` does not fail closed on a
+malformed `issues` or `missingDocs` array — it silently filters out entries
+that don't match the expected shape and keeps whatever's left, as long as
+`verdict` and `summary` are present and valid. A response with a valid
+verdict/summary but a garbled `issues` array still survives
+`validateAndNormalize()` without throwing, and therefore still counts as a
+"success" here.
+
+So this metric is **not** a measure of the raw structural validity of the
+model's JSON output — it measures whether the response survived the
+production pipeline's actual accept/reject path, silent field-dropping
+included. Read it as "did production accept this response," not "was the
+raw JSON well-formed."
+
+**Deferred to Phase 2 (not built here):** a raw-vs-normalized field-loss
+metric — e.g. comparing `rawPayload.issues?.length` to the post-normalization
+`issues.length` — would separately measure how often `validateAndNormalize()`
+is silently dropping malformed entries. That's a real gap this harness
+doesn't currently cover.
+
+## Case labeling status — READ BEFORE TRUSTING ANY NUMBER
+
+Every `expected` label carries a `labelStatus` field. As of the current
+12-case set, every judgment-dependent label (every `verdict`, and every
+missing-doc label that depends on interpreting the scope of work) has been
+reviewed and carries `HUMAN_REVIEWED` — see below for what that does and
+doesn't mean:
+
+- `"PROVISIONAL_NOT_HUMAN_REVIEWED"` — a judgment call (every `verdict`, and
+  any missing-doc label that depends on interpreting the scope of work) that
+  the case author wrote by hand and has **not yet** been validated by a
+  human. No case in the current set carries this status; it remains defined
+  here for any new case added before it goes through review — treat a label
+  in this status as a placeholder until reviewed and confirmed (or
+  corrected).
+- `"DERIVED_FROM_PROFILE_RULES"` — a missing-doc label only, used **only**
+  when the label is a purely mechanical diff: the profile's
+  `requiredDocuments` (from `lib/ai/review-profiles.ts`) minus the artifacts'
+  `documentLabel` values, computed the same way `computeCoverage()` computes
+  `uncovered` in production. Two conditions both have to hold: (1) the
+  required-document string itself carries no conditional qualifier ("if
+  exterior changes are involved", etc.), AND (2) the case author didn't have
+  to interpret the free-text scope of work to decide the document applies
+  (e.g. reading a scope description to judge whether a removed wall is
+  load-bearing is a judgment call even though the profile's required-document
+  string — "Structural notes or calculations for load-bearing changes" — has
+  no literal "if" qualifier). If either condition fails, use
+  `PROVISIONAL_NOT_HUMAN_REVIEWED` instead. This status is **never** used for
+  verdicts — a verdict always requires judgment.
+- `"HUMAN_REVIEWED"` — a judgment-dependent expected label (a `verdict`, or a
+  missing-doc label that depended on interpreting the scope of work) that has
+  been manually reviewed by the repo owner against the case's synthetic
+  inputs, the selected review profile, and Counterparty's documented
+  review/verdict semantics, and confirmed (or corrected) as accurate. This is
+  the only status that represents validated ground truth rather than a
+  placeholder — it supersedes `PROVISIONAL_NOT_HUMAN_REVIEWED` for a given
+  label once that review has happened. It does not apply to
+  `DERIVED_FROM_PROFILE_RULES` labels, since those are already mechanically
+  verifiable and never require human judgment.
+
+All 12 cases in `evals/cases/` have been through this review: every
+`verdict` label, and every missing-doc label that required interpreting the
+scope of work, is `HUMAN_REVIEWED` (12 verdicts + 3 judgment-dependent
+missing-doc labels). The remaining 10 missing-doc labels are
+`DERIVED_FROM_PROFILE_RULES` by design, not because they're unreviewed — a
+purely mechanical diff doesn't need human judgment to trust. No case
+currently carries a `PROVISIONAL_NOT_HUMAN_REVIEWED` label; that status
+stays defined above for any future case added to this set.
+
+Read `HUMAN_REVIEWED` for exactly what it is and no more: the repo owner
+checked each synthetic case's inputs against the selected review profile and
+Counterparty's documented review/verdict semantics, and confirmed or
+corrected the label accordingly. **This is not professional plan-checker
+certification and it is not third-party or externally validated ground
+truth** — it's one reviewer's judgment call, against this project's own
+documented rules, applied to fabricated fixtures.
+
+The current case set is 12 hand-written examples spanning ADU, new
+construction, remodel, electrical, plumbing, zoning, grading, mechanical, and
+generic/other (accessory-structure) permit types and profiles. Coverage per
+profile is still thin (1-2 cases each), and 12 cases remains far too few to
+draw statistically meaningful conclusions about production accuracy — treat
+all reported metrics as directional/smoke-test signal, not a validated
+score.
+
+## Running the harness
+
+```
+npm run eval                              # all cases, 5 repeats each, real Anthropic API
+npm run eval -- --mock                    # MOCK_REVIEWER=true — no API cost, smoke test only
+npm run eval -- --case adu-complete-docs  # run a single case by id
+npm run eval -- --repeat 3                # override repeats per case (default 5)
+npm run eval -- --output evals/tmp        # override output directory (default evals/results)
+npm run eval -- --help
+```
+
+Requires `ANTHROPIC_API_KEY` in the environment unless `--mock` is used. No
+database connection is required or used — this harness calls
+`selectProfile()` and `runReview()` directly and never touches Prisma/DB.
+
+## Output
+
+Each run writes 3 files to `evals/results/` (or `--output`), named by a
+random `runId`:
+
+- `<runId>.json` — full machine-readable run (metadata, every case, every
+  repeat's raw `ReviewResult` or error, and all computed metrics)
+- `<runId>.md` — human-readable summary: overall metrics, confusion matrix,
+  per-case table
+- `<runId>.failures.md` — per-repeat failure detail: which metric(s) failed,
+  expected vs actual
+
+These files are run artifacts, not source — `evals/results/*.json` and
+`evals/results/*.md` are gitignored (only `.gitkeep` is committed).
+
+### Re-analyzing an already-persisted run
+
+`scripts/reanalyze-baseline.ts` recomputes the four decomposed consistency
+metrics above (plus a sanity check of the pre-existing metrics) purely from
+a run's already-persisted `<runId>.json` — no Anthropic API calls, since all
+the per-repeat data needed is already on disk. It writes a NEW, separate
+`<runId>.decomposed-consistency.json` file rather than overwriting the
+original run artifact, so a frozen/historical run's saved JSON is never
+mutated by re-analysis.
+
+```
+npx tsx scripts/reanalyze-baseline.ts                 # defaults to the frozen baseline run 8caa2f4a-85ad-41c3-9bef-8961982766b6
+npx tsx scripts/reanalyze-baseline.ts <runId>          # re-analyze a different already-persisted run
+npx tsx scripts/reanalyze-baseline.ts <runId> --output evals/tmp
+```
+
+## Repeats are correlated observations, not independent samples
+
+Every case is run `N` times (`repeatsPerCase`, default 5) at `temperature: 0`
+against the **same inputs**. These `N` repeats are repeated observations of
+the same benchmark case, not independent benchmark examples — they mostly
+measure how deterministic the model is for that exact input, not additional
+coverage. **12 cases × 5 repeats = a 12-case benchmark with 60 correlated
+observations, not a 60-case benchmark.** Any denominator you see in
+this README or in the harness output (e.g. `(correct/total)` on verdict
+accuracy, or the raw counts alongside production-validation success rate)
+counts repeats, not independent i.i.d. samples — do not read a large repeat
+count as statistical power over the underlying case diversity, which is
+still just 12 cases as of Phase 1.
+
+## Metric definitions (precise)
+
+### Verdict accuracy
+
+Exact match: `predicted.verdict === expected.verdict`. A repeat that fails
+production validation contributes a `null` prediction, tallied as `INVALID`
+in the confusion matrix (never counted as correct). See
+`lib/eval/metrics.ts` → `computeVerdictAccuracy`.
+
+### Missing-doc precision / recall / F1
+
+Both the expected list and the predicted (`ReviewResult.missingDocs`) list
+are passed through `canonicalizeMissingDocs()` — the exact function
+production uses before storing a review — against the case's
+`profile.requiredDocuments`. Comparison after canonicalization is exact
+string match (case/whitespace-insensitive), not fuzzy text matching.
+Duplicate labels collapse (set semantics).
+
+Zero-denominator cases use the standard "vacuous truth" convention:
+precision = 1 when nothing was predicted, recall = 1 when nothing was
+expected. This avoids penalizing a case that legitimately has zero missing
+docs. See `lib/eval/metrics.ts` → `computeMissingDocMetrics`.
+
+The **overall** run number is micro-averaged (all true/false positive/negative
+counts summed across every repeat of every case, then P/R/F1 computed from
+the sums) rather than averaging each case's P/R/F1 — this avoids letting
+many "nothing missing" cases (which vacuously score 1.0) drown out the signal
+from cases that actually have missing docs. Per-case `missingDocMean` in the
+JSON output is the simple (macro) average across that case's repeats, for a
+quick per-case glance only.
+
+**Read "What missing-doc precision/recall/F1 actually measures" above before
+trusting this number** — it is primarily a pipeline-plumbing check for
+`DERIVED_FROM_PROFILE_RULES` cases, not independent model reasoning.
+
+### Production-validation success rate
+
+Fraction of repeats where `runReview()` returned successfully rather than
+throwing (a thrown error inside `validateAndNormalize()` — invalid JSON,
+missing/invalid verdict, missing summary, etc.). **Read "What
+production-validation success rate actually measures" above** — this
+function silently drops malformed `issues`/`missingDocs` entries rather than
+failing, so this is not a raw JSON-schema-validity measure. See
+`lib/eval/metrics.ts` → `computeValidationSuccessRate`.
+
+### The four decomposed consistency/semantic metrics
+
+Four independently-computed signals, all derived from the same N repeats of
+a case. They deliberately do NOT agree with each other in general — e.g. a
+case can have perfect verdict pairwise consistency while scoring low on
+issue-level consistency (verdicts stable, issue wording/detection noisy), or
+vice versa. Do not average them together or treat any one as a summary of
+the others.
+
+Three of the four (issue-level, verdict pairwise, missing-doc set) share the
+same **pairwise** shape: for every pair of production-validation-successful
+repeats of the same case (`C(n,2)` pairs for `n` valid repeats), the pair
+either "agrees" or it doesn't, per that metric's own agreement criterion
+(below). The per-case score is `agreementPairs / totalPairs`. A case with
+fewer than 2 successful repeats reports `insufficientData: true` and an
+`agreementRate` of `null` (never defaulted to `0`/`1`) — there is nothing to
+compare, and null is used specifically so it can't be misread as perfect or
+total agreement. Run-level aggregates for these three are **micro-aggregated**
+(pairs and agreementPairs summed across every case first, then the rate is
+computed from the sums) — see `lib/eval/metrics.ts` → `aggregatePairwiseAgreement`
+— except issue-level consistency's run-level number, which for historical
+continuity remains the **mean of each case's own rate** (excluding
+insufficient-data cases) rather than a pairs-micro-aggregate; see below.
+
+The fourth (verdict/severity semantic consistency) is **not pairwise** — it
+checks each individual valid repeat's own internal consistency, not
+agreement between repeats.
+
+#### 1. Issue-level consistency
+
+(Formerly documented here as "cross-run consistency" — renamed for clarity
+now that three narrower metrics exist alongside it. The computation itself
+is unchanged.)
+
+Two repeats "agree" when (1) verdicts are exactly equal, AND (2)
+`computeDelta(a, b).hasChanges` is `false` — the same delta function
+`lib/ai/review-delta.ts` uses for the production revision-compare UI, reused
+as-is rather than duplicated. This is the only one of the four metrics that
+considers the FULL output (verdict + issues + missingDocs) rather than a
+single facet of it.
+
+**This is a structural agreement measure, not a semantic-equivalence
+claim.** `computeDelta` matches issues via category-family membership plus a
+significant-token-overlap heuristic (see that file's comments) — a
+"disagreement" here means "the production delta UI would show a diff between
+these two repeats," not "a human reading both would judge them meaningfully
+different." Two runs that describe the same real defect in different words,
+below the token-overlap threshold or across category families the matcher
+doesn't recognize, will be counted as inconsistent. Read every issue-level
+consistency number with that caveat.
+
+Field names: `CaseMetrics.issueLevelConsistency` (per case),
+`EvalMetrics.meanIssueLevelConsistencyAgreementRate` (run-level — the mean of
+each case's own rate, excluding insufficient-data cases; NOT a
+pairs-micro-aggregate like the other two pairwise metrics, to preserve
+historical comparability with runs recorded before this metric existed under
+its current name). See `lib/eval/metrics.ts` → `computeIssueLevelConsistency`.
+
+#### 2. Verdict pairwise consistency
+
+Two repeats "agree" iff their `verdict` values are identical — exact
+`ReviewVerdict` enum match, no fuzzy matching, and no consideration of
+`issues` or `missingDocs` at all. Narrower than issue-level consistency
+above by design: a case can be verdict-stable while its issue-level detail
+churns, and this metric isolates that.
+
+Field names: `CaseMetrics.verdictPairwiseConsistency` (per case),
+`EvalMetrics.overallVerdictPairwiseConsistency` (run-level, micro-aggregated
+— pairs and agreementPairs summed across every case, then the rate computed
+from the sums). See `lib/eval/metrics.ts` → `computeVerdictPairwiseConsistency`.
+
+#### 3. Missing-doc set consistency
+
+Each repeat's `missingDocs` list is canonicalized with the SAME
+`canonicalizeMissingDocs()` used by the missing-doc P/R/F1 metric above and
+by production itself, against the case's `profile.requiredDocuments`. Two
+repeats "agree" iff their canonicalized missing-doc SETS are exactly equal
+(same elements, order-independent) — no partial credit for an overlapping
+but non-identical set.
+
+Field names: `CaseMetrics.missingDocSetConsistency` (per case),
+`EvalMetrics.overallMissingDocSetConsistency` (run-level, micro-aggregated).
+See `lib/eval/metrics.ts` → `computeMissingDocSetConsistency`.
+
+#### 4. Verdict/severity semantic consistency
+
+NOT pairwise. For each individual valid repeat, this checks whether that
+repeat's OWN issue severities logically imply a different verdict than the
+one it actually returned, under the production verdict/severity mapping
+documented in `buildSystemPrompt()`'s "Verdict logic (apply strictly)"
+section (`lib/ai/reviewer.ts`). As of prompt `v5` (verify against the live
+prompt text if this ever needs re-deriving — the mapping is not enforced by
+this harness, only checked against it):
+
+- any `CRITICAL` severity issue &nbsp;→ verdict must be `LIKELY_REJECT`
+- else any `MAJOR` severity issue &nbsp;→ verdict must be `CONDITIONAL`
+- else (no `MAJOR`/`CRITICAL`) &nbsp;→ verdict must be `LIKELY_APPROVE`
+
+A repeat is "consistent" when its returned verdict matches what this mapping
+implies from its own issues. This catches a specific, narrow failure mode:
+the model emitting a `CRITICAL` issue but not escalating the verdict to
+`LIKELY_REJECT` (or the analogous `MAJOR`/`CONDITIONAL` case) — an internal
+self-contradiction within a single output, independent of whether that
+output agrees with any other repeat or with the case's expected label.
+
+**This mapping must be re-derived from `buildSystemPrompt()` if the prompt's
+documented severity semantics ever change** — this harness does not read the
+mapping from the prompt at runtime; `impliedVerdictFromSeverities()` in
+`lib/eval/metrics.ts` hard-codes it as of the time it was written.
+
+Field names: `CaseMetrics.verdictSeverityConsistency` (per case — includes a
+`failures` array of `{ repeatIndex, verdict, impliedVerdict }` for every
+internally-inconsistent repeat), `EvalMetrics.overallVerdictSeverityConsistency`
+(run-level, summed total/consistentCount across all cases). Per-repeat
+failures are also surfaced in the `.failures.md` output via
+`formatFailures()`. See `lib/eval/metrics.ts` →
+`computeVerdictSeverityConsistency` / `impliedVerdictFromSeverities`.
+
+## Reusing this harness for a future baseline comparison
+
+Every run's metadata (`RunMetadata` in `lib/eval/types.ts`) captures: model id
+(`REVIEW_MODEL`), prompt version (`PROMPT_VERSION`), whether it ran mocked,
+the git commit SHA, and a timestamp. To compare a future change (prompt
+edit, model swap) against this baseline:
+
+1. Run `npm run eval` on `main` at a known commit and keep that run's JSON.
+2. Make the change, commit it, run `npm run eval` again from the same
+   `evals/cases/` fixture set (do not edit the cases between runs, or the
+   comparison is invalid).
+3. Diff the two runs' `metrics` blocks. Because both runs share the same
+   cases and the same repeat count, per-case and overall deltas are directly
+   comparable.
+
+Phase 1 does not build this diff tooling or a regression-check CLI mode —
+that's explicitly deferred to Phase 2, along with `mustFlagCategories`
+issue-category detection, a dashboard, and prompt-v2/model-variant
+comparison support.
+
+## Limitations
+
+- Small case count (12 cases as of Phase 1, within the original 10-15
+  target, but still only 1-2 cases per profile — not statistically
+  rigorous). Repeats per case do not add case diversity — see "Repeats are
+  correlated observations, not independent samples" above.
+- All judgment-dependent labels (verdicts, and missing-doc labels requiring
+  scope-of-work interpretation) are `HUMAN_REVIEWED`, not third-party or
+  professionally certified — see "Case labeling status" above for exactly
+  what that review process does and doesn't establish.
+- Cases run sequentially, not concurrently — a full run against the live API
+  takes noticeably longer than `--mock` (5 repeats x N cases x live API
+  latency). Concurrency is explicitly deferred to Phase 2.
+- Issue-level consistency is a structural (delta-based), not semantic,
+  measure — see above. Verdict pairwise and missing-doc set consistency are
+  exact-match measures with no fuzzy tolerance at all — they are stricter,
+  not looser, than issue-level consistency, on the one facet each considers.
+- Verdict/severity semantic consistency checks a hard-coded snapshot of the
+  production verdict/severity mapping, not the live prompt — it will report
+  false "inconsistencies" if the prompt's documented severity semantics
+  change without `impliedVerdictFromSeverities()` in `lib/eval/metrics.ts`
+  being updated to match.
+- Missing-doc P/R/F1 mostly measures pipeline propagation of already-computed
+  coverage data, not independent model reasoning about document requirements
+  — see "What missing-doc precision/recall/F1 actually measures" above.
+- Production-validation success rate does not detect silent field-loss inside
+  `validateAndNormalize()` (malformed `issues`/`missingDocs` entries are
+  dropped, not treated as failures) — a raw-vs-normalized field-loss metric
+  is deferred to Phase 2, not built here.

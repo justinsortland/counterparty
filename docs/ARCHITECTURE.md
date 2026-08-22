@@ -58,6 +58,9 @@ Ownership enforcement in V1 is at the application layer: every Prisma query filt
 | `/lib/actions/review.ts` | Server action: trigger AI review, parse, store |
 | `/lib/ai/reviewer.ts` | Claude API call + structured output parsing |
 | `/components/nav-links.tsx` | Sidebar nav (Dashboard, Submissions) |
+| `/lib/eval/` | Eval harness: runs `runReview()` against `evals/cases/` fixtures, computes accuracy/consistency metrics |
+| `/scripts/run-eval.ts` | Eval harness CLI (`npm run eval`) |
+| `/evals/` | Benchmark case fixtures (`cases/`), run output (`results/`, gitignored), harness docs (`README.md`) |
 
 ## Data Model
 
@@ -137,6 +140,20 @@ IssueSeverity     CRITICAL | MAJOR | MINOR
 - Parse AI JSON response in `lib/ai/reviewer.ts`
 - If parsing fails: surface a user-facing error, do not create a broken review
 - No retry logic in V1 — if it fails, user can re-request
+
+### Eval Harness (Phase 1)
+- `lib/eval/` runs the production `runReview()` + `selectProfile()` pipeline
+  directly against a small, committed set of synthetic benchmark cases in
+  `evals/cases/`, with no DB writes and no auth/workspace involvement.
+- Measures: verdict exact-match accuracy + confusion matrix, missing-doc
+  precision/recall/F1 (via the same `canonicalizeMissingDocs()` production
+  uses), production-validation success rate (does output pass the real
+  `validateAndNormalize()`), and cross-run consistency across repeats of the
+  same case (built on `computeDelta()`, reused from the revision-compare
+  feature rather than duplicated).
+- Run via `npm run eval` (`scripts/run-eval.ts`); `--mock` uses the existing
+  `MOCK_REVIEWER` flag for a zero-cost smoke test. Output is JSON + Markdown
+  written to `evals/results/` (gitignored — run artifacts, not source).
 
 ## V1 Design Decisions
 
