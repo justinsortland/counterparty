@@ -1,44 +1,56 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { Prisma } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
-// persistReviewResult() calls db.review.count(), db.$transaction(), and
-// (inside the transaction callback) tx.review.create() / tx.submission.update().
-// We mock the "@/lib/db" module's `db` export so no real Prisma client /
-// database is touched, following the same convention as
-// lib/jobs/__tests__/review-jobs.test.ts.
+// persistReviewResult()/persistReviewResultAndCompleteJob() both go through a
+// shared internal core that calls db.$transaction() with a callback that, in
+// turn, calls tx.review.count(), tx.review.create(), tx.submission.update()
+// and (job-completion path only) tx.reviewJob.update(). We mock the "@/lib/db"
+// module's `db` export so no real Prisma client / database is touched,
+// following the same convention as lib/jobs/__tests__/review-jobs.test.ts.
 // ---------------------------------------------------------------------------
 
-const { mockCount, mockTransaction, mockReviewCreate, mockSubmissionUpdate } = vi.hoisted(() => ({
-  mockCount: vi.fn(),
+const { mockTransaction, mockCount, mockReviewCreate, mockSubmissionUpdate, mockReviewJobUpdate } = vi.hoisted(() => ({
   mockTransaction: vi.fn(),
+  mockCount: vi.fn(),
   mockReviewCreate: vi.fn(),
   mockSubmissionUpdate: vi.fn(),
+  mockReviewJobUpdate: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
   db: {
-    review: { count: mockCount },
     $transaction: mockTransaction,
   },
 }));
 
-const { persistReviewResult } = await import("../persist-review");
+const { persistReviewResult, persistReviewResultAndCompleteJob } = await import("../persist-review");
 import type { ReviewResult, ArtifactMeta } from "@/lib/ai/reviewer";
 
+function makeTx() {
+  return {
+    review: { count: mockCount, create: mockReviewCreate },
+    submission: { update: mockSubmissionUpdate },
+    reviewJob: { update: mockReviewJobUpdate },
+  };
+}
+
 beforeEach(() => {
-  mockCount.mockReset();
   mockTransaction.mockReset();
+  mockCount.mockReset();
   mockReviewCreate.mockReset();
   mockSubmissionUpdate.mockReset();
+  mockReviewJobUpdate.mockReset();
+
+  mockCount.mockResolvedValue(0);
 
   // $transaction invokes the callback with a tx client exposing the same
   // shape as `db`, matching how requestReview() previously used it directly.
-  mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
-    await callback({
-      review: { create: mockReviewCreate },
-      submission: { update: mockSubmissionUpdate },
-    });
-  });
+  mockTransaction.mockImplementation(
+    async (callback: (tx: unknown) => Promise<void>) => {
+      await callback(makeTx());
+    }
+  );
 });
 
 const ARTIFACTS: ArtifactMeta[] = [
@@ -66,8 +78,15 @@ function resultWith(overrides: Partial<ReviewResult> = {}): ReviewResult {
   };
 }
 
+function p2034(): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError("Transaction failed due to a write conflict", {
+    code: "P2034",
+    clientVersion: "test",
+  });
+}
+
 describe("persistReviewResult — revision number", () => {
-  it("computes revisionNumber as db.review.count(...) + 1, scoped to the given submissionId", async () => {
+  it("computes revisionNumber as tx.review.count(...) + 1, scoped to the given submissionId, inside the transaction", async () => {
     mockCount.mockResolvedValue(2);
 
     await persistReviewResult({
@@ -85,16 +104,28 @@ describe("persistReviewResult — revision number", () => {
     );
   });
 
-  it("calls db.review.count() before db.$transaction()", async () => {
-    mockCount.mockResolvedValue(0);
+  it("uses SERIALIZABLE isolation for the transaction", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith(),
+    });
+
+    expect(mockTransaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
+  });
+
+  it("calls tx.review.count() before tx.review.create(), inside the same transaction callback", async () => {
     const callOrder: string[] = [];
     mockCount.mockImplementation(async () => {
       callOrder.push("count");
       return 0;
     });
-    mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
-      callOrder.push("transaction");
-      await callback({ review: { create: mockReviewCreate }, submission: { update: mockSubmissionUpdate } });
+    mockReviewCreate.mockImplementation(async () => {
+      callOrder.push("create");
     });
 
     await persistReviewResult({
@@ -104,14 +135,13 @@ describe("persistReviewResult — revision number", () => {
       result: resultWith(),
     });
 
-    expect(callOrder).toEqual(["count", "transaction"]);
+    expect(callOrder).toEqual(["count", "create"]);
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("persistReviewResult — Review snapshot + provenance fields", () => {
   it("creates a Review with the snapshot fields taken from the submission and provenance from the result", async () => {
-    mockCount.mockResolvedValue(0);
-
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -145,8 +175,6 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
   });
 
   it("creates nested ReviewIssues matching the result's issues", async () => {
-    mockCount.mockResolvedValue(0);
-
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -172,8 +200,6 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
   });
 
   it("defaults a null documentLabel to null in the serialized snapshotArtifacts entry", async () => {
-    mockCount.mockResolvedValue(0);
-
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -198,8 +224,6 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
 
 describe("persistReviewResult — status derivation", () => {
   it("sets the submission status to NEEDS_REVISION when any issue is CRITICAL", async () => {
-    mockCount.mockResolvedValue(0);
-
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -218,8 +242,6 @@ describe("persistReviewResult — status derivation", () => {
   });
 
   it("sets the submission status to REVIEWED when no issue is CRITICAL", async () => {
-    mockCount.mockResolvedValue(0);
-
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -238,8 +260,6 @@ describe("persistReviewResult — status derivation", () => {
   });
 
   it("sets the submission status to REVIEWED when there are no issues at all", async () => {
-    mockCount.mockResolvedValue(0);
-
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -251,5 +271,110 @@ describe("persistReviewResult — status derivation", () => {
       where: { id: "sub-1" },
       data: { status: "REVIEWED" },
     });
+  });
+
+  it("does not touch reviewJob when using persistReviewResult (non-job path)", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith(),
+    });
+
+    expect(mockReviewJobUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("persistReviewResultAndCompleteJob — atomic job completion", () => {
+  it("marks the ReviewJob SUCCEEDED inside the same transaction as the Review/Submission writes", async () => {
+    const callOrder: string[] = [];
+    mockReviewCreate.mockImplementation(async () => {
+      callOrder.push("review.create");
+    });
+    mockSubmissionUpdate.mockImplementation(async () => {
+      callOrder.push("submission.update");
+    });
+    mockReviewJobUpdate.mockImplementation(async () => {
+      callOrder.push("reviewJob.update");
+    });
+
+    await persistReviewResultAndCompleteJob(
+      {
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        result: resultWith(),
+      },
+      "job-1"
+    );
+
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(["review.create", "submission.update", "reviewJob.update"]);
+    expect(mockReviewJobUpdate).toHaveBeenCalledWith({
+      where: { id: "job-1" },
+      data: {
+        status: "SUCCEEDED",
+        completedAt: expect.any(Date),
+        lockedAt: null,
+        lockedBy: null,
+        lastError: null,
+      },
+    });
+  });
+});
+
+describe("SERIALIZABLE conflict retry (P2034)", () => {
+  it("retries the transaction on a P2034 error and succeeds on the second attempt", async () => {
+    let call = 0;
+    mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
+      call++;
+      if (call === 1) throw p2034();
+      await callback(makeTx());
+    });
+
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith(),
+    });
+
+    expect(mockTransaction).toHaveBeenCalledTimes(2);
+    expect(mockReviewCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rethrows after 3 total attempts all failing with P2034", async () => {
+    mockTransaction.mockImplementation(async () => {
+      throw p2034();
+    });
+
+    await expect(
+      persistReviewResult({
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        result: resultWith(),
+      })
+    ).rejects.toMatchObject({ code: "P2034" });
+
+    expect(mockTransaction).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry a non-P2034 error — propagates immediately on first occurrence", async () => {
+    const otherError = new Error("some other database error");
+    mockTransaction.mockImplementation(async () => {
+      throw otherError;
+    });
+
+    await expect(
+      persistReviewResult({
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        result: resultWith(),
+      })
+    ).rejects.toBe(otherError);
+
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
   });
 });

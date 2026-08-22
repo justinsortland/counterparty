@@ -1,0 +1,84 @@
+import { db } from "@/lib/db";
+import { APIError } from "@anthropic-ai/sdk";
+import type { ReviewJob } from "@prisma/client";
+import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer";
+import { selectProfile } from "@/lib/ai/review-profiles";
+import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
+import { failReviewJob } from "@/lib/jobs/review-jobs";
+
+type ErrorClassification = { retryable: boolean; message: string };
+
+// Classifies an error surfaced from runReview() (the Anthropic call plus
+// response parsing/validation) or from persistReviewResultAndCompleteJob()
+// (the atomic persistence write) into a retryable/non-retryable job outcome.
+//
+// Bias toward retryable for anything ambiguous or unclassified: rate
+// limiting (429), connection/timeout errors, 5xx server errors, ambiguous
+// 4xx errors, model-output parse/schema failures, and exhausted P2034
+// persistence retries are all treated as retryable here. A genuinely
+// permanent failure safely exhausts to DEAD_LETTER via failReviewJob's
+// attempts-remaining check once maxAttempts is reached — that's a safe,
+// bounded outcome, not silent data loss or an infinite loop.
+function classifyError(error: unknown): ErrorClassification {
+  if (error instanceof APIError) {
+    return { retryable: true, message: error.message };
+  }
+
+  if (error instanceof ReviewParseError) {
+    return { retryable: true, message: error.message };
+  }
+
+  if (error instanceof Error) {
+    return { retryable: true, message: error.message };
+  }
+
+  return { retryable: true, message: String(error) };
+}
+
+// Represents ONE execution attempt for ONE already-claimed ReviewJob.
+// Claiming the job (via claimNextReviewJob()) is the caller's responsibility
+// — this function assumes `job` is already RUNNING and owned by the caller.
+export async function processReviewJob(job: ReviewJob): Promise<void> {
+  const submission = await db.submission.findUnique({
+    where: { id: job.submissionId },
+    select: {
+      id: true,
+      workspaceId: true,
+      title: true,
+      address: true,
+      jurisdiction: true,
+      permitType: true,
+      projectType: true,
+      scopeOfWork: true,
+      reviewContext: true,
+      artifacts: {
+        orderBy: { createdAt: "asc" },
+        select: { fileName: true, mimeType: true, sizeBytes: true, documentLabel: true },
+      },
+    },
+  });
+
+  if (!submission) {
+    await failReviewJob(job, `Submission ${job.submissionId} not found`, false);
+    return;
+  }
+
+  try {
+    const profile = selectProfile(submission.permitType, submission.projectType);
+    const input = buildReviewInput(submission, profile);
+    const result = await runReview(input);
+
+    await persistReviewResultAndCompleteJob(
+      {
+        workspaceId: submission.workspaceId,
+        submissionId: submission.id,
+        submission,
+        result,
+      },
+      job.id
+    );
+  } catch (error) {
+    const { retryable, message } = classifyError(error);
+    await failReviewJob(job, message, retryable);
+  }
+}

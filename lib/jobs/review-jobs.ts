@@ -59,3 +59,53 @@ export async function claimNextReviewJob(
 
   return rows[0] ?? null;
 }
+
+const BASE_BACKOFF_SECONDS = 30;
+const MAX_BACKOFF_SECONDS = 15 * 60;
+
+// Deterministic exponential backoff for the Nth retry (N = job.attempts,
+// already incremented by claimNextReviewJob() at claim time): 30s * 2^(N-1),
+// capped at 15 minutes.
+function computeBackoffAvailableAt(attempts: number): Date {
+  const backoffSeconds = Math.min(
+    BASE_BACKOFF_SECONDS * 2 ** (attempts - 1),
+    MAX_BACKOFF_SECONDS
+  );
+  return new Date(Date.now() + backoffSeconds * 1000);
+}
+
+// Transitions an already-claimed ReviewJob out of RUNNING after a failed
+// execution attempt. `job` must be the row returned by claimNextReviewJob()
+// (or at least its id/attempts/maxAttempts) — attempts has ALREADY been
+// incremented at claim time, so this function only reads it, it never
+// increments it again.
+export async function failReviewJob(
+  job: Pick<ReviewJob, "id" | "attempts" | "maxAttempts">,
+  errorMessage: string,
+  retryable: boolean
+): Promise<ReviewJob> {
+  if (retryable && job.attempts < job.maxAttempts) {
+    return db.reviewJob.update({
+      where: { id: job.id },
+      data: {
+        status: "QUEUED",
+        lastError: errorMessage,
+        lockedAt: null,
+        lockedBy: null,
+        startedAt: null,
+        availableAt: computeBackoffAvailableAt(job.attempts),
+      },
+    });
+  }
+
+  return db.reviewJob.update({
+    where: { id: job.id },
+    data: {
+      status: retryable ? "DEAD_LETTER" : "FAILED",
+      lastError: errorMessage,
+      completedAt: new Date(),
+      lockedAt: null,
+      lockedBy: null,
+    },
+  });
+}
