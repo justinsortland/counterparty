@@ -48,7 +48,6 @@ function reviewResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
     summary: "Looks mostly fine.",
     missingDocs: [],
     issues: [],
-    reviewChecks: [],
     rawPayload: {},
     ...overrides,
   };

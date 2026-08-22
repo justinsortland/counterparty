@@ -54,7 +54,6 @@ function reviewResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
     // inconsistent combination should override `issues` or `verdict`
     // explicitly.
     issues: [{ severity: "MAJOR", category: "Structural", description: "Fixture issue.", codeReference: null }],
-    reviewChecks: [],
     rawPayload: {},
     ...overrides,
   };
