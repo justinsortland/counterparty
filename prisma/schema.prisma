@@ -57,6 +57,14 @@ enum IssueSeverity {
   MINOR
 }
 
+enum ReviewJobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  DEAD_LETTER
+}
+
 // ---------------------------------------------------------------------------
 // Workspace + User + Membership
 // ---------------------------------------------------------------------------
@@ -120,9 +128,10 @@ model Submission {
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id])
-  reviews   Review[]
-  artifacts Artifact[]
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id])
+  reviews    Review[]
+  artifacts  Artifact[]
+  reviewJobs ReviewJob[]
 
   @@index([workspaceId])
   @@index([workspaceId, status])
@@ -173,9 +182,9 @@ model Review {
 }
 
 model Artifact {
-  id           String   @id @default(cuid())
-  workspaceId  String
-  submissionId String
+  id            String   @id @default(cuid())
+  workspaceId   String
+  submissionId  String
   fileName      String
   mimeType      String
   sizeBytes     Int
@@ -226,4 +235,31 @@ model SubmissionTemplate {
 
   @@index([workspaceId])
   @@map("submission_templates")
+}
+
+// ---------------------------------------------------------------------------
+// Review Jobs — async job queue
+// ---------------------------------------------------------------------------
+
+model ReviewJob {
+  id             String          @id @default(cuid())
+  submissionId   String
+  status         ReviewJobStatus @default(QUEUED)
+  attempts       Int             @default(0)
+  maxAttempts    Int             @default(3)
+  availableAt    DateTime        @default(now())
+  lockedAt       DateTime?
+  lockedBy       String?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  lastError      String?
+  idempotencyKey String          @unique
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  submission Submission @relation(fields: [submissionId], references: [id])
+
+  @@index([status, availableAt])
+  @@index([submissionId])
+  @@map("review_jobs")
 }
