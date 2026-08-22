@@ -327,6 +327,17 @@ each case. It drove four rounds of prompt calibration on
 76.7% on this benchmark. See `evals/README.md` for full metric definitions
 and `evals/EXPERIMENTS.md` for the complete v5→v8 experiment history.
 
+That frozen experiment history ends at `v8`. Production has since moved to
+`v7r`: a reviewed reconstruction of the best-evidenced v7-lineage severity
+calibration, not a byte-identical replay of the historical `v7` eval run.
+`v7r` removes the `reviewChecks` field from the active output contract —
+`reviewChecks` was v8's experimental endpoint and remains fully preserved in
+git history and in `evals/EXPERIMENTS.md`, but it is not part of the current
+production response. Current production behavior always reflects
+`PROMPT_VERSION` in `lib/ai/reviewer.ts`, not the version named in the
+frozen experiment table above. No further prompt-version experimentation is
+planned.
+
 ## Compare and Delta Engine
 
 `lib/ai/review-delta.ts` exports `computeDelta(latest, previous)` which takes two review snapshots (issues and missingDocs) and returns a `ReviewDelta`:
