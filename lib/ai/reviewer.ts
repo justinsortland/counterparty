@@ -48,6 +48,45 @@ export type ReviewResult = {
   rawPayload: object;
 };
 
+// Plain-data shape of the submission fields needed to build a ReviewInput —
+// deliberately not the Prisma `Submission` model type, so this file stays
+// DB-free.
+export type ReviewInputSubmission = {
+  title: string;
+  address: string;
+  jurisdiction: string;
+  permitType: PermitType;
+  projectType: ProjectType;
+  scopeOfWork: string;
+  reviewContext: string | null;
+  artifacts: ArtifactMeta[];
+};
+
+// ---------------------------------------------------------------------------
+// Input builder
+// ---------------------------------------------------------------------------
+
+// Pure, DB-free mapping from loaded submission data + a selected profile to
+// the ReviewInput runReview() expects. Extracted from the inline object
+// literal previously built in requestReview() — same field mapping, same
+// defaults, no derivation logic changed.
+export function buildReviewInput(
+  submission: ReviewInputSubmission,
+  profile: ReviewProfile
+): ReviewInput {
+  return {
+    title: submission.title,
+    address: submission.address,
+    jurisdiction: submission.jurisdiction,
+    permitType: submission.permitType,
+    projectType: submission.projectType,
+    scopeOfWork: submission.scopeOfWork,
+    reviewContext: submission.reviewContext,
+    artifacts: submission.artifacts,
+    profile,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Label maps (used in prompt — not for display)
 // ---------------------------------------------------------------------------

@@ -4,9 +4,9 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
-import { runReview, REVIEW_MODEL, PROMPT_VERSION } from "@/lib/ai/reviewer";
+import { runReview, REVIEW_MODEL, buildReviewInput } from "@/lib/ai/reviewer";
 import { selectProfile } from "@/lib/ai/review-profiles";
-import type { SubmissionStatus } from "@prisma/client";
+import { persistReviewResult } from "@/lib/reviews/persist-review";
 
 export async function requestReview(formData: FormData): Promise<void> {
   console.log("[review] ── entry");
@@ -54,84 +54,26 @@ export async function requestReview(formData: FormData): Promise<void> {
     console.log("[review] submission found:", !!submission);
     if (!submission) throw new Error("Submission not found");
 
-    // ── Revision number
-    const existingCount = await db.review.count({ where: { submissionId: rawId } });
-    const revisionNumber = existingCount + 1;
-    console.log("[review] revisionNumber:", revisionNumber);
-
     // ── Profile
     const profile = selectProfile(submission.permitType, submission.projectType);
     console.log("[review] profile:", profile.id);
 
     // ── AI call
     console.log("[review] calling runReview — model:", REVIEW_MODEL);
-    const result = await runReview({
-      title: submission.title,
-      address: submission.address,
-      jurisdiction: submission.jurisdiction,
-      permitType: submission.permitType,
-      projectType: submission.projectType,
-      scopeOfWork: submission.scopeOfWork,
-      reviewContext: submission.reviewContext,
-      artifacts: submission.artifacts,
-      profile,
-    });
+    const result = await runReview(buildReviewInput(submission, profile));
     console.log(
       "[review] runReview complete — verdict:", result.verdict,
       "issues:", result.issues.length,
       "missingDocs:", result.missingDocs.length
     );
 
-    // ── Status
-    const hasCritical = result.issues.some((i) => i.severity === "CRITICAL");
-    const newStatus: SubmissionStatus = hasCritical ? "NEEDS_REVISION" : "REVIEWED";
-    console.log("[review] newStatus:", newStatus);
-
-    // ── Transaction
-    console.log("[review] starting transaction");
-    await db.$transaction(async (tx) => {
-      await tx.review.create({
-        data: {
-          workspaceId,
-          submissionId: rawId,
-          revisionNumber,
-          snapshotTitle: submission.title,
-          snapshotScopeOfWork: submission.scopeOfWork,
-          snapshotJurisdiction: submission.jurisdiction,
-          snapshotPermitType: submission.permitType,
-          snapshotProjectType: submission.projectType,
-          snapshotReviewContext: submission.reviewContext,
-          snapshotArtifacts: submission.artifacts.map((a) =>
-            JSON.stringify({
-              fileName: a.fileName,
-              mimeType: a.mimeType,
-              sizeBytes: a.sizeBytes,
-              documentLabel: a.documentLabel ?? null,
-            })
-          ),
-          modelVersion: REVIEW_MODEL,
-          promptVersion: PROMPT_VERSION,
-          rawPayload: result.rawPayload,
-          verdict: result.verdict,
-          summary: result.summary,
-          missingDocs: result.missingDocs,
-          issues: {
-            create: result.issues.map((issue) => ({
-              severity: issue.severity,
-              category: issue.category,
-              description: issue.description,
-              codeReference: issue.codeReference,
-            })),
-          },
-        },
-      });
-
-      await tx.submission.update({
-        where: { id: rawId },
-        data: { status: newStatus },
-      });
+    // ── Persist
+    await persistReviewResult({
+      workspaceId,
+      submissionId: rawId,
+      submission,
+      result,
     });
-    console.log("[review] transaction complete");
 
   } catch (err) {
     console.error("[review] ── ERROR ──");

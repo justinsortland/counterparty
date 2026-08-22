@@ -3,10 +3,11 @@ import {
   PROMPT_VERSION,
   buildSystemPrompt,
   buildUserMessage,
+  buildReviewInput,
   validateAndNormalize,
   ReviewParseError,
 } from "../reviewer";
-import type { ReviewInput } from "../reviewer";
+import type { ReviewInput, ReviewInputSubmission } from "../reviewer";
 import type { ReviewProfile } from "../review-profiles";
 
 // ---------------------------------------------------------------------------
@@ -496,5 +497,64 @@ describe("validateAndNormalize — issues-only contract", () => {
         codeReference: "IRC R310.1",
       },
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildReviewInput — pure mapping from loaded submission data + profile to
+// ReviewInput. Extracted from requestReview()'s inline object literal.
+// ---------------------------------------------------------------------------
+
+describe("buildReviewInput", () => {
+  const submission: ReviewInputSubmission = {
+    title: "New single-family home",
+    address: "123 Main St",
+    jurisdiction: "Example County",
+    permitType: "BUILDING",
+    projectType: "NEW_CONSTRUCTION",
+    scopeOfWork: "Construct a new single-family residence.",
+    reviewContext: "Applicant confirmed no HOA restrictions.",
+    artifacts: [
+      {
+        fileName: "site-plan.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 250_000,
+        documentLabel: "Site plan",
+      },
+    ],
+  };
+
+  const profile: ReviewProfile = {
+    id: "building-new-construction",
+    displayName: "New Construction Building Permit",
+    reviewerGuidance: "Verify full plan set completeness.",
+    requiredDocuments: [],
+    focusAreas: ["Plan completeness"],
+  };
+
+  it("maps every submission field onto the matching ReviewInput field and attaches the given profile", () => {
+    const result = buildReviewInput(submission, profile);
+
+    expect(result).toEqual<ReviewInput>({
+      title: submission.title,
+      address: submission.address,
+      jurisdiction: submission.jurisdiction,
+      permitType: submission.permitType,
+      projectType: submission.projectType,
+      scopeOfWork: submission.scopeOfWork,
+      reviewContext: submission.reviewContext,
+      artifacts: submission.artifacts,
+      profile,
+    });
+  });
+
+  it("passes a null reviewContext through unchanged rather than defaulting it", () => {
+    const result = buildReviewInput({ ...submission, reviewContext: null }, profile);
+    expect(result.reviewContext).toBeNull();
+  });
+
+  it("passes an empty artifacts array through unchanged", () => {
+    const result = buildReviewInput({ ...submission, artifacts: [] }, profile);
+    expect(result.artifacts).toEqual([]);
   });
 });
