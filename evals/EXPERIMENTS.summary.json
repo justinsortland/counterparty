@@ -1,0 +1,72 @@
+[
+  {
+    "runId": "8caa2f4a-85ad-41c3-9bef-8961982766b6",
+    "promptVersion": "v5",
+    "model": "claude-sonnet-4-6",
+    "caseCount": 12,
+    "repeatCount": 5,
+    "verdictAccuracy": 0.5666666666666667,
+    "productionValidationSuccess": 1.0,
+    "missingDocF1": 1.0,
+    "verdictPairwiseConsistency": 0.9666666666666667,
+    "missingDocSetConsistency": 1.0,
+    "verdictSeverityConsistency": 0.9833333333333333,
+    "intervention": "Baseline — no intervention; exposed systematic over-severity"
+  },
+  {
+    "runId": "215732fc-c74e-4dbb-a85d-33729c8ee05c",
+    "promptVersion": "v6",
+    "model": "claude-sonnet-4-6",
+    "caseCount": 12,
+    "repeatCount": 5,
+    "verdictAccuracy": 0.75,
+    "productionValidationSuccess": 1.0,
+    "missingDocF1": 1.0,
+    "verdictPairwiseConsistency": 1.0,
+    "missingDocSetConsistency": 1.0,
+    "verdictSeverityConsistency": 1.0,
+    "intervention": "Fixed missing-document severity inflation (genuinely-absent required docs: MAJOR not CRITICAL)"
+  },
+  {
+    "runId": "fe0707da-08a8-488d-8ca7-a2dfa0f6350e",
+    "promptVersion": "v7",
+    "model": "claude-sonnet-4-6",
+    "caseCount": 12,
+    "repeatCount": 5,
+    "verdictAccuracy": 0.75,
+    "productionValidationSuccess": 1.0,
+    "missingDocF1": 1.0,
+    "verdictPairwiseConsistency": 1.0,
+    "missingDocSetConsistency": 1.0,
+    "verdictSeverityConsistency": 1.0,
+    "intervention": "Targeted unsupported-hypothetical-condition escalation; reduced issue counts, no verdict-level gain"
+  },
+  {
+    "runId": "4a035512-9d69-4625-817b-0f9c46c85dae",
+    "promptVersion": "v8",
+    "model": "claude-sonnet-4-6",
+    "caseCount": 12,
+    "repeatCount": 5,
+    "verdictAccuracy": 0.7,
+    "productionValidationSuccess": 0.8166666666666667,
+    "missingDocF1": 1.0,
+    "verdictPairwiseConsistency": 0.9375,
+    "missingDocSetConsistency": 1.0,
+    "verdictSeverityConsistency": 1.0,
+    "intervention": "CONFOUNDED — reviewChecks field added but max_tokens left at 2048, causing truncation; do not cite as v8 result"
+  },
+  {
+    "runId": "e7bc25d1-4788-48d6-8050-89ca8a246569",
+    "promptVersion": "v8",
+    "model": "claude-sonnet-4-6",
+    "caseCount": 12,
+    "repeatCount": 5,
+    "verdictAccuracy": 0.7666666666666667,
+    "productionValidationSuccess": 1.0,
+    "missingDocF1": 1.0,
+    "verdictPairwiseConsistency": 0.9666666666666667,
+    "missingDocSetConsistency": 1.0,
+    "verdictSeverityConsistency": 1.0,
+    "intervention": "Clean rerun after raising max_tokens to 4096; introduced reviewChecks field to separate confirmed issues from unconfirmed checks"
+  }
+]

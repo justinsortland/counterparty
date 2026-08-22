@@ -113,7 +113,7 @@ snapshotArtifacts     String[]  (each element is a JSON-serialized artifact obje
                                  { fileName, mimeType, sizeBytes, documentLabel })
 
 modelVersion   String        (e.g. "claude-sonnet-4-6")
-promptVersion  String        (e.g. "v5"; bumped when the prompt changes)
+promptVersion  String        (see PROMPT_VERSION in lib/ai/reviewer.ts for the current value; bumped when the prompt changes)
 rawPayload     Json          (verbatim AI response for auditability and debugging)
 
 verdict        ReviewVerdict
@@ -265,7 +265,7 @@ The output is passed to the prompt builder so the AI knows exactly what document
 
 ```
 model:       REVIEW_MODEL env var (defaults to "claude-sonnet-4-6")
-max_tokens:  2048
+max_tokens:  4096
 temperature: 0
 ```
 
@@ -312,6 +312,20 @@ No intermediate status (such as a pending state) exists. The submission moves di
 ### 10. Mock reviewer mode
 
 Setting `MOCK_REVIEWER=true` in the environment causes `runReview()` to return a hardcoded `LIKELY_REJECT` result with two issues and two missing documents, bypassing the Anthropic API entirely. This is useful for local development and demo recordings where review latency or API cost matters.
+
+## Eval Harness
+
+`lib/eval/` is a repeatable benchmark harness that runs the production
+`selectProfile()` + `runReview()` pipeline directly (no DB writes, no
+auth/workspace involvement) against a fixed set of 12 hand-authored,
+human-reviewed synthetic cases in `evals/cases/`, covering all 9 review
+profiles. Run via `npm run eval` (`scripts/run-eval.ts`); it measures verdict
+accuracy, missing-doc precision/recall/F1, production-validation success
+rate, and four decomposed consistency/semantic signals across repeats of
+each case. It drove four rounds of prompt calibration on
+`buildSystemPrompt()` (`v5` → `v8`), raising verdict accuracy from 56.7% to
+76.7% on this benchmark. See `evals/README.md` for full metric definitions
+and `evals/EXPERIMENTS.md` for the complete v5→v8 experiment history.
 
 ## Compare and Delta Engine
 

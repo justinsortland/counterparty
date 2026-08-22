@@ -1,5 +1,9 @@
 # Architecture — Counterparty
 
+**This is an earlier planning document.** For the current built system, see
+[`docs/TECHNICAL_WRITEUP.md`](TECHNICAL_WRITEUP.md) — this document is kept
+as a historical record and is not guaranteed to reflect current code.
+
 ## Stack
 
 | Layer | Choice | Rationale |
@@ -133,7 +137,7 @@ IssueSeverity     CRITICAL | MAJOR | MINOR
 - Temperature: 0 (deterministic output for structured data)
 
 ### Model Selection
-- Default: `claude-haiku-4-5-20251001` (fast, low cost, sufficient for structured review)
+- Default: `claude-sonnet-4-6` (see `REVIEW_MODEL` in `lib/ai/reviewer.ts` for the current value)
 - Configurable via env var `REVIEW_MODEL` for testing with stronger models
 
 ### Parsing
@@ -154,11 +158,15 @@ IssueSeverity     CRITICAL | MAJOR | MINOR
 - Run via `npm run eval` (`scripts/run-eval.ts`); `--mock` uses the existing
   `MOCK_REVIEWER` flag for a zero-cost smoke test. Output is JSON + Markdown
   written to `evals/results/` (gitignored — run artifacts, not source).
-- Case-labeling status: the case set currently has 12 cases; every
-  judgment-dependent expected label — every verdict, and every missing-doc
-  label requiring scope-of-work interpretation — has been human-reviewed by
-  the repo owner and is marked `HUMAN_REVIEWED`, while mechanically-derived
-  missing-doc labels remain `DERIVED_FROM_PROFILE_RULES` by design.
+- Phase 1 establishes the current pipeline as a baseline only — see
+  `evals/README.md` for full metric definitions, case-labeling status (the
+  case set currently has 12 cases; every judgment-dependent expected label —
+  every verdict, and every missing-doc label requiring scope-of-work
+  interpretation — has been human-reviewed by the repo owner and is marked
+  `HUMAN_REVIEWED`, while mechanically-derived missing-doc labels remain
+  `DERIVED_FROM_PROFILE_RULES` by design), and limitations. Category-level
+  issue detection, a dashboard, and prompt-v2/model comparison are deferred
+  to Phase 2.
 
 ## V1 Design Decisions
 
