@@ -313,6 +313,45 @@ function stripFence(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Parse-failure diagnostics (observability only — never used to change
+// control flow, only captured and surfaced on the thrown error)
+// ---------------------------------------------------------------------------
+
+// 1800 chars is long enough to usually reach the end of a truncated payload
+// (where structurally-broken JSON typically breaks — mid-string, mid-object,
+// or mid-array) while still bounding the error so it never carries a full
+// multi-thousand-character raw model response into logs.
+const MALFORMED_PREVIEW_MAX_CHARS = 1800;
+
+export type ReviewParseErrorDiagnostics = {
+  // Anthropic's reported stop reason for the completion (e.g. "end_turn",
+  // "max_tokens", "stop_sequence"). "max_tokens" is a strong signal of
+  // truncation.
+  stopReason: string | null;
+  // Length, in characters, of the raw response text after fence-stripping
+  // (i.e. the exact string JSON.parse was attempted on).
+  charLength: number;
+  // response.usage?.output_tokens, if the SDK response included usage info.
+  outputTokens: number | null;
+  // Bounded preview of the raw (post-fence-stripping) response text, capped
+  // at MALFORMED_PREVIEW_MAX_CHARS.
+  preview: string;
+  // True when `preview` is a truncated prefix of a longer raw response;
+  // false when `preview` is the complete raw response verbatim.
+  previewTruncated: boolean;
+};
+
+export class ReviewParseError extends Error {
+  diagnostics: ReviewParseErrorDiagnostics;
+
+  constructor(message: string, diagnostics: ReviewParseErrorDiagnostics) {
+    super(message);
+    this.name = "ReviewParseError";
+    this.diagnostics = diagnostics;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
 
@@ -340,13 +379,21 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
   }
 
   const rawText = stripFence(block.text);
+  const stopReason = response.stop_reason;
+  const charLength = rawText.length;
+  const outputTokens = response.usage?.output_tokens ?? null;
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new Error(
-      `Review parsing failed: invalid JSON — ${rawText.slice(0, 200)}`
+    const previewTruncated = rawText.length > MALFORMED_PREVIEW_MAX_CHARS;
+    const preview = previewTruncated ? rawText.slice(0, MALFORMED_PREVIEW_MAX_CHARS) : rawText;
+    throw new ReviewParseError(
+      `Review parsing failed: invalid JSON — stopReason=${stopReason ?? "unknown"} charLength=${charLength} outputTokens=${
+        outputTokens ?? "unknown"
+      } previewTruncated=${previewTruncated}`,
+      { stopReason, charLength, outputTokens, preview, previewTruncated }
     );
   }
 

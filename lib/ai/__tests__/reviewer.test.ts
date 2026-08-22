@@ -1,7 +1,178 @@
-import { describe, it, expect } from "vitest";
-import { PROMPT_VERSION, buildSystemPrompt, buildUserMessage, validateAndNormalize } from "../reviewer";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  PROMPT_VERSION,
+  buildSystemPrompt,
+  buildUserMessage,
+  validateAndNormalize,
+  ReviewParseError,
+} from "../reviewer";
 import type { ReviewInput } from "../reviewer";
 import type { ReviewProfile } from "../review-profiles";
+
+// ---------------------------------------------------------------------------
+// runReview() — parse-failure diagnostics (mocked Anthropic client only, no
+// live/network calls). We mock the @anthropic-ai/sdk module's default export
+// so `new Anthropic()` inside reviewer.ts returns a controllable stub whose
+// messages.create() resolves with whatever content/stop_reason/usage a given
+// test wants to exercise.
+// ---------------------------------------------------------------------------
+
+const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
+
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class MockAnthropic {
+    messages = { create: mockCreate };
+  },
+}));
+
+const { runReview } = await import("../reviewer");
+
+function mockResponse(overrides: {
+  text: string;
+  stop_reason?: string | null;
+  usage?: { output_tokens: number } | null;
+}) {
+  return {
+    content: [{ type: "text", text: overrides.text }],
+    stop_reason: overrides.stop_reason ?? "end_turn",
+    usage: overrides.usage === null ? undefined : overrides.usage ?? { output_tokens: 123 },
+  };
+}
+
+const TEST_INPUT: ReviewInput = {
+  title: "New single-family home",
+  address: "123 Main St",
+  jurisdiction: "Example County",
+  permitType: "BUILDING",
+  projectType: "NEW_CONSTRUCTION",
+  scopeOfWork: "Construct a new single-family residence.",
+  reviewContext: null,
+  artifacts: [],
+  profile: {
+    id: "building-new-construction",
+    displayName: "New Construction Building Permit",
+    reviewerGuidance: "Verify full plan set completeness.",
+    requiredDocuments: [],
+    focusAreas: ["Plan completeness"],
+  },
+};
+
+const VALID_PAYLOAD = {
+  verdict: "LIKELY_APPROVE",
+  summary: "Looks fine.",
+  missingDocs: [],
+  issues: [],
+};
+
+beforeEach(() => {
+  mockCreate.mockReset();
+});
+
+describe("runReview — successful parse is unaffected", () => {
+  it("returns the expected ReviewResult shape for valid JSON, with no diagnostic-error fields anywhere", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({ text: JSON.stringify(VALID_PAYLOAD), stop_reason: "end_turn" })
+    );
+
+    const result = await runReview(TEST_INPUT);
+
+    expect(result).toEqual({
+      verdict: "LIKELY_APPROVE",
+      summary: "Looks fine.",
+      missingDocs: [],
+      issues: [],
+      rawPayload: VALID_PAYLOAD,
+    });
+    expect(Object.keys(result).sort()).toEqual(
+      ["issues", "missingDocs", "rawPayload", "summary", "verdict"].sort()
+    );
+  });
+});
+
+describe("runReview — malformed-JSON parse-failure diagnostics", () => {
+  it("throws a ReviewParseError including stopReason when the mocked response provides one", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: "{not valid json", stop_reason: "max_tokens" }));
+
+    await expect(runReview(TEST_INPUT)).rejects.toMatchObject({
+      diagnostics: expect.objectContaining({ stopReason: "max_tokens" }),
+    });
+  });
+
+  it("includes charLength matching the actual raw response length", async () => {
+    const raw = "{not valid json";
+    mockCreate.mockResolvedValue(mockResponse({ text: raw }));
+
+    await expect(runReview(TEST_INPUT)).rejects.toMatchObject({
+      diagnostics: expect.objectContaining({ charLength: raw.length }),
+    });
+  });
+
+  it("includes outputTokens when the mocked response includes usage.output_tokens", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({ text: "{not valid json", usage: { output_tokens: 4096 } })
+    );
+
+    await expect(runReview(TEST_INPUT)).rejects.toMatchObject({
+      diagnostics: expect.objectContaining({ outputTokens: 4096 }),
+    });
+  });
+
+  it("does not throw when the mocked response has no usage info — outputTokens is null", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: "{not valid json", usage: null }));
+
+    let caught: unknown;
+    try {
+      await runReview(TEST_INPUT);
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(caught).toBeInstanceOf(ReviewParseError);
+    expect((caught as ReviewParseError).diagnostics.outputTokens).toBeNull();
+  });
+
+  it("bounds the preview so a mocked long malformed response never exceeds the chosen cap", async () => {
+    const raw = `{"foo": "${"x".repeat(5000)}`;
+    mockCreate.mockResolvedValue(mockResponse({ text: raw }));
+
+    try {
+      await runReview(TEST_INPUT);
+      throw new Error("expected runReview to reject");
+    } catch (e) {
+      const err = e as ReviewParseError;
+      expect(err.diagnostics.preview.length).toBeLessThanOrEqual(1800);
+    }
+  });
+
+  it("marks previewTruncated true and the preview length capped when the raw malformed response exceeds the bound", async () => {
+    const raw = `{"foo": "${"x".repeat(5000)}`;
+    mockCreate.mockResolvedValue(mockResponse({ text: raw }));
+
+    try {
+      await runReview(TEST_INPUT);
+      throw new Error("expected runReview to reject");
+    } catch (e) {
+      const err = e as ReviewParseError;
+      expect(err.diagnostics.previewTruncated).toBe(true);
+      expect(err.diagnostics.preview.length).toBe(1800);
+      expect(err.diagnostics.preview).toBe(raw.slice(0, 1800));
+    }
+  });
+
+  it("preserves a SHORT malformed response in full in the preview, with no false truncated marker", async () => {
+    const raw = "{not valid json";
+    mockCreate.mockResolvedValue(mockResponse({ text: raw }));
+
+    try {
+      await runReview(TEST_INPUT);
+      throw new Error("expected runReview to reject");
+    } catch (e) {
+      const err = e as ReviewParseError;
+      expect(err.diagnostics.previewTruncated).toBe(false);
+      expect(err.diagnostics.preview).toBe(raw);
+    }
+  });
+});
 
 const TEST_PROFILE: ReviewProfile = {
   id: "building-adu",
