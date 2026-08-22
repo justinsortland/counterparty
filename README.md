@@ -12,6 +12,8 @@ Getting a residential permit approved is opaque. Most homeowners and small contr
 
 Users describe their project, attach relevant documents, and request a review. Claude plays the role of a residential plan checker for the given jurisdiction, returning a structured verdict, a written summary, a list of specific issues with severity ratings and code references, and a list of missing documents. Users can revise their submission and request additional reviews to track their progress across revisions.
 
+The review pipeline is checked against a reproducible benchmark of human-reviewed test cases and repeated-run consistency metrics, rather than relying on spot-checking a single LLM call (see [Evaluation & Reliability](#evaluation--reliability) below).
+
 Counterparty is built for homeowners planning a renovation or addition, and small residential contractors who manage permit applications on behalf of clients.
 
 ## Features
@@ -26,6 +28,7 @@ Counterparty is built for homeowners planning a renovation or addition, and smal
 - Generate a printable report for any review revision
 - Save reusable submission templates to pre-fill the new submission form for common project types
 - Dashboard with active submission counts, needs-revision items, critical issue counts, recent submissions, and recent reviews
+- Reviewer output accuracy and repeat-run consistency are tracked with an internal evaluation harness (see [Evaluation & Reliability](#evaluation--reliability))
 
 ## Screenshots
 
@@ -44,6 +47,18 @@ Counterparty is built for homeowners planning a renovation or addition, and smal
 ### Printable Report
 
 ![Printable report](docs/screenshots:printable-report.png)
+
+## Evaluation & Reliability
+
+Counterparty's AI reviewer is checked against a small, reproducible benchmark rather than judged by spot-checking output. The benchmark harness (`evals/`) covers 12 hand-authored cases spanning all 9 production review profiles (ADU, new construction, remodel/addition, electrical, plumbing, mechanical, zoning, grading, and generic). Every judgment-dependent expected label — each verdict, and any missing-document label that required interpreting the scope of work — has been internally reviewed by the repo owner against Counterparty's documented review semantics and tagged `HUMAN_REVIEWED`; purely mechanical missing-document labels are tagged `DERIVED_FROM_PROFILE_RULES`. This is an internal review process against this project's own documented rules, not third-party or professional plan-checker validation.
+
+Each case is run 5 times at temperature 0 to measure output stability. Those 5 repeats are correlated, repeated observations of the same case, not independent benchmark examples. Every run is scored on verdict accuracy, missing-document precision/recall/F1, the fraction of responses that survive production's real validation path, and four decomposed consistency signals: verdict pairwise agreement, missing-document set agreement, verdict/severity self-consistency, and full issue-level structural agreement. Each run also records the model, prompt version, and git commit at run time for reproducibility.
+
+This harness drove four rounds of controlled prompt calibration (`v5` → `v8`), documented in full in [`evals/EXPERIMENTS.md`](evals/EXPERIMENTS.md). Verdict accuracy rose from 56.7% at the `v5` baseline to 76.7% at the clean `v8` rerun, the experimental arc's final tested endpoint. Missing-document F1 held at 100% across every recorded run, and production-validation success held at 100% across the clean v5, v6, v7, and v8 reruns. The lone exception was the first v8 attempt, a separately tracked run confounded by response truncation. Production-validation success dropped to 82% on that run, which is not counted as part of the clean v8 result. Failure analysis across the arc identified severity over-escalation as the dominant residual failure mode: the model treated unconfirmed or hypothetical conditions as blocking findings, concentrated in a small set of "complete documentation" cases. Production has since moved to `v7r`, a reviewed reconstruction of the best-evidenced `v7`-lineage severity calibration. It was not independently re-run through this benchmark as a new formal round, so the 76.7% figure describes the `v8` experimental endpoint, not a current score for `v7r`.
+
+The original blended consistency metric looked close to 0% at first, which read as near-total model nondeterminism. Decomposing it into the four signals above showed verdict and missing-document outputs were actually 97-100% stable across repeats: the low blended number mostly reflected fine-grained issue-text and category wording churn between runs, not the model changing its underlying judgment.
+
+See [`evals/README.md`](evals/README.md) for full benchmark methodology and metric definitions, [`evals/EXPERIMENTS.md`](evals/EXPERIMENTS.md) for the complete frozen `v5`→`v8` experiment history, and [`docs/TECHNICAL_WRITEUP.md`](docs/TECHNICAL_WRITEUP.md) for how the eval harness fits into the current architecture.
 
 ## Tech Stack
 
@@ -192,6 +207,8 @@ Selected improvements planned for future versions:
 ## Internal Docs
 
 - [Technical Writeup](docs/TECHNICAL_WRITEUP.md): current implementation reference
+- [Eval Harness](evals/README.md): benchmark methodology and metric definitions
+- [Eval Experiment History](evals/EXPERIMENTS.md): frozen v5→v8 prompt-calibration experiment record
 - [Demo Script](docs/DEMO_SCRIPT.md): walkthrough guide for recording or live demos
 - [Product Requirements](docs/PRD.md)
 - [Architecture](docs/ARCHITECTURE.md): historical planning document; may not reflect the current implementation

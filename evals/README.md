@@ -2,7 +2,7 @@
 
 Phase 1: a repeatable benchmark harness for `lib/ai/reviewer.ts` (the production
 AI permit review pipeline). It measures the CURRENT production pipeline as a
-baseline. It does not yet compare against any alternative prompt or model —
+baseline. It does not yet compare against any alternative prompt or model;
 that is Phase 2 work.
 
 For the frozen v5→v8 prompt-calibration experiment history that used this
@@ -10,29 +10,29 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
 
 ## What this benchmark measures
 
-- **Verdict accuracy** — does `runReview()`'s `verdict` match a hand-authored
+- **Verdict accuracy**: does `runReview()`'s `verdict` match a hand-authored
   expected verdict, exactly (`LIKELY_APPROVE` / `CONDITIONAL` / `LIKELY_REJECT`)?
-- **Missing-doc precision / recall / F1** — does the `missingDocs` list match a
-  hand-authored expected list, after both are passed through the same
-  `canonicalizeMissingDocs()` production uses? **Read the caveat below before
-  trusting this number** — for the majority of expected labels (the
+- **Missing-doc precision / recall / F1** checks whether the `missingDocs`
+  list matches a hand-authored expected list, after both are passed through
+  the same `canonicalizeMissingDocs()` production uses. Read the caveat below
+  before trusting this number: for the majority of expected labels (the
   `DERIVED_FROM_PROFILE_RULES` ones) this is primarily a pipeline-plumbing
   check, not a test of the model's document-requirement reasoning.
-- **Production-validation success rate** — what fraction of Anthropic
+- **Production-validation success rate** measures what fraction of Anthropic
   responses survive the real `validateAndNormalize()` path inside
-  `runReview()` without throwing. **This is not a raw-JSON-schema-validity
-  measure** — see the caveat below.
-- **Four decomposed consistency/semantic signals** — for N repeats of the
+  `runReview()` without throwing. This is not a raw-JSON-schema-validity
+  measure; see the caveat below.
+- **Four decomposed consistency/semantic signals**: for N repeats of the
   same case (same inputs, `temperature: 0`), how stable/self-consistent is
-  the model's output? These are FOUR distinct, independently-computed
-  metrics, not sub-parts of one blended number — see "Metric definitions"
-  below for exact agreement criteria per metric:
-  - **Issue-level consistency** — whole-output (verdict + issues +
+  the model's output? These are four distinct, independently-computed
+  metrics, not sub-parts of one blended number. See "Metric definitions"
+  below for exact agreement criteria per metric.
+  - **Issue-level consistency**: whole-output (verdict + issues +
     missingDocs) structural agreement, via `computeDelta()`.
-  - **Verdict pairwise consistency** — verdict-only agreement.
-  - **Missing-doc set consistency** — canonicalized missing-doc exact-set
+  - **Verdict pairwise consistency**: verdict-only agreement.
+  - **Missing-doc set consistency**: canonicalized missing-doc exact-set
     agreement.
-  - **Verdict/severity semantic consistency** — NOT pairwise; checks each
+  - **Verdict/severity semantic consistency**: NOT pairwise; checks each
     individual output's own internal consistency against the documented
     production verdict/severity mapping.
 
@@ -103,8 +103,8 @@ included. Read it as "did production accept this response," not "was the
 raw JSON well-formed."
 
 **Deferred to Phase 2 (not built here):** a raw-vs-normalized field-loss
-metric — e.g. comparing `rawPayload.issues?.length` to the post-normalization
-`issues.length` — would separately measure how often `validateAndNormalize()`
+metric (e.g. comparing `rawPayload.issues?.length` to the post-normalization
+`issues.length`) would separately measure how often `validateAndNormalize()`
 is silently dropping malformed entries. That's a real gap this harness
 doesn't currently cover.
 
@@ -133,7 +133,7 @@ doesn't mean:
   to interpret the free-text scope of work to decide the document applies
   (e.g. reading a scope description to judge whether a removed wall is
   load-bearing is a judgment call even though the profile's required-document
-  string — "Structural notes or calculations for load-bearing changes" — has
+  string, "Structural notes or calculations for load-bearing changes," has
   no literal "if" qualifier). If either condition fails, use
   `PROVISIONAL_NOT_HUMAN_REVIEWED` instead. This status is **never** used for
   verdicts — a verdict always requires judgment.
@@ -169,7 +169,7 @@ The current case set is 12 hand-written examples spanning ADU, new
 construction, remodel, electrical, plumbing, zoning, grading, mechanical, and
 generic/other (accessory-structure) permit types and profiles. Coverage per
 profile is still thin (1-2 cases each), and 12 cases remains far too few to
-draw statistically meaningful conclusions about production accuracy — treat
+draw statistically meaningful conclusions about production accuracy. Treat
 all reported metrics as directional/smoke-test signal, not a validated
 score.
 
@@ -264,19 +264,21 @@ from cases that actually have missing docs. Per-case `missingDocMean` in the
 JSON output is the simple (macro) average across that case's repeats, for a
 quick per-case glance only.
 
-**Read "What missing-doc precision/recall/F1 actually measures" above before
-trusting this number** — it is primarily a pipeline-plumbing check for
-`DERIVED_FROM_PROFILE_RULES` cases, not independent model reasoning.
+This inherits the same limitation described under "What missing-doc
+precision/recall/F1 actually measures" above: it is primarily a
+pipeline-plumbing check for `DERIVED_FROM_PROFILE_RULES` cases, not
+independent model reasoning.
 
 ### Production-validation success rate
 
 Fraction of repeats where `runReview()` returned successfully rather than
-throwing (a thrown error inside `validateAndNormalize()` — invalid JSON,
-missing/invalid verdict, missing summary, etc.). **Read "What
-production-validation success rate actually measures" above** — this
-function silently drops malformed `issues`/`missingDocs` entries rather than
-failing, so this is not a raw JSON-schema-validity measure. See
-`lib/eval/metrics.ts` → `computeValidationSuccessRate`.
+throwing (a thrown error inside `validateAndNormalize()`: invalid JSON,
+missing/invalid verdict, missing summary, etc.). See "What
+production-validation success rate actually measures" above — don't take
+this number at face value: the function silently drops malformed
+`issues`/`missingDocs` entries rather than failing, so it isn't a raw
+JSON-schema-validity measure. See `lib/eval/metrics.ts` →
+`computeValidationSuccessRate`.
 
 ### The four decomposed consistency/semantic metrics
 
@@ -295,12 +297,12 @@ either "agrees" or it doesn't, per that metric's own agreement criterion
 fewer than 2 successful repeats reports `insufficientData: true` and an
 `agreementRate` of `null` (never defaulted to `0`/`1`) — there is nothing to
 compare, and null is used specifically so it can't be misread as perfect or
-total agreement. Run-level aggregates for these three are **micro-aggregated**
-(pairs and agreementPairs summed across every case first, then the rate is
-computed from the sums) — see `lib/eval/metrics.ts` → `aggregatePairwiseAgreement`
-— except issue-level consistency's run-level number, which for historical
-continuity remains the **mean of each case's own rate** (excluding
-insufficient-data cases) rather than a pairs-micro-aggregate; see below.
+total agreement. Run-level aggregates for these three are **micro-aggregated**: pairs and
+agreementPairs are summed across every case first, then the rate is computed
+from the sums (see `lib/eval/metrics.ts` → `aggregatePairwiseAgreement`). The
+exception is issue-level consistency's run-level number, which for
+historical continuity remains the **mean of each case's own rate** (excluding
+insufficient-data cases) rather than a pairs-micro-aggregate — see below.
 
 The fourth (verdict/severity semantic consistency) is **not pairwise** — it
 checks each individual valid repeat's own internal consistency, not
