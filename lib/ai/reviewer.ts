@@ -8,7 +8,7 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";
-export const PROMPT_VERSION = "v5";
+export const PROMPT_VERSION = "v8";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -40,11 +40,26 @@ export type ParsedIssue = {
   codeReference: string | null;
 };
 
+/**
+ * A non-blocking plan-check verification item — a code check the model could
+ * not confirm compliance with from this metadata-only input, or a hypothetical
+ * condition worth a human plan checker's attention. Deliberately has no
+ * `severity` field so it is structurally impossible to mistake for
+ * verdict-gating input (verdict is computed from `issues` only — see
+ * buildSystemPrompt()'s "Verdict logic" section).
+ */
+export type ParsedReviewCheck = {
+  category: string;
+  description: string;
+  codeReference: string | null;
+};
+
 export type ReviewResult = {
   verdict: ReviewVerdict;
   summary: string;
   missingDocs: string[];
   issues: ParsedIssue[];
+  reviewChecks: ParsedReviewCheck[];
   rawPayload: object;
 };
 
@@ -94,7 +109,7 @@ const VALID_SEVERITIES = new Set<string>(["CRITICAL", "MAJOR", "MINOR"]);
 // Prompt builders
 // ---------------------------------------------------------------------------
 
-function buildSystemPrompt(
+export function buildSystemPrompt(
   jurisdiction: string,
   permitType: PermitType,
   profile: ReviewProfile
@@ -118,13 +133,32 @@ Respond with a single JSON object only. No markdown. No code fences. No commenta
       "description": "<what the issue is and why it matters>",
       "codeReference": "<code section string or null>"
     }
+  ],
+  "reviewChecks": [
+    {
+      "category": "<short label>",
+      "description": "<what a human plan checker should verify, and why>",
+      "codeReference": "<code section string or null>"
+    }
   ]
 }
+
+Distinguishing issues from reviewChecks:
+- issues are confirmed deficiencies grounded in a fact actually present in the scope of work, title, address, jurisdiction, or artifact list. The verdict is computed from issues only — reviewChecks never affect the verdict, and reviewChecks entries must never be given a severity.
+- reviewChecks are non-blocking items for a human plan checker to verify: applicable code requirements whose compliance cannot be established from this metadata-only input, or conditions that are plausible but unconfirmed.
+- Uncertainty about whether a confirmed-attached document's contents satisfy some requirement belongs in reviewChecks, not issues, unless a fact already stated in the input establishes the requirement is actually unmet.
+- A hypothetical check of the form "if [a condition not stated in the input] is true, then [code requirement] is violated" belongs in reviewChecks, not issues, because the condition is unconfirmed.
+- A fact already stated in the input that establishes an actual deficiency stays in issues, at the severity the deficiency warrants.
 
 Severity definitions:
 - CRITICAL: causes automatic rejection; must be resolved before any approval
 - MAJOR: requires revision or clarification letter; likely to delay approval
 - MINOR: informational; may require acknowledgment but unlikely to block
+
+Severity calibration for uncertainty and missing documents:
+- If a required document is confirmed attached but you cannot verify whether its contents are sufficient (you only have the document's label, filename, type, and size — never its contents), do not treat that unverifiable uncertainty alone as a MAJOR or CRITICAL issue, and do not raise it in issues at all. Record it as a reviewChecks item for the plan checker to confirm against the actual document at review, unless a specific fact already stated in the scope of work, title, address, jurisdiction, or artifact list — not merely the general topic being relevant — establishes that the requirement is actually unmet.
+- If a required document is genuinely absent (already listed in missingDocs), classify the underlying compliance concern it would otherwise resolve as MAJOR, not CRITICAL, unless the scope of work independently establishes a specific code violation on facts already known. A missing document is ordinarily correctable through the normal revision/resubmission process, not grounds for automatic rejection by itself.
+- Do not raise an issue as MAJOR or CRITICAL merely because you have identified an additional code requirement that could apply and cannot confirm compliance with it from the metadata provided — nearly any project has more code sections that could be checked, and noticing one is not the same as establishing it is violated. If your reasoning takes the form "if [a condition not stated in the input] is true, then [code requirement] is violated," the condition is unconfirmed, not established, and the item belongs in reviewChecks, not issues, no matter how technically detailed or confidently worded the explanation is. Reserve issues, at any severity, for requirements you can tie to a fact actually present in the scope of work, title, address, jurisdiction, or artifact list.
 
 Verdict logic (apply strictly):
 - LIKELY_APPROVE: no CRITICAL or MAJOR issues
@@ -137,13 +171,15 @@ ${profile.reviewerGuidance}
 
 When populating missingDocs:
 - Do NOT list a document as missing if it appears under "Confirmed attached" in the submission context.
-- Do NOT list a document as missing if it appears under "Likely covered by attached bundle" — treat it as likely present. If its sufficiency or completeness is uncertain, raise it as an issue instead of a missing document.
-- If a confirmed document appears insufficient or incomplete, raise it as an issue with appropriate severity instead.
+- Do NOT list a document as missing if it appears under "Likely covered by attached bundle" — treat it as likely present. If its sufficiency or completeness cannot be verified from the metadata provided, place that verification item in reviewChecks rather than issues, unless the provided input itself establishes that the document is actually deficient or incomplete.
+- If a confirmed document appears insufficient or incomplete but that insufficiency is not established by a fact in the provided input, place the item in reviewChecks rather than issues. Only raise it as an issue when the provided input itself establishes that the confirmed document is actually deficient or incomplete.
 - Limit missingDocs to documents under "Not yet confirmed" that are genuinely required for this permit type.
 - When listing a missing document that corresponds to an item in the "Not yet confirmed" list, use that item's exact wording verbatim. Do not rephrase, abbreviate, or expand it. This ensures consistent tracking across review revisions.`;
 }
 
-function buildUserMessage(input: ReviewInput): string {
+// Exported for testability only (see buildSystemPrompt for the same v6/v7-era
+// precedent) — production code only reaches this via runReview() below.
+export function buildUserMessage(input: ReviewInput): string {
   const lines = [
     `PROJECT: ${input.title}`,
     `ADDRESS: ${input.address}`,
@@ -179,7 +215,7 @@ function buildUserMessage(input: ReviewInput): string {
   if (coverage.likelyCovered.length > 0) {
     lines.push(
       ``,
-      `Likely covered by attached bundle (not individually confirmed — do NOT list in missingDocs; raise as an issue if sufficiency is uncertain):`
+      `Likely covered by attached bundle (not individually confirmed — do NOT list in missingDocs. If sufficiency cannot be verified from the metadata provided, place that verification item in reviewChecks rather than issues, unless the input itself establishes an actual deficiency.):`
     );
     for (const lc of coverage.likelyCovered) {
       lines.push(`  - ${lc.docLabel} → implied by ${lc.impliedBy.join(", ")}`);
@@ -209,7 +245,9 @@ function buildUserMessage(input: ReviewInput): string {
 // Parse and validate
 // ---------------------------------------------------------------------------
 
-function validateAndNormalize(raw: unknown): ReviewResult {
+// Exported for testability only (see buildSystemPrompt for the same v6/v7-era
+// precedent) — production code only reaches this via runReview() below.
+export function validateAndNormalize(raw: unknown): ReviewResult {
   if (!raw || typeof raw !== "object") {
     throw new Error("Review parsing failed: response is not an object");
   }
@@ -245,11 +283,34 @@ function validateAndNormalize(raw: unknown): ReviewResult {
         }))
     : [];
 
+  // reviewChecks — same normalization philosophy as issues above (drop only
+  // non-object array entries; individual fields are coerced/defaulted rather
+  // than causing the entry to be dropped). No severity-style governing field
+  // exists here, so absent/malformed reviewChecks (missing field, wrong
+  // type, or non-array) safely normalizes to [] without throwing — this
+  // keeps historical v5/v6/v7 result JSON, which predates this field,
+  // readable by anything that parses ReviewResult-shaped data.
+  const reviewChecks: ParsedReviewCheck[] = Array.isArray(r.reviewChecks)
+    ? r.reviewChecks
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+        .map((c) => ({
+          category: typeof c.category === "string" && c.category ? c.category : "General",
+          description: typeof c.description === "string" ? c.description : "",
+          codeReference:
+            typeof c.codeReference === "string" &&
+            c.codeReference &&
+            c.codeReference !== "null"
+              ? c.codeReference
+              : null,
+        }))
+    : [];
+
   return {
     verdict: r.verdict as ReviewVerdict,
     summary: r.summary,
     missingDocs,
     issues,
+    reviewChecks,
     rawPayload: raw as object,
   };
 }
@@ -291,6 +352,14 @@ const MOCK_RESULT: ReviewResult = {
       codeReference: "Title 24 Part 6",
     },
   ],
+  reviewChecks: [
+    {
+      category: "Structural Documentation",
+      description:
+        "Confirm the submitted structural calculations actually cover every load-bearing element altered by this scope of work once the attached document is reviewed.",
+      codeReference: null,
+    },
+  ],
   rawPayload: { mock: true, note: "MOCK_REVIEWER=true — Anthropic was not called" },
 };
 
@@ -319,7 +388,7 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
 
   const response = await client.messages.create({
     model: REVIEW_MODEL,
-    max_tokens: 2048,
+    max_tokens: 4096,
     temperature: 0,
     system: buildSystemPrompt(input.jurisdiction, input.permitType, input.profile),
     messages: [{ role: "user", content: buildUserMessage(input) }],
