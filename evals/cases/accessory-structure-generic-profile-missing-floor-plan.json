@@ -1,0 +1,42 @@
+{
+  "id": "accessory-structure-generic-profile-missing-floor-plan",
+  "description": "Detached non-habitable accessory structure (home office/studio) using the generic profile, since BUILDING + OTHER falls to selectProfile()'s default branch. Site plan, elevations, and structural notes are attached under their exact required-document labels; floor plans are explicitly stated as not yet finalized and not included. The generic profile's floor-plan requirement carries no conditional qualifier, and this structure has a real enclosed interior room, so no domain judgment is needed to decide the requirement applies — this is a direct mechanical label diff (DERIVED_FROM_PROFILE_RULES), not a scope-interpretation call.",
+  "title": "Detached Accessory Structure (Home Office) — 212 Hollyhock Ave",
+  "address": "212 Hollyhock Ave, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "OTHER",
+  "scopeOfWork": "Construct a new detached, non-habitable accessory structure in the rear yard to be used as a home office/studio: single room, 200 sq ft, wood frame construction on a slab foundation. This is not a dwelling unit — no kitchen, no bathroom, and no sleeping area are included, and no plumbing or additional gas service is proposed. Floor plan documentation for the interior room layout is still being finalized by the applicant's drafter and is not included in this submittal; it will be provided in a supplemental submission.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "site-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 210000,
+      "documentLabel": "Site plan showing property lines and structure locations"
+    },
+    {
+      "fileName": "elevations.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 175000,
+      "documentLabel": "Elevations"
+    },
+    {
+      "fileName": "structural-notes.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 130000,
+      "documentLabel": "Structural notes or calculations"
+    }
+  ],
+  "expected": {
+    "verdict": "CONDITIONAL",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Floor plans with dimensions",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "No conditional qualifier on this requiredDocuments string, and the structure explicitly has a real enclosed interior room, so no domain judgment is needed to decide the requirement applies. Not attached; direct mechanical label diff."
+      }
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "id": "mechanical-furnace-ac-missing-combustion-air",
+  "description": "Furnace + AC replacement with equipment specs, duct layout, and Manual J load calculation attached, but the combustion air calculation for the new natural-gas, non-direct-vent furnace is explicitly stated as still pending from the HVAC contractor. The mechanical profile's combustion-air requirement carries a literal conditional qualifier ('if gas appliances'); confirming it applies here required reading the scope's statement that the furnace is a non-direct-vent gas appliance, which is inherently a judgment call about the scope text rather than a mechanical diff of attached labels, even though the scope states the trigger explicitly. A human reviewer confirmed the conditional applies, so this missing-doc label is human-reviewed, not provisional.",
+  "title": "Furnace + AC Replacement — 340 Maple Grove Rd",
+  "address": "340 Maple Grove Rd, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "MECHANICAL",
+  "projectType": "OTHER",
+  "scopeOfWork": "Replace failed 80,000 BTU natural gas forced-air furnace and add a new 3-ton split-system air conditioner in the existing attic-mounted air handler location. New equipment is sized per the attached load calculation. Ductwork is reused from the existing system, with two new supply runs added to a previously unconditioned bonus room. The replacement furnace is a natural-gas, non-direct-vent appliance requiring combustion air per code; the combustion air calculation is still pending from the HVAC contractor and is not included in this submittal.",
+  "reviewContext": null,
+  "artifacts": [ 
+    {
+      "fileName": "equipment-spec-sheets.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 220000,
+      "documentLabel": "Equipment specification sheets"
+    },
+    {
+      "fileName": "duct-layout-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 190000,
+      "documentLabel": "Duct layout plan"
+    },
+    {
+      "fileName": "manual-j-load-calc.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 130000,
+      "documentLabel": "Manual J heating and cooling load calculation"
+    }
+  ],
+  "expected": {
+    "verdict": "CONDITIONAL",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Combustion air calculation (if gas appliances)",
+        "labelStatus": "HUMAN_REVIEWED",
+        "note": "Human-reviewed against the mechanical profile and case scope. The scope explicitly states that the replacement furnace is a natural-gas, non-direct-vent appliance, so the profile's conditional combustion-air requirement applies; the calculation is explicitly still pending and not attached."
+      }
+    ]
+  }
+}

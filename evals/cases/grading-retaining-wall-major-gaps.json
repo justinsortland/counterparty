@@ -1,0 +1,42 @@
+{
+  "id": "grading-retaining-wall-major-gaps",
+  "description": "Rear yard regrading with an 8-foot retaining wall (above the jurisdiction's stated 4-foot structural-review exemption threshold) for which structural design has not been started at all — a structural engineer has not yet been engaged, not merely in-progress. This is a life-safety structural void in the proposed construction itself, not an administrative document gap: the grading profile's own reviewer guidance calls for verifying that above-exemption retaining walls are covered by structural design, and here there is none. This is the same category of defect as new-construction-major-gaps.json's REJECT case (a structural element entirely without design work), which is why this case crosses into LIKELY_REJECT territory while every other deficient case in this benchmark stays CONDITIONAL. Note: this structural gap has no corresponding requiredDocuments string in the grading profile, so it does NOT appear in expected.missingDocs — it can only surface in issues[], which Phase 1's metrics don't grade. This means the LIKELY_REJECT verdict expectation for this case is not independently corroborated by the missing-doc metric. Separately, and only as a secondary, supporting gap, the geotechnical report is also withheld and is flagged in missingDocs: the grading profile's geotechnical requirement carries a literal conditional qualifier ('if required'), and here the scope states cut/fill volume of 640 cubic yards explicitly exceeds the jurisdiction's 500-cubic-yard report-triggering threshold, but confirming that the qualifier applies still required reading and applying that scope fact, which is inherently a judgment call. A human reviewer confirmed the conditional applies, so that label is human-reviewed, not provisional.",
+  "title": "Rear Yard Regrading + Retaining Wall — 66 Cresthaven Dr",
+  "address": "66 Cresthaven Dr, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "GRADING",
+  "projectType": "OTHER",
+  "scopeOfWork": "Regrade the rear yard to correct drainage away from the foundation, including construction of a new 8-foot-tall retaining wall along the rear property line. Local code exempts retaining walls up to 4 feet in height from separate structural design review; this wall exceeds that threshold, and structural design for the wall is not included in this submittal — a structural engineer has not yet been engaged. Total cut and fill volume for the regrading is 640 cubic yards, exceeding the jurisdiction's 500-cubic-yard threshold that requires a geotechnical report; the geotechnical report is still being prepared and is not included in this submittal.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "grading-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 275000,
+      "documentLabel": "Grading plan with existing and proposed contours"
+    },
+    {
+      "fileName": "drainage-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 160000,
+      "documentLabel": "Drainage plan with flow calculations"
+    },
+    {
+      "fileName": "erosion-sediment-control-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 140000,
+      "documentLabel": "Erosion and sediment control plan"
+    }
+  ],
+  "expected": {
+    "verdict": "LIKELY_REJECT",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Geotechnical or soils report (if required)",
+        "labelStatus": "HUMAN_REVIEWED",
+        "note": "The grading profile's requiredDocuments string for this item carries a literal conditional qualifier ('if required'), so determining applicability always requires reading the scope of work rather than a mechanical label diff, even though the scope explicitly states the cut/fill volume exceeds the jurisdiction's report-triggering threshold. Not attached; the scope states the report is still being prepared."
+      }
+    ]
+  }
+}

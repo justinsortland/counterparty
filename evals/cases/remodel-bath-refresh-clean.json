@@ -1,0 +1,24 @@
+{
+  "id": "remodel-bath-refresh-clean",
+  "description": "Cosmetic bathroom refresh (tile, paint, vanity light on existing circuit) with the remodel profile's one unconditional required document attached. The scope explicitly negates all four of the remodel profile's conditional triggers (exterior changes, load-bearing changes, panel/circuit changes, fixture/line changes), so none of those four conditional documents are listed in expected.missingDocs, matching the exclusion pattern used in remodel-wall-removal.json for its excluded elevations requirement.",
+  "title": "Cosmetic Bathroom Refresh — 129 Thistle Ct",
+  "address": "129 Thistle Ct, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "REMODEL",
+  "scopeOfWork": "Cosmetic refresh of an existing full bathroom: new tile flooring, repainting, and replacement of the vanity light fixture on its existing switch and circuit (no new circuit). Existing toilet, tub, and sink are retained in place and are not being replaced, relocated, or reconnected — no fixture or supply/drain line changes of any kind. No walls are removed or altered, no load-bearing elements are affected, and there are no exterior changes.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "floor-plan-existing-proposed.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 150000,
+      "documentLabel": "Floor plan showing existing and proposed layout with dimensions"
+    }
+  ],
+  "expected": {
+    "verdict": "LIKELY_APPROVE",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": []
+  }
+}

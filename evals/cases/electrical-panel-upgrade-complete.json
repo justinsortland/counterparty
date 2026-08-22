@@ -1,0 +1,37 @@
+{
+  "id": "electrical-panel-upgrade-complete",
+  "description": "Electrical panel upgrade with all 3 electrical-profile required documents attached under their exact labels. Exercises the 'nothing missing' path for a non-BUILDING permit type.",
+  "title": "Panel Upgrade — 77 Cedar St",
+  "address": "77 Cedar St, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "ELECTRICAL",
+  "projectType": "OTHER",
+  "scopeOfWork": "Upgrade main electrical service panel from 100A to 200A. Replace panel, meter base, and grounding electrode system. Add 2 new circuits for future EV charger and kitchen appliance load. Load calculation confirms adequate capacity for the upgraded service.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "single-line-diagram.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 88000,
+      "documentLabel": "Single-line electrical diagram"
+    },
+    {
+      "fileName": "panel-schedule.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 65000,
+      "documentLabel": "Panel schedule with load calculations"
+    },
+    {
+      "fileName": "circuit-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 120000,
+      "documentLabel": "Electrical plan showing circuit routing and device locations"
+    }
+  ],
+  "expected": {
+    "verdict": "LIKELY_APPROVE",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+    ]
+  }
+}

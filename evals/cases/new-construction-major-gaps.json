@@ -1,0 +1,51 @@
+{
+  "id": "new-construction-major-gaps",
+  "description": "New single-family construction with only the architectural plan set and the electrical/plumbing/mechanical deferred-submittal bundle attached; structural, soils, energy, and grading/drainage documentation are absent. Missing docs are DERIVED_FROM_PROFILE_RULES: the two attached labels exactly match required-document strings (direct coverage, not bundle-implied coverage), so the remaining 4 required docs are deterministically uncovered.",
+  "title": "New SFR — 210 Oak Terrace",
+  "address": "210 Oak Terrace, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "NEW_CONSTRUCTION",
+  "scopeOfWork": "New 2,100 sq ft single-family residence, 2 stories, wood frame over a raised foundation on a hillside lot with an existing slope in excess of 15%. Structural engineering and geotechnical work are still in progress; applicant is submitting the architectural set now to start plan check while those are finalized.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "full-plan-set.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 1800000,
+      "documentLabel": "Full architectural plan set (site, floor plans, elevations, sections)"
+    },
+    {
+      "fileName": "trades-deferred-submittal.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 210000,
+      "documentLabel": "Electrical, plumbing, and mechanical plans or deferred submittal letters"
+    }
+  ],
+  "expected": {
+    "verdict": "LIKELY_REJECT",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Structural drawings and calculations",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached and not implied by any attached bundle label for this profile."
+      },
+      {
+        "label": "Soils or geotechnical report",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached and not implied by any attached bundle label for this profile; unconditionally required by the new-construction profile."
+      },
+      {
+        "label": "Energy compliance forms",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached and not implied by any attached bundle label for this profile."
+      },
+      {
+        "label": "Grading and drainage plan",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached and not implied by any attached bundle label for this profile."
+      }
+    ]
+  }
+}

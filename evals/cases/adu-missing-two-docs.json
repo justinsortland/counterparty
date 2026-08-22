@@ -1,0 +1,59 @@
+{
+  "id": "adu-missing-two-docs",
+  "description": "Detached ADU where 2 of the 7 ADU-profile required documents are deliberately withheld (electrical single-line diagram and utility service capacity documentation) while the other 5 are attached under their exact required-document labels. The missing-doc label is DERIVED_FROM_PROFILE_RULES because it is exactly requiredDocuments minus the attached labels — no bundle-implication logic applies to the ADU profile. Classifying the overall verdict still requires a human reviewer to weigh severity and completeness rather than a mechanical label diff; a human reviewer made that call here, so verdictLabelStatus is HUMAN_REVIEWED, not provisional.",
+  "title": "Detached ADU — 88 Larkspur Ct",
+  "address": "88 Larkspur Ct, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "ADU",
+  "scopeOfWork": "Construct a new detached 600 sq ft accessory dwelling unit in the rear yard, single story, wood frame construction on a slab foundation. One bedroom, one bathroom. Applicant has not yet confirmed available service panel capacity for the new subpanel or provided single-line electrical documentation; electrician has been engaged but has not yet produced drawings.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "site-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 400000,
+      "documentLabel": "Dimensioned site plan showing property lines, setbacks, and both structures"
+    },
+    {
+      "fileName": "floor-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 280000,
+      "documentLabel": "Floor plans with dimensions and room labels"
+    },
+    {
+      "fileName": "elevations.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 340000,
+      "documentLabel": "Elevations for all sides"
+    },
+    {
+      "fileName": "title24.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 175000,
+      "documentLabel": "Energy compliance forms (Title 24 or local equivalent)"
+    },
+    {
+      "fileName": "structural-calcs.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 505000,
+      "documentLabel": "Structural calculations or prescriptive compliance worksheet"
+    }
+  ],
+  "expected": {
+    "verdict": "CONDITIONAL",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Electrical single-line diagram",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached; required by the ADU profile's requiredDocuments list; no BUNDLE_IMPLIES entry covers it for this profile."
+      },
+      {
+        "label": "Utility service capacity documentation",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached; required by the ADU profile's requiredDocuments list; no BUNDLE_IMPLIES entry covers it for this profile."
+      }
+    ]
+  }
+}

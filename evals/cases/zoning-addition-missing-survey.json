@@ -1,0 +1,42 @@
+{
+  "id": "zoning-addition-missing-survey",
+  "description": "By-right rear room addition zoning review with dimensioned site plan, floor area/lot coverage calculations, and parking plan attached, but survey or legal description withheld. The survey requirement is unconditional in the zoning profile's requiredDocuments list (no qualifier), so its absence is a direct mechanical label diff (DERIVED_FROM_PROFILE_RULES). The scope explicitly states this is a by-right addition with no discretionary-review trigger, so the profile's conditional neighborhood-notification-forms requirement is correctly and entirely excluded from expected.missingDocs — matching the exclusion pattern used in remodel-wall-removal.json for its elevations requirement.",
+  "title": "Rear Room Addition Zoning Review — 512 Ashford Pl",
+  "address": "512 Ashford Pl, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "ZONING",
+  "projectType": "ADDITION",
+  "scopeOfWork": "Construct a 220 sq ft one-story room addition to the rear of an existing single-family residence in the R-1 zone. The addition maintains a 12-foot rear setback and 6-foot side setback, both above code minimums; resulting lot coverage is 34%, below the 40% maximum allowed. The existing driveway and two-car garage are unaffected and continue to meet the parking requirement. This is a permitted by-right use requiring no discretionary review, no variance, and no design review; per municipal code, neighborhood notification applies only to discretionary permits, and none applies to this by-right addition.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "dimensioned-site-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 310000,
+      "documentLabel": "Dimensioned site plan showing property lines and setbacks"
+    },
+    {
+      "fileName": "floor-area-lot-coverage-calcs.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 95000,
+      "documentLabel": "Floor area and lot coverage calculations"
+    },
+    {
+      "fileName": "parking-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 120000,
+      "documentLabel": "Parking plan"
+    }
+  ],
+  "expected": {
+    "verdict": "CONDITIONAL",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Survey or legal description",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Unconditionally required by the zoning profile's requiredDocuments list (no qualifier); not attached and not implied by any attached bundle label. Direct mechanical label diff."
+      }
+    ]
+  }
+}

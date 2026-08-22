@@ -1,0 +1,42 @@
+{
+  "id": "remodel-wall-removal",
+  "description": "Kitchen remodel that removes a load-bearing wall between the kitchen and dining room (scope explicitly states a new engineered header is needed), with floor plan, electrical plan, and plumbing diagram attached, but structural notes withheld. The scope explicitly describes the wall as load-bearing and requiring a new engineered header, so the remodel profile's load-bearing-changes requirement is triggered; that missing-doc label is HUMAN_REVIEWED because the call depends on interpreting the plain-English scope of work, not on a mechanical diff of attached document labels against the profile's requiredDocuments list. Elevations are deliberately left out of the expected list: the scope explicitly states 'No exterior changes,' so the profile's '(if exterior changes are involved)' elevation requirement plainly does not apply here — this is a determinate outcome, not an ambiguous one.",
+  "title": "Kitchen Remodel — 55 Birch Ln",
+  "address": "55 Birch Ln, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "REMODEL",
+  "scopeOfWork": "Remodel existing kitchen: remove a load-bearing wall between the kitchen and dining room to create an open floor plan, requiring a new engineered header to carry the load above; relocate two circuits to a new subpanel location; replace existing sink and dishwasher plumbing lines in place. No exterior changes.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "floor-plan-existing-proposed.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 260000,
+      "documentLabel": "Floor plan showing existing and proposed layout with dimensions"
+    },
+    {
+      "fileName": "electrical-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 110000,
+      "documentLabel": "Electrical plan (if panel or circuit changes)"
+    },
+    {
+      "fileName": "plumbing-diagram.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 90000,
+      "documentLabel": "Plumbing diagram (if fixture or line changes)"
+    }
+  ],
+  "expected": {
+    "verdict": "CONDITIONAL",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Structural notes or calculations for load-bearing changes",
+        "labelStatus": "HUMAN_REVIEWED",
+        "note": "Human-reviewed against the case scope and remodel profile. The scope explicitly states that a load-bearing wall will be removed and replaced with an engineered header, triggering the profile's structural-documentation requirement; the document is not attached."
+      }
+    ]
+  }
+}

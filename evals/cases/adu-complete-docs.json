@@ -1,0 +1,61 @@
+{
+  "id": "adu-complete-docs",
+  "description": "Detached ADU with every required document from the ADU profile attached under its exact required-document label, and a clean, code-conscious scope description. Exercises the 'nothing missing' path.",
+  "title": "Detached ADU — 1420 Willow Ave",
+  "address": "1420 Willow Ave, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "ADU",
+  "scopeOfWork": "Construct a new detached 650 sq ft accessory dwelling unit in the rear yard, single story, wood frame construction on a slab foundation. One bedroom, one bathroom, kitchenette. Meets required 4' side and rear setbacks per state ADU provisions. Separate electrical subpanel fed from the main service, which has adequate spare capacity per the attached load calculation. Fire-rated wall assembly at the property-line-adjacent side per local fire separation requirements.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "site-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 412000,
+      "documentLabel": "Dimensioned site plan showing property lines, setbacks, and both structures"
+    },
+    {
+      "fileName": "floor-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 298000,
+      "documentLabel": "Floor plans with dimensions and room labels"
+    },
+    {
+      "fileName": "elevations.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 355000,
+      "documentLabel": "Elevations for all sides"
+    },
+    {
+      "fileName": "title24.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 180000,
+      "documentLabel": "Energy compliance forms (Title 24 or local equivalent)"
+    },
+    {
+      "fileName": "structural-calcs.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 520000,
+      "documentLabel": "Structural calculations or prescriptive compliance worksheet"
+    },
+    {
+      "fileName": "electrical-single-line.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 96000,
+      "documentLabel": "Electrical single-line diagram"
+    },
+    {
+      "fileName": "utility-capacity-letter.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 64000,
+      "documentLabel": "Utility service capacity documentation"
+    }
+  ],
+  "expected": {
+    "verdict": "LIKELY_APPROVE",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+    ]
+  }
+}

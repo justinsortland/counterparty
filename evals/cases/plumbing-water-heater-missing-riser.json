@@ -1,0 +1,41 @@
+{
+  "id": "plumbing-water-heater-missing-riser",
+  "description": "Plumbing permit for a water heater replacement plus new fixtures, with fixture schedule and water heater installation details attached but the isometric/riser diagram and cleanout location plan withheld. Missing docs are DERIVED_FROM_PROFILE_RULES: exact-match diff against the plumbing profile's requiredDocuments list, none of which carry conditional '(if X)' qualifiers.",
+  "title": "Water Heater + Fixture Replacement — 900 Alder Way",
+  "address": "900 Alder Way, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "PLUMBING",
+  "projectType": "OTHER",
+  "scopeOfWork": "Replace existing 40-gallon gas water heater with a new 50-gallon unit in the same location. Replace kitchen sink and add a new dishwasher fixture, tied into the existing DWV system.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "fixture-schedule.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 45000,
+      "documentLabel": "Fixture schedule"
+    },
+    {
+      "fileName": "water-heater-install-details.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 52000,
+      "documentLabel": "Water heater installation details"
+    }
+  ],
+  "expected": {
+    "verdict": "CONDITIONAL",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": [
+      {
+        "label": "Isometric or riser diagram",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached; unconditionally required by the plumbing profile's requiredDocuments list."
+      },
+      {
+        "label": "Cleanout location plan",
+        "labelStatus": "DERIVED_FROM_PROFILE_RULES",
+        "note": "Not attached; unconditionally required by the plumbing profile's requiredDocuments list."
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "id": "new-construction-complete-docs",
+  "description": "New single-family construction with all 6 of the newConstruction profile's requiredDocuments attached under their exact required-document labels, on a flat lot with wildfire-zone detailing addressed and all trades covered by a deferred-submittal letter. Every required document is present, so expected.missingDocs is empty; this is a mechanical outcome of the attached labels matching the profile's requiredDocuments list one-to-one. Classifying the overall verdict still requires a human reviewer to weigh severity and completeness rather than a mechanical label diff; a human reviewer made that call here, so verdictLabelStatus is HUMAN_REVIEWED, not provisional.",
+  "title": "New SFR (Complete Submittal) — 340 Foxglove Way",
+  "address": "340 Foxglove Way, Springfield, CA",
+  "jurisdiction": "Springfield, CA",
+  "permitType": "BUILDING",
+  "projectType": "NEW_CONSTRUCTION",
+  "scopeOfWork": "New 1,850 sq ft single-story single-family residence, wood frame over a conventional slab foundation, on a flat interior lot with no slope in excess of 5%. Property is within a moderate fire hazard severity zone; the attached plan set includes ignition-resistant construction detailing along the property-line-facing wall consistent with local wildland-urban-interface requirements. All trades (electrical, plumbing, mechanical) are addressed via the attached deferred-submittal letter.",
+  "reviewContext": null,
+  "artifacts": [
+    {
+      "fileName": "full-plan-set.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 1750000,
+      "documentLabel": "Full architectural plan set (site, floor plans, elevations, sections)"
+    },
+    {
+      "fileName": "structural-drawings-calcs.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 620000,
+      "documentLabel": "Structural drawings and calculations"
+    },
+    {
+      "fileName": "soils-geotech-report.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 480000,
+      "documentLabel": "Soils or geotechnical report"
+    },
+    {
+      "fileName": "energy-compliance-forms.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 150000,
+      "documentLabel": "Energy compliance forms"
+    },
+    {
+      "fileName": "grading-drainage-plan.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 210000,
+      "documentLabel": "Grading and drainage plan"
+    },
+    {
+      "fileName": "trades-deferred-submittal.pdf",
+      "mimeType": "application/pdf",
+      "sizeBytes": 195000,
+      "documentLabel": "Electrical, plumbing, and mechanical plans or deferred submittal letters"
+    }
+  ],
+  "expected": {
+    "verdict": "LIKELY_APPROVE",
+    "verdictLabelStatus": "HUMAN_REVIEWED",
+    "missingDocs": []
+  }
+}

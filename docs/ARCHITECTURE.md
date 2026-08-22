@@ -154,6 +154,11 @@ IssueSeverity     CRITICAL | MAJOR | MINOR
 - Run via `npm run eval` (`scripts/run-eval.ts`); `--mock` uses the existing
   `MOCK_REVIEWER` flag for a zero-cost smoke test. Output is JSON + Markdown
   written to `evals/results/` (gitignored — run artifacts, not source).
+- Case-labeling status: the case set currently has 12 cases; every
+  judgment-dependent expected label — every verdict, and every missing-doc
+  label requiring scope-of-work interpretation — has been human-reviewed by
+  the repo owner and is marked `HUMAN_REVIEWED`, while mechanically-derived
+  missing-doc labels remain `DERIVED_FROM_PROFILE_RULES` by design.
 
 ## V1 Design Decisions
 
