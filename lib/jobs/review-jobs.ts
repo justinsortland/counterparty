@@ -161,10 +161,15 @@ export async function failReviewJob(
 // than this timeout before the promise succeeds or fails." Worst case here
 // is roughly 3 attempts * 10 minutes = ~30 minutes before runReview() itself
 // gives up — not a safely-bounded number to derive a stale threshold from.
-// Since there is no explicit, safely-bounded project-level timeout, this
-// uses the conservative fixed 15-minute default instead of deriving one from
-// the SDK's effectively-unbounded-feeling worst case.
-const STALE_THRESHOLD_MS = 15 * 60 * 1000;
+// Since there is no explicit, safely-bounded project-level timeout, and the
+// ownership-fencing guard in failReviewJob() already makes a stale sweep
+// incorrectly reclaiming a still-legitimately-running job a performance/UX
+// cost (an unnecessary retry) rather than a correctness risk, this uses a
+// deliberately generous fixed 45-minute default — biased toward not falsely
+// reclaiming a legitimate expensive review — rather than deriving one from
+// the SDK's effectively-unbounded-feeling worst case. Actual production
+// latency/observability can justify tightening this later.
+const STALE_THRESHOLD_MS = 45 * 60 * 1000;
 
 export type StaleRecoveryOutcome = {
   jobId: string;
