@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "eval": "tsx scripts/run-eval.ts",
+    "worker": "tsx scripts/review-worker.ts",
     "db:seed": "prisma db seed",
     "postinstall": "prisma generate"
   },
