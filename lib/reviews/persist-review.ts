@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import type { PermitType, ProjectType, SubmissionStatus } from "@prisma/client";
+import type { PermitType, ProjectType, ReviewJob, SubmissionStatus } from "@prisma/client";
 import { REVIEW_MODEL, PROMPT_VERSION } from "../ai/reviewer";
 import type { ArtifactMeta, ReviewResult } from "../ai/reviewer";
 
@@ -136,16 +136,48 @@ export async function persistReviewResult(params: PersistReviewResultParams): Pr
   await persistReviewCore(params);
 }
 
+// Thrown when the ownership-guarded SUCCEEDED transition (below) matches
+// zero rows — i.e. this claimed attempt (id + RUNNING + lockedBy + attempts,
+// all captured at claim time) has been superseded by a newer attempt, most
+// likely because stale-job recovery (recoverStaleReviewJobs()) reclaimed the
+// job out from under a worker that was actually still alive and about to
+// finish. Thrown INSIDE the transaction callback so the whole transaction —
+// including the Review/ReviewIssue/Submission writes staged earlier in the
+// same callback — rolls back. Deliberately not a PrismaClientKnownRequestError
+// with code P2034, so persistReviewCore()'s serialization-conflict retry
+// loop never catches or retries it; it propagates on the first occurrence.
+export class ReviewJobOwnershipLostError extends Error {
+  constructor(jobId: string) {
+    super(
+      `ReviewJob ${jobId} ownership lost before it could be marked SUCCEEDED — this attempt was superseded by a newer attempt. Rolling back the entire transaction.`
+    );
+    this.name = "ReviewJobOwnershipLostError";
+  }
+}
+
+export type ReviewJobOwnership = Pick<ReviewJob, "id" | "lockedBy" | "attempts">;
+
 // Worker-path wrapper: performs the same Review/ReviewIssue/Submission
 // writes as persistReviewResult(), plus transitions the associated
 // ReviewJob to SUCCEEDED, all atomically in one SERIALIZABLE transaction.
+//
+// `job` must carry the ownership identity captured at claim time (id,
+// lockedBy, attempts) — the SUCCEEDED transition is ownership-guarded on
+// all three (plus status = RUNNING) so a superseded attempt can never mark
+// a newer attempt's job SUCCEEDED. See ReviewJobOwnershipLostError above for
+// what happens when the guard misses.
 export async function persistReviewResultAndCompleteJob(
   params: PersistReviewResultParams,
-  jobId: string
+  job: ReviewJobOwnership
 ): Promise<void> {
   await persistReviewCore(params, async (tx) => {
-    await tx.reviewJob.update({
-      where: { id: jobId },
+    const { count } = await tx.reviewJob.updateMany({
+      where: {
+        id: job.id,
+        status: "RUNNING",
+        lockedBy: job.lockedBy,
+        attempts: job.attempts,
+      },
       data: {
         status: "SUCCEEDED",
         completedAt: new Date(),
@@ -154,5 +186,9 @@ export async function persistReviewResultAndCompleteJob(
         lastError: null,
       },
     });
+
+    if (count === 0) {
+      throw new ReviewJobOwnershipLostError(job.id);
+    }
   });
 }

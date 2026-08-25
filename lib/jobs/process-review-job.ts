@@ -75,7 +75,7 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
         submission,
         result,
       },
-      job.id
+      job
     );
   } catch (error) {
     const { retryable, message } = classifyError(error);

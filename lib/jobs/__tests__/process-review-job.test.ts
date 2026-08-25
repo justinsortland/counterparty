@@ -111,7 +111,7 @@ beforeEach(() => {
 
 describe("processReviewJob — success path", () => {
   it("loads the submission, runs the review, and atomically persists + completes the job", async () => {
-    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3 };
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
 
     await processReviewJob(job as never);
 
@@ -121,6 +121,9 @@ describe("processReviewJob — success path", () => {
     expect(mockSelectProfile).toHaveBeenCalledWith("BUILDING", "DECK_PATIO");
     expect(mockBuildReviewInput).toHaveBeenCalledWith(SUBMISSION_ROW, PROFILE);
     expect(mockRunReview).toHaveBeenCalledWith(INPUT);
+    // persistReviewResultAndCompleteJob() now receives the full claimed job
+    // (its ownership identity — id/lockedBy/attempts — is used for the
+    // ownership-guarded SUCCEEDED transition; see persist-review.test.ts).
     expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
       {
         workspaceId: "ws-1",
@@ -128,7 +131,7 @@ describe("processReviewJob — success path", () => {
         submission: SUBMISSION_ROW,
         result: RESULT,
       },
-      "job-1"
+      job
     );
     expect(mockFailReviewJob).not.toHaveBeenCalled();
   });

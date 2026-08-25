@@ -10,12 +10,12 @@ import { Prisma } from "@prisma/client";
 // following the same convention as lib/jobs/__tests__/review-jobs.test.ts.
 // ---------------------------------------------------------------------------
 
-const { mockTransaction, mockCount, mockReviewCreate, mockSubmissionUpdate, mockReviewJobUpdate } = vi.hoisted(() => ({
+const { mockTransaction, mockCount, mockReviewCreate, mockSubmissionUpdate, mockReviewJobUpdateMany } = vi.hoisted(() => ({
   mockTransaction: vi.fn(),
   mockCount: vi.fn(),
   mockReviewCreate: vi.fn(),
   mockSubmissionUpdate: vi.fn(),
-  mockReviewJobUpdate: vi.fn(),
+  mockReviewJobUpdateMany: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -24,14 +24,16 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-const { persistReviewResult, persistReviewResultAndCompleteJob } = await import("../persist-review");
+const { persistReviewResult, persistReviewResultAndCompleteJob, ReviewJobOwnershipLostError } = await import(
+  "../persist-review"
+);
 import type { ReviewResult, ArtifactMeta } from "@/lib/ai/reviewer";
 
 function makeTx() {
   return {
     review: { count: mockCount, create: mockReviewCreate },
     submission: { update: mockSubmissionUpdate },
-    reviewJob: { update: mockReviewJobUpdate },
+    reviewJob: { updateMany: mockReviewJobUpdateMany },
   };
 }
 
@@ -40,9 +42,12 @@ beforeEach(() => {
   mockCount.mockReset();
   mockReviewCreate.mockReset();
   mockSubmissionUpdate.mockReset();
-  mockReviewJobUpdate.mockReset();
+  mockReviewJobUpdateMany.mockReset();
 
   mockCount.mockResolvedValue(0);
+  // Default: ownership guard always matches one row unless a test overrides
+  // this to simulate a superseded/lost-ownership attempt (count: 0).
+  mockReviewJobUpdateMany.mockResolvedValue({ count: 1 });
 
   // $transaction invokes the callback with a tx client exposing the same
   // shape as `db`, matching how requestReview() previously used it directly.
@@ -281,12 +286,14 @@ describe("persistReviewResult — status derivation", () => {
       result: resultWith(),
     });
 
-    expect(mockReviewJobUpdate).not.toHaveBeenCalled();
+    expect(mockReviewJobUpdateMany).not.toHaveBeenCalled();
   });
 });
 
-describe("persistReviewResultAndCompleteJob — atomic job completion", () => {
-  it("marks the ReviewJob SUCCEEDED inside the same transaction as the Review/Submission writes", async () => {
+const CLAIMED_JOB = { id: "job-1", lockedBy: "worker-1", attempts: 1 };
+
+describe("persistReviewResultAndCompleteJob — atomic job completion, ownership guard succeeds", () => {
+  it("marks the ReviewJob SUCCEEDED inside the same transaction as the Review/Submission writes, via an ownership-guarded updateMany", async () => {
     const callOrder: string[] = [];
     mockReviewCreate.mockImplementation(async () => {
       callOrder.push("review.create");
@@ -294,8 +301,9 @@ describe("persistReviewResultAndCompleteJob — atomic job completion", () => {
     mockSubmissionUpdate.mockImplementation(async () => {
       callOrder.push("submission.update");
     });
-    mockReviewJobUpdate.mockImplementation(async () => {
-      callOrder.push("reviewJob.update");
+    mockReviewJobUpdateMany.mockImplementation(async () => {
+      callOrder.push("reviewJob.updateMany");
+      return { count: 1 };
     });
 
     await persistReviewResultAndCompleteJob(
@@ -305,13 +313,13 @@ describe("persistReviewResultAndCompleteJob — atomic job completion", () => {
         submission: SUBMISSION,
         result: resultWith(),
       },
-      "job-1"
+      CLAIMED_JOB
     );
 
     expect(mockTransaction).toHaveBeenCalledTimes(1);
-    expect(callOrder).toEqual(["review.create", "submission.update", "reviewJob.update"]);
-    expect(mockReviewJobUpdate).toHaveBeenCalledWith({
-      where: { id: "job-1" },
+    expect(callOrder).toEqual(["review.create", "submission.update", "reviewJob.updateMany"]);
+    expect(mockReviewJobUpdateMany).toHaveBeenCalledWith({
+      where: { id: "job-1", status: "RUNNING", lockedBy: "worker-1", attempts: 1 },
       data: {
         status: "SUCCEEDED",
         completedAt: expect.any(Date),
@@ -320,6 +328,81 @@ describe("persistReviewResultAndCompleteJob — atomic job completion", () => {
         lastError: null,
       },
     });
+  });
+});
+
+describe("persistReviewResultAndCompleteJob — ownership guard misses (superseded attempt)", () => {
+  it("throws ReviewJobOwnershipLostError and the whole $transaction call rejects when the guarded update matches zero rows", async () => {
+    mockReviewJobUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      persistReviewResultAndCompleteJob(
+        {
+          workspaceId: "ws-1",
+          submissionId: "sub-1",
+          submission: SUBMISSION,
+          result: resultWith(),
+        },
+        CLAIMED_JOB
+      )
+    ).rejects.toBeInstanceOf(ReviewJobOwnershipLostError);
+
+    // The mocked $transaction() implementation `await`s the callback inline
+    // (see beforeEach above), so a throw from inside the callback rejects
+    // the outer $transaction() promise directly — this is the mocked-test
+    // analogue of "the whole transaction rolled back": we can't observe a
+    // real Postgres ROLLBACK here, only that the transaction callback threw
+    // and the $transaction() call itself rejected rather than resolving,
+    // which is exactly the condition that causes Prisma to roll back for
+    // real against Postgres.
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry via the P2034 serialization-conflict loop — it is not a PrismaClientKnownRequestError", async () => {
+    mockReviewJobUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      persistReviewResultAndCompleteJob(
+        {
+          workspaceId: "ws-1",
+          submissionId: "sub-1",
+          submission: SUBMISSION,
+          result: resultWith(),
+        },
+        CLAIMED_JOB
+      )
+    ).rejects.toThrow();
+
+    // Only one attempt — proves the ownership-lost error propagated
+    // immediately rather than being swept into the up-to-3-attempt P2034
+    // retry loop that persistReviewCore() uses for genuine serialization
+    // conflicts.
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("still attempts the Review/Submission writes before the ownership check runs (they are staged in the same callback, then rolled back together)", async () => {
+    mockReviewJobUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      persistReviewResultAndCompleteJob(
+        {
+          workspaceId: "ws-1",
+          submissionId: "sub-1",
+          submission: SUBMISSION,
+          result: resultWith(),
+        },
+        CLAIMED_JOB
+      )
+    ).rejects.toBeInstanceOf(ReviewJobOwnershipLostError);
+
+    // These calls did happen against the mocked tx client, staged inside the
+    // same transaction callback as the failed ownership check — in a real
+    // Postgres transaction this is exactly what gets rolled back when the
+    // callback throws. A mocked test cannot independently confirm "no row
+    // is left committed" beyond this: that guarantee comes from Postgres
+    // transaction semantics, which this test does not execute.
+    expect(mockReviewCreate).toHaveBeenCalledTimes(1);
+    expect(mockSubmissionUpdate).toHaveBeenCalledTimes(1);
   });
 });
 
