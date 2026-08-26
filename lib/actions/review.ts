@@ -4,14 +4,38 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
-import { runReview, REVIEW_MODEL, buildReviewInput } from "@/lib/ai/reviewer";
-import { selectProfile } from "@/lib/ai/review-profiles";
-import { persistReviewResult } from "@/lib/reviews/persist-review";
+import { enqueueReviewJob } from "@/lib/jobs/review-jobs";
+import type { ReviewJobStatus } from "@prisma/client";
+
+// ---------------------------------------------------------------------------
+// Active-job lookup
+//
+// Read-only helper used by requestReview()'s active-job precheck below (and
+// available to any other page-data-loading code that needs to distinguish
+// QUEUED / RUNNING / no active job for a submission). This is NOT a
+// client-callable endpoint and does not poll — callers invoke it once per
+// server render/action.
+// ---------------------------------------------------------------------------
+
+export type ActiveReviewJobStatus = Extract<ReviewJobStatus, "QUEUED" | "RUNNING">;
+
+export async function getActiveReviewJobStatus(
+  submissionId: string,
+  workspaceId: string
+): Promise<ActiveReviewJobStatus | null> {
+  const job = await db.reviewJob.findFirst({
+    where: {
+      submissionId,
+      submission: { workspaceId },
+      status: { in: ["QUEUED", "RUNNING"] },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { status: true },
+  });
+  return (job?.status as ActiveReviewJobStatus | undefined) ?? null;
+}
 
 export async function requestReview(formData: FormData): Promise<void> {
-  console.log("[review] ── entry");
-  console.log("[review] ANTHROPIC_API_KEY set:", !!process.env.ANTHROPIC_API_KEY);
-
   let submissionId: string | undefined;
 
   try {
@@ -20,61 +44,31 @@ export async function requestReview(formData: FormData): Promise<void> {
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    console.log("[review] auth:", user ? `uid=${user.id}` : "NO USER");
     if (!user) redirect("/login");
 
     // ── Workspace
     const workspaceId = await getWorkspaceId(user.id);
-    console.log("[review] workspaceId:", workspaceId);
 
-    // ── submissionId from form
+    // ── Form data
     const rawId = (formData.get("submissionId") as string)?.trim();
-    console.log("[review] submissionId:", rawId);
     if (!rawId) throw new Error("Missing submissionId");
     submissionId = rawId; // assign outer let for catch-block redirect
+
+    const idempotencyToken = (formData.get("idempotencyToken") as string)?.trim();
+    if (!idempotencyToken) throw new Error("Missing idempotencyToken");
 
     // ── Ownership check
     const submission = await db.submission.findFirst({
       where: { id: rawId, workspaceId },
-      select: {
-        id: true,
-        title: true,
-        address: true,
-        jurisdiction: true,
-        permitType: true,
-        projectType: true,
-        scopeOfWork: true,
-        reviewContext: true,
-        artifacts: {
-          orderBy: { createdAt: "asc" },
-          select: { fileName: true, mimeType: true, sizeBytes: true, documentLabel: true },
-        },
-      },
+      select: { id: true },
     });
-    console.log("[review] submission found:", !!submission);
     if (!submission) throw new Error("Submission not found");
 
-    // ── Profile
-    const profile = selectProfile(submission.permitType, submission.projectType);
-    console.log("[review] profile:", profile.id);
-
-    // ── AI call
-    console.log("[review] calling runReview — model:", REVIEW_MODEL);
-    const result = await runReview(buildReviewInput(submission, profile));
-    console.log(
-      "[review] runReview complete — verdict:", result.verdict,
-      "issues:", result.issues.length,
-      "missingDocs:", result.missingDocs.length
-    );
-
-    // ── Persist
-    await persistReviewResult({
-      workspaceId,
-      submissionId: rawId,
-      submission,
-      result,
-    });
-
+    // ── Idempotent enqueue: skip if a job is already queued/running
+    const activeStatus = await getActiveReviewJobStatus(rawId, workspaceId);
+    if (!activeStatus) {
+      await enqueueReviewJob(rawId, `review:${rawId}:${idempotencyToken}`);
+    }
   } catch (err) {
     console.error("[review] ── ERROR ──");
     console.error(err);
@@ -86,6 +80,5 @@ export async function requestReview(formData: FormData): Promise<void> {
     throw err;
   }
 
-  console.log("[review] redirecting to /submissions/" + submissionId);
   redirect(`/submissions/${submissionId}`);
 }

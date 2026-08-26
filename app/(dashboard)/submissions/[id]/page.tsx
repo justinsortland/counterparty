@@ -72,8 +72,27 @@ async function getSubmission(id: string, workspaceId: string) {
           },
         },
       },
+      reviewJobs: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { status: true },
+      },
     },
   });
+}
+
+// Reduces the latest ReviewJob (if any) down to the three states the page
+// cares about: an active job's status, or null when there is no job at all
+// or the latest one is already in a terminal state (SUCCEEDED/FAILED/
+// DEAD_LETTER). Static only — no polling.
+function getActiveJobStatus(
+  reviewJobs: { status: string }[]
+): "QUEUED" | "RUNNING" | null {
+  const latest = reviewJobs[0];
+  if (latest?.status === "QUEUED" || latest?.status === "RUNNING") {
+    return latest.status;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -569,6 +588,12 @@ export default async function SubmissionDetailPage({
 
   const profile = selectProfile(submission.permitType, submission.projectType);
   const coverage = computeCoverage(profile.requiredDocuments, submission.artifacts);
+  const activeJobStatus = getActiveJobStatus(submission.reviewJobs);
+  // Fresh per server render: a page refresh gets a new token (harmless — the
+  // active-job precheck in requestReview() still prevents a duplicate active
+  // job), while a genuinely new render after the job reaches a terminal
+  // state naturally gets a new token for a legitimate new review.
+  const idempotencyToken = crypto.randomUUID();
 
   // Generate signed download URLs for artifacts (1-hour expiry)
   const adminClient = createAdminClient();
@@ -821,10 +846,19 @@ export default async function SubmissionDetailPage({
                 Review failed. Check server logs for details.
               </p>
             )}
-            <form action={requestReview}>
-              <input type="hidden" name="submissionId" value={submission.id} />
-              <RequestReviewButton />
-            </form>
+            <div className="flex items-center gap-3">
+              <form action={requestReview}>
+                <input type="hidden" name="submissionId" value={submission.id} />
+                <input type="hidden" name="idempotencyToken" value={idempotencyToken} />
+                <RequestReviewButton disabled={activeJobStatus !== null} />
+              </form>
+              {activeJobStatus === "QUEUED" && (
+                <span className="text-xs font-medium text-zinc-500">Queued</span>
+              )}
+              {activeJobStatus === "RUNNING" && (
+                <span className="text-xs font-medium text-zinc-500">Reviewing…</span>
+              )}
+            </div>
           </div>
 
           {submission.reviews.length === 0 ? (
