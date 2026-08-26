@@ -13,6 +13,7 @@ import { DeleteButton } from "../_components/delete-button";
 import { DuplicateButton } from "../_components/duplicate-button";
 import { SaveTemplateButton } from "./_components/save-template-button";
 import { RequestReviewButton } from "./_components/request-review-button";
+import { ReviewJobStatusView } from "./_components/review-job-status";
 import { selectProfile } from "@/lib/ai/review-profiles";
 import { computeCoverage } from "@/lib/ai/document-coverage";
 import { computeDelta } from "@/lib/ai/review-delta";
@@ -75,22 +76,24 @@ async function getSubmission(id: string, workspaceId: string) {
       reviewJobs: {
         orderBy: { createdAt: "desc" },
         take: 1,
-        select: { status: true },
+        select: { id: true, status: true },
       },
     },
   });
 }
 
-// Reduces the latest ReviewJob (if any) down to the three states the page
-// cares about: an active job's status, or null when there is no job at all
-// or the latest one is already in a terminal state (SUCCEEDED/FAILED/
-// DEAD_LETTER). Static only — no polling.
-function getActiveJobStatus(
-  reviewJobs: { status: string }[]
-): "QUEUED" | "RUNNING" | null {
+// Reduces the latest ReviewJob (if any) down to what the page cares about:
+// the active job's id + status, or null when there is no job at all or the
+// latest one is already in a terminal state (SUCCEEDED/FAILED/DEAD_LETTER).
+// This is a plain, static reduction on server-rendered data — it does not
+// poll. When non-null, the page mounts the client-side polling component
+// (ReviewJobStatusView) for that specific job; otherwise nothing polls.
+function getActiveReviewJob(
+  reviewJobs: { id: string; status: string }[]
+): { id: string; status: "QUEUED" | "RUNNING" } | null {
   const latest = reviewJobs[0];
   if (latest?.status === "QUEUED" || latest?.status === "RUNNING") {
-    return latest.status;
+    return { id: latest.id, status: latest.status };
   }
   return null;
 }
@@ -588,7 +591,7 @@ export default async function SubmissionDetailPage({
 
   const profile = selectProfile(submission.permitType, submission.projectType);
   const coverage = computeCoverage(profile.requiredDocuments, submission.artifacts);
-  const activeJobStatus = getActiveJobStatus(submission.reviewJobs);
+  const activeJob = getActiveReviewJob(submission.reviewJobs);
   // Fresh per server render: a page refresh gets a new token (harmless — the
   // active-job precheck in requestReview() still prevents a duplicate active
   // job), while a genuinely new render after the job reaches a terminal
@@ -850,13 +853,14 @@ export default async function SubmissionDetailPage({
               <form action={requestReview}>
                 <input type="hidden" name="submissionId" value={submission.id} />
                 <input type="hidden" name="idempotencyToken" value={idempotencyToken} />
-                <RequestReviewButton disabled={activeJobStatus !== null} />
+                <RequestReviewButton disabled={activeJob !== null} />
               </form>
-              {activeJobStatus === "QUEUED" && (
-                <span className="text-xs font-medium text-zinc-500">Queued</span>
-              )}
-              {activeJobStatus === "RUNNING" && (
-                <span className="text-xs font-medium text-zinc-500">Reviewing…</span>
+              {activeJob && (
+                <ReviewJobStatusView
+                  submissionId={submission.id}
+                  jobId={activeJob.id}
+                  initialStatus={activeJob.status}
+                />
               )}
             </div>
           </div>

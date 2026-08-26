@@ -62,7 +62,7 @@ vi.mock("@/lib/jobs/review-jobs", () => ({
   enqueueReviewJob: mockEnqueueReviewJob,
 }));
 
-const { requestReview } = await import("../review");
+const { requestReview, getReviewJobStatus } = await import("../review");
 
 const USER = { id: "user-1" };
 const WORKSPACE_ID = "ws-1";
@@ -203,6 +203,90 @@ describe("requestReview — ownership preserved", () => {
     expect(mockSubmissionFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: SUBMISSION_ID, workspaceId: WORKSPACE_ID },
+      })
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getReviewJobStatus() — safe, client-pollable job-status read
+// ---------------------------------------------------------------------------
+
+const JOB_ID = "job-1";
+
+describe("getReviewJobStatus — returns the right status", () => {
+  it.each(["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "DEAD_LETTER"] as const)(
+    "returns %s",
+    async (status) => {
+      mockReviewJobFindFirst.mockResolvedValue({ id: JOB_ID, status });
+
+      const result = await getReviewJobStatus(SUBMISSION_ID, JOB_ID);
+
+      expect(result).toEqual({ id: JOB_ID, status });
+    }
+  );
+
+  it("scopes the lookup to the given jobId, submissionId, and the caller's workspace", async () => {
+    mockReviewJobFindFirst.mockResolvedValue({ id: JOB_ID, status: "RUNNING" });
+
+    await getReviewJobStatus(SUBMISSION_ID, JOB_ID);
+
+    expect(mockReviewJobFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: JOB_ID,
+          submissionId: SUBMISSION_ID,
+          submission: { workspaceId: WORKSPACE_ID },
+        },
+      })
+    );
+  });
+});
+
+describe("getReviewJobStatus — cross-workspace / not-found safety", () => {
+  it("returns null (not a thrown error) when the job doesn't exist or doesn't belong to the submission/workspace", async () => {
+    mockReviewJobFindFirst.mockResolvedValue(null);
+
+    const result = await getReviewJobStatus(SUBMISSION_ID, JOB_ID);
+
+    expect(result).toBeNull();
+  });
+
+  it("returns null when there is no authenticated user, without querying the job", async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null } });
+
+    const result = await getReviewJobStatus(SUBMISSION_ID, JOB_ID);
+
+    expect(result).toBeNull();
+    expect(mockReviewJobFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("getReviewJobStatus — safe response shape", () => {
+  it("only returns id and status — never lastError, lockedBy, lockedAt, or attempts", async () => {
+    // Simulate the ORM only ever returning the selected fields (as it would
+    // with select: { id: true, status: true }), so any accidental widening
+    // of the select clause would surface here too.
+    mockReviewJobFindFirst.mockResolvedValue({ id: JOB_ID, status: "RUNNING" });
+
+    const result = await getReviewJobStatus(SUBMISSION_ID, JOB_ID);
+
+    expect(result).not.toBeNull();
+    expect(Object.keys(result!).sort()).toEqual(["id", "status"]);
+    expect((result as unknown as Record<string, unknown>).lastError).toBeUndefined();
+    expect((result as unknown as Record<string, unknown>).lockedBy).toBeUndefined();
+    expect((result as unknown as Record<string, unknown>).lockedAt).toBeUndefined();
+    expect((result as unknown as Record<string, unknown>).attempts).toBeUndefined();
+  });
+
+  it("selects only id and status from the database", async () => {
+    mockReviewJobFindFirst.mockResolvedValue({ id: JOB_ID, status: "RUNNING" });
+
+    await getReviewJobStatus(SUBMISSION_ID, JOB_ID);
+
+    expect(mockReviewJobFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: { id: true, status: true },
       })
     );
   });

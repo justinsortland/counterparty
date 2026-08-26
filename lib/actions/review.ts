@@ -6,6 +6,7 @@ import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
 import { enqueueReviewJob } from "@/lib/jobs/review-jobs";
 import type { ReviewJobStatus } from "@prisma/client";
+import type { ReviewJobStatusValue } from "@/lib/reviews/poll-status";
 
 // ---------------------------------------------------------------------------
 // Active-job lookup
@@ -33,6 +34,53 @@ export async function getActiveReviewJobStatus(
     select: { status: true },
   });
   return (job?.status as ActiveReviewJobStatus | undefined) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Job-status read for client-side polling
+//
+// A client-callable server action (invoked directly, not as a form action —
+// same convention as e.g. lib/actions/submission.ts's deleteSubmissions())
+// used by the review-job-status polling component. Read-only, and
+// deliberately returns only the fields the UI needs to render — never
+// lastError, lockedBy, lockedAt, attempts, or timestamps, since those can
+// carry queue-internal or model-error detail that shouldn't reach the
+// browser.
+//
+// Cross-workspace / not-found safety: if the caller isn't authenticated, the
+// job doesn't exist, the job doesn't belong to the given submission, or the
+// submission doesn't belong to the caller's workspace, this returns null in
+// every case — the response shape never distinguishes "doesn't exist" from
+// "exists but isn't yours". Unlike requestReview() (a form action), this
+// does not redirect on missing auth: it's a background poll, and forcing an
+// unexpected client-side navigation on a transient auth hiccup would be
+// worse UX than just returning null and letting the poll retry.
+// ---------------------------------------------------------------------------
+
+export type ReviewJobStatusResult = { id: string; status: ReviewJobStatusValue } | null;
+
+export async function getReviewJobStatus(
+  submissionId: string,
+  jobId: string
+): Promise<ReviewJobStatusResult> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const workspaceId = await getWorkspaceId(user.id);
+
+  const job = await db.reviewJob.findFirst({
+    where: {
+      id: jobId,
+      submissionId,
+      submission: { workspaceId },
+    },
+    select: { id: true, status: true },
+  });
+
+  return job ?? null;
 }
 
 export async function requestReview(formData: FormData): Promise<void> {
