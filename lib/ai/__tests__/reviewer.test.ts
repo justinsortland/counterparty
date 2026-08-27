@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   PROMPT_VERSION,
   buildSystemPrompt,
   buildUserMessage,
   buildReviewInput,
+  buildEvidenceCatalog,
   validateAndNormalize,
   ReviewParseError,
 } from "../reviewer";
@@ -194,8 +195,8 @@ function prompt(): string {
 // ---------------------------------------------------------------------------
 
 describe("PROMPT_VERSION", () => {
-  it("is v7r (reconstructed v7-lineage production behavior)", () => {
-    expect(PROMPT_VERSION).toBe("v7r");
+  it("is v7r-evidence (v7r + the evidence-grounding contract)", () => {
+    expect(PROMPT_VERSION).toBe("v7r-evidence");
   });
 });
 
@@ -451,8 +452,11 @@ describe("validateAndNormalize — issues-only contract", () => {
     };
   }
 
+  const NO_EVIDENCE = new Set<string>();
+  const EGRESS_EVIDENCE = new Set<string>(["scope:scopeOfWork"]);
+
   it("the normalized result has exactly verdict, summary, missingDocs, issues, rawPayload", () => {
-    const result = validateAndNormalize(baseRaw());
+    const result = validateAndNormalize(baseRaw(), NO_EVIDENCE);
     expect(Object.keys(result).sort()).toEqual(
       ["issues", "missingDocs", "rawPayload", "summary", "verdict"].sort()
     );
@@ -468,7 +472,8 @@ describe("validateAndNormalize — issues-only contract", () => {
             codeReference: null,
           },
         ],
-      })
+      }),
+      NO_EVIDENCE
     );
     expect(result).not.toHaveProperty("reviewChecks");
     expect(Object.keys(result).sort()).toEqual(
@@ -476,7 +481,7 @@ describe("validateAndNormalize — issues-only contract", () => {
     );
   });
 
-  it("issues normalization is unaffected by the reviewChecks removal", () => {
+  it("issues normalization is unaffected by the reviewChecks removal (regression — verdict/summary/missingDocs paths untouched)", () => {
     const result = validateAndNormalize(
       baseRaw({
         issues: [
@@ -485,9 +490,11 @@ describe("validateAndNormalize — issues-only contract", () => {
             category: "Egress",
             description: "Missing egress window in bedroom.",
             codeReference: "IRC R310.1",
+            evidenceRefs: ["scope:scopeOfWork"],
           },
         ],
-      })
+      }),
+      EGRESS_EVIDENCE
     );
     expect(result.issues).toEqual([
       {
@@ -495,8 +502,286 @@ describe("validateAndNormalize — issues-only contract", () => {
         category: "Egress",
         description: "Missing egress window in bedroom.",
         codeReference: "IRC R310.1",
+        evidenceRefs: ["scope:scopeOfWork"],
       },
     ]);
+  });
+
+  it("regression: an invalid verdict still fails validation the same way regardless of evidenceRefs", () => {
+    expect(() => validateAndNormalize(baseRaw({ verdict: "NOT_A_VERDICT" }), NO_EVIDENCE)).toThrow(
+      /invalid verdict/
+    );
+  });
+
+  it("regression: a missing summary still fails validation the same way regardless of evidenceRefs", () => {
+    expect(() => validateAndNormalize(baseRaw({ summary: "" }), NO_EVIDENCE)).toThrow(
+      /missing or empty summary/
+    );
+  });
+
+  it("regression: missingDocs non-string entries are still silently filtered, not a validation failure", () => {
+    const result = validateAndNormalize(baseRaw({ missingDocs: ["Site plan", 42, null] }), NO_EVIDENCE);
+    expect(result.missingDocs).toEqual(["Site plan"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Evidence grounding contract — catalog generation + validateAndNormalize()
+// strict evidenceRefs enforcement.
+// ---------------------------------------------------------------------------
+
+describe("buildEvidenceCatalog — determinism and ID scheme", () => {
+  function catalogInput(overrides: Partial<ReviewInput> = {}): ReviewInput {
+    return {
+      title: "New single-family home",
+      address: "123 Main St",
+      jurisdiction: "Example County",
+      permitType: "BUILDING",
+      projectType: "NEW_CONSTRUCTION",
+      scopeOfWork: "Construct a new single-family residence.",
+      reviewContext: null,
+      artifacts: [
+        {
+          fileName: "site-plan.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 250_000,
+          documentLabel: "Site plan drawn to scale showing property lines, setbacks, and structure footprint",
+          artifactId: "artifact-cuid-1",
+        },
+        {
+          fileName: "unlabeled-upload.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 10_000,
+          documentLabel: null,
+        },
+      ],
+      profile: {
+        id: "building-new-construction",
+        displayName: "New Construction Building Permit",
+        reviewerGuidance: "Verify full plan set completeness.",
+        requiredDocuments: [
+          "Site plan drawn to scale showing property lines, setbacks, and structure footprint",
+          "Floor plan with dimensions, room labels, and door/window schedule",
+        ],
+        focusAreas: ["Plan completeness"],
+      },
+      ...overrides,
+    };
+  }
+
+  it("produces the same catalog (structurally) for the same ReviewInput across multiple calls", () => {
+    const input = catalogInput();
+    const first = buildEvidenceCatalog(input);
+    const second = buildEvidenceCatalog(catalogInput());
+    expect(first).toEqual(second);
+  });
+
+  it("uses semantic scope:<field> IDs for scope facts, omitting scope:reviewContext when reviewContext is null", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const scopeIds = catalog.filter((i) => i.type === "SCOPE_FACT").map((i) => i.id);
+    expect(scopeIds).toEqual([
+      "scope:title",
+      "scope:address",
+      "scope:jurisdiction",
+      "scope:permitType",
+      "scope:projectType",
+      "scope:scopeOfWork",
+    ]);
+  });
+
+  it("includes scope:reviewContext when reviewContext is present", () => {
+    const catalog = buildEvidenceCatalog(catalogInput({ reviewContext: "No HOA restrictions." }));
+    const item = catalog.find((i) => i.id === "scope:reviewContext");
+    expect(item).toEqual({
+      id: "scope:reviewContext",
+      type: "SCOPE_FACT",
+      label: "Additional context from applicant",
+      value: "No HOA restrictions.",
+    });
+  });
+
+  it("uses artifact:<artifactId> when the ReviewInput artifact carries a real artifactId", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const ids = catalog.filter((i) => i.type === "ARTIFACT").map((i) => i.id);
+    expect(ids[0]).toBe("artifact:artifact-cuid-1");
+  });
+
+  it("falls back to a positional artifact:<index> ID when artifactId is absent", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const ids = catalog.filter((i) => i.type === "ARTIFACT").map((i) => i.id);
+    // second artifact (index 1) has no artifactId in the fixture
+    expect(ids[1]).toBe("artifact:1");
+  });
+
+  it("uses a deterministic doc:<slug> ID for each required document, derived from the requirement string", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const docItems = catalog.filter((i) => i.type === "DOCUMENT_REQUIREMENT");
+    expect(docItems.map((i) => i.id)).toEqual([
+      "doc:site-plan-drawn-to-scale-showing-property-lines-setbacks-and-structure-footprint",
+      "doc:floor-plan-with-dimensions-room-labels-and-door-window-schedule",
+    ]);
+  });
+
+  it("marks a directly-labeled required document as confirmed attached", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const item = catalog.find(
+      (i) =>
+        i.type === "DOCUMENT_REQUIREMENT" &&
+        i.label === "Site plan drawn to scale showing property lines, setbacks, and structure footprint"
+    );
+    expect(item?.value).toBe("confirmed attached");
+  });
+
+  it("marks a required document with no matching artifact as not yet confirmed", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const item = catalog.find(
+      (i) =>
+        i.type === "DOCUMENT_REQUIREMENT" &&
+        i.label === "Floor plan with dimensions, room labels, and door/window schedule"
+    );
+    expect(item?.value).toBe("not yet confirmed");
+  });
+
+  it("orders the catalog deterministically: scope facts, then artifacts, then document requirements", () => {
+    const catalog = buildEvidenceCatalog(catalogInput({ reviewContext: "Some context." }));
+    const types = catalog.map((i) => i.type);
+    const firstArtifactIdx = types.indexOf("ARTIFACT");
+    const firstDocIdx = types.indexOf("DOCUMENT_REQUIREMENT");
+    const lastScopeIdx = types.lastIndexOf("SCOPE_FACT");
+    expect(lastScopeIdx).toBeLessThan(firstArtifactIdx);
+    expect(firstArtifactIdx).toBeLessThan(firstDocIdx);
+  });
+
+  it("all catalog IDs are unique for a given ReviewInput", () => {
+    const catalog = buildEvidenceCatalog(catalogInput());
+    const ids = catalog.map((i) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("validateAndNormalize — evidenceRefs grounding contract", () => {
+  const CATALOG_IDS = new Set<string>(["scope:scopeOfWork", "scope:title", "artifact:artifact-cuid-1"]);
+
+  function rawWithIssue(issueOverrides: Record<string, unknown>) {
+    return {
+      verdict: "LIKELY_APPROVE",
+      summary: "Looks fine.",
+      missingDocs: [],
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Egress",
+          description: "Missing egress window.",
+          codeReference: null,
+          ...issueOverrides,
+        },
+      ],
+    };
+  }
+
+  it("accepts an issue whose evidenceRefs are all in the catalog", () => {
+    const result = validateAndNormalize(
+      rawWithIssue({ evidenceRefs: ["scope:scopeOfWork"] }),
+      CATALOG_IDS
+    );
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0].evidenceRefs).toEqual(["scope:scopeOfWork"]);
+  });
+
+  it("dedupes duplicate refs on the same issue without failing validation", () => {
+    const result = validateAndNormalize(
+      rawWithIssue({ evidenceRefs: ["scope:scopeOfWork", "scope:scopeOfWork", "scope:title"] }),
+      CATALOG_IDS
+    );
+    expect(result.issues[0].evidenceRefs).toEqual(["scope:scopeOfWork", "scope:title"]);
+  });
+
+  it("fails the ENTIRE review when an issue's evidenceRefs field is absent", () => {
+    expect(() => validateAndNormalize(rawWithIssue({}), CATALOG_IDS)).toThrow(
+      /evidenceRefs is missing or not an array/
+    );
+  });
+
+  it("fails the ENTIRE review when an issue's evidenceRefs is an empty array", () => {
+    expect(() => validateAndNormalize(rawWithIssue({ evidenceRefs: [] }), CATALOG_IDS)).toThrow(
+      /evidenceRefs is empty/
+    );
+  });
+
+  it("fails the ENTIRE review when an issue references a nonexistent/hallucinated evidence id", () => {
+    expect(() =>
+      validateAndNormalize(rawWithIssue({ evidenceRefs: ["scope:doesNotExist"] }), CATALOG_IDS)
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("fails the ENTIRE review (not just drops the bad ref) for a mix of valid and invalid refs on one issue", () => {
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["scope:scopeOfWork", "scope:doesNotExist"] }),
+        CATALOG_IDS
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("fails validation for a well-formed but out-of-catalog ID (e.g. a plausible artifact id from a different submission) the same way as a malformed ID", () => {
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["artifact:some-other-submissions-artifact-id"] }),
+        CATALOG_IDS
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("fails the ENTIRE review when evidenceRefs is present but not an array", () => {
+    expect(() =>
+      validateAndNormalize(rawWithIssue({ evidenceRefs: "scope:scopeOfWork" }), CATALOG_IDS)
+    ).toThrow(/evidenceRefs is missing or not an array/);
+  });
+
+  it("fails the ENTIRE review when evidenceRefs contains a non-string entry", () => {
+    expect(() =>
+      validateAndNormalize(rawWithIssue({ evidenceRefs: ["scope:scopeOfWork", 42] }), CATALOG_IDS)
+    ).toThrow(/non-string entry/);
+  });
+
+  it("never validates against a catalog from a different call — an ID valid in one call's set is invalid against another call's empty set", () => {
+    expect(() =>
+      validateAndNormalize(rawWithIssue({ evidenceRefs: ["scope:scopeOfWork"] }), new Set())
+    ).toThrow(/unknown evidence id/);
+  });
+});
+
+describe("MOCK_REVIEWER — bypasses grounding validation entirely", () => {
+  const originalEnv = process.env.MOCK_REVIEWER;
+
+  afterEach(() => {
+    if (originalEnv === undefined) {
+      delete process.env.MOCK_REVIEWER;
+    } else {
+      process.env.MOCK_REVIEWER = originalEnv;
+    }
+    vi.resetModules();
+  });
+
+  it("returns the hardcoded MOCK_RESULT WITHOUT calling Anthropic or validateAndNormalize when MOCK_REVIEWER=true", async () => {
+    process.env.MOCK_REVIEWER = "true";
+    vi.resetModules();
+    const mod = await import("../reviewer");
+
+    const result = await mod.runReview(TEST_INPUT);
+
+    // Never reached the Anthropic call — MOCK_REVIEWER short-circuits before
+    // that, and therefore also before buildEvidenceCatalog()/
+    // validateAndNormalize() run. This is why MOCK_RESULT's evidenceRefs
+    // (in reviewer.ts) are documented as illustrative-only: they are never
+    // checked against a real per-call evidence catalog. Mock mode must not
+    // be mistaken for exercising the grounding contract.
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(result.rawPayload).toEqual({
+      mock: true,
+      note: "MOCK_REVIEWER=true — Anthropic was not called",
+    });
+    expect(result.issues.length).toBeGreaterThan(0);
   });
 });
 

@@ -53,7 +53,15 @@ function reviewResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
     // (see computeVerdictSeverityConsistency) — tests that want an
     // inconsistent combination should override `issues` or `verdict`
     // explicitly.
-    issues: [{ severity: "MAJOR", category: "Structural", description: "Fixture issue.", codeReference: null }],
+    issues: [
+      {
+        severity: "MAJOR",
+        category: "Structural",
+        description: "Fixture issue.",
+        codeReference: null,
+        evidenceRefs: ["scope:scopeOfWork"],
+      },
+    ],
     rawPayload: {},
     ...overrides,
   };

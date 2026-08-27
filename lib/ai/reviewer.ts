@@ -8,7 +8,7 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";
-export const PROMPT_VERSION = "v7r";
+export const PROMPT_VERSION = "v7r-evidence";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -19,6 +19,14 @@ export type ArtifactMeta = {
   mimeType: string;
   sizeBytes: number;
   documentLabel?: string | null;
+  // The real Artifact.id (Prisma `Artifact.id`), when the caller has it —
+  // threaded through by the worker's DB query (process-review-job.ts) so
+  // evidence-catalog artifact IDs can be genuinely stable/DB-backed rather
+  // than positional. Optional because callers that build a ReviewInput
+  // without a backing DB row (e.g. the eval harness's synthetic
+  // BenchmarkCase fixtures) never have one — buildEvidenceCatalog() falls
+  // back to a positional ID in that case (see there for details).
+  artifactId?: string;
 };
 
 export type ReviewInput = {
@@ -37,7 +45,32 @@ export type ParsedIssue = {
   severity: IssueSeverity;
   category: string;
   description: string;
+  // Unverified model-generated text (e.g. "CBC Section 1030.2") — not
+  // grounded evidence. Behavior unchanged by the evidence-grounding contract
+  // introduced below; do not confuse this with evidenceRefs.
   codeReference: string | null;
+  // IDs from the EvidenceItem catalog built for this call (see
+  // buildEvidenceCatalog()) that support this issue. Every issue must carry
+  // at least one valid ref — enforced by validateAndNormalize(), not merely
+  // by this type declaration.
+  evidenceRefs: string[];
+};
+
+// ---------------------------------------------------------------------------
+// Evidence catalog
+//
+// Phase-1 evidence grounding: catalog entries are built ONLY from structured
+// facts already present on a given call's ReviewInput — Submission fields,
+// Artifact metadata/labels, and deterministic document-coverage/requirement
+// facts from computeCoverage()/requiredDocuments. No document text
+// extraction, OCR, or jurisdiction-code citations are involved.
+// ---------------------------------------------------------------------------
+
+export type EvidenceItem = {
+  id: string;
+  type: "SCOPE_FACT" | "ARTIFACT" | "DOCUMENT_REQUIREMENT";
+  label: string;
+  value?: string;
 };
 
 export type ReviewResult = {
@@ -122,6 +155,120 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// Deterministic slug of a required-document string, used as the
+// DOCUMENT_REQUIREMENT evidence ID (doc:<slug>). requiredDocuments entries
+// are stable static strings within a given ReviewProfile (lib/ai/review-
+// profiles.ts) and are not currently duplicated within any single profile,
+// so slugifying the full string (not the coverage-canonicalization
+// base-label used by canonicalizeMissingDocs, which intentionally collapses
+// parenthetical variants and would be more collision-prone here) gives a
+// stable per-profile-unique key today. LIMITATION: this is a fallback
+// derived from the requirement's own text, not a dedicated stable ID field —
+// if a future profile ever introduced two requiredDocuments entries that
+// slugify identically, their evidence IDs would collide. Revisit if/when
+// requiredDocuments gains a real stable per-entry ID.
+function slugifyRequirement(requirement: string): string {
+  return requirement
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+// Builds the evidence catalog for ONE runReview() call, deterministically,
+// from that call's ReviewInput alone — no persistence, no cross-call state,
+// no memoization. The returned array (and any ID set derived from it) must
+// never be reused across a different ReviewInput/call.
+//
+// Ordering is fixed and deterministic: scope facts (fixed field order) →
+// artifacts (existing stable query order, as given in input.artifacts) →
+// document requirements (profile.requiredDocuments's existing array order).
+export function buildEvidenceCatalog(input: ReviewInput): EvidenceItem[] {
+  const catalog: EvidenceItem[] = [];
+
+  catalog.push({ id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: input.title });
+  catalog.push({ id: "scope:address", type: "SCOPE_FACT", label: "Project address", value: input.address });
+  catalog.push({
+    id: "scope:jurisdiction",
+    type: "SCOPE_FACT",
+    label: "Jurisdiction",
+    value: input.jurisdiction,
+  });
+  catalog.push({
+    id: "scope:permitType",
+    type: "SCOPE_FACT",
+    label: "Permit type",
+    value: PERMIT_TYPE_LABELS[input.permitType],
+  });
+  catalog.push({
+    id: "scope:projectType",
+    type: "SCOPE_FACT",
+    label: "Project type",
+    value: PROJECT_TYPE_LABELS[input.projectType],
+  });
+  catalog.push({
+    id: "scope:scopeOfWork",
+    type: "SCOPE_FACT",
+    label: "Scope of work",
+    value: input.scopeOfWork,
+  });
+  if (input.reviewContext) {
+    catalog.push({
+      id: "scope:reviewContext",
+      type: "SCOPE_FACT",
+      label: "Additional context from applicant",
+      value: input.reviewContext,
+    });
+  }
+
+  input.artifacts.forEach((artifact, index) => {
+    // Prefer the real DB-backed Artifact.id when the caller threaded it
+    // through (production path — see process-review-job.ts). Fall back to a
+    // positional index-based ID when artifactId is absent (e.g. the eval
+    // harness's synthetic BenchmarkCase fixtures, which have no backing DB
+    // row). Positional IDs are NOT stable across re-orderings of the
+    // artifacts array — this fallback is a known, documented limitation, not
+    // a durable identity.
+    const id = artifact.artifactId ? `artifact:${artifact.artifactId}` : `artifact:${index}`;
+    catalog.push({
+      id,
+      type: "ARTIFACT",
+      label: artifact.fileName,
+      value: artifact.documentLabel ?? undefined,
+    });
+  });
+
+  const coverage = computeCoverage(input.profile.requiredDocuments, input.artifacts);
+  const likelyCoveredLabels = new Set(coverage.likelyCovered.map((lc) => lc.docLabel));
+  const coveredLabels = new Set(coverage.covered);
+  for (const doc of input.profile.requiredDocuments) {
+    const status = coveredLabels.has(doc)
+      ? "confirmed attached"
+      : likelyCoveredLabels.has(doc)
+        ? "likely covered by attached bundle"
+        : "not yet confirmed";
+    catalog.push({
+      id: `doc:${slugifyRequirement(doc)}`,
+      type: "DOCUMENT_REQUIREMENT",
+      label: doc,
+      value: status,
+    });
+  }
+
+  return catalog;
+}
+
+function formatEvidenceCatalog(catalog: EvidenceItem[]): string {
+  const lines = [
+    `EVIDENCE CATALOG (cite these exact IDs in each issue's "evidenceRefs" — never invent an ID that is not listed here):`,
+  ];
+  for (const item of catalog) {
+    const valueSuffix = item.value ? ` — ${item.value}` : "";
+    lines.push(`  - ${item.id}: ${item.label}${valueSuffix}`);
+  }
+  return lines.join("\n");
+}
+
 // ---------------------------------------------------------------------------
 // Validation sets
 // ---------------------------------------------------------------------------
@@ -155,10 +302,17 @@ Respond with a single JSON object only. No markdown. No code fences. No commenta
       "severity": "CRITICAL" | "MAJOR" | "MINOR",
       "category": "<short label, e.g. Egress, Setback, Fire Separation>",
       "description": "<what the issue is and why it matters>",
-      "codeReference": "<code section string or null>"
+      "codeReference": "<code section string or null>",
+      "evidenceRefs": ["<evidence id from the EVIDENCE CATALOG>", ...]
     }
   ]
 }
+
+Evidence grounding (applies to every issue):
+- Every issue must include "evidenceRefs": a non-empty array of IDs copied verbatim from the EVIDENCE CATALOG supplied in the user message.
+- Only use IDs that appear in that catalog. Never invent, guess, or reuse an ID that is not listed there.
+- Do not raise an issue that cannot be supported by at least one evidence catalog item.
+- evidenceRefs are citations supporting the issue, not free-form reasoning text.
 
 Severity definitions:
 - CRITICAL: causes automatic rejection; must be resolved before any approval
@@ -248,6 +402,8 @@ export function buildUserMessage(input: ReviewInput): string {
     }
   }
 
+  lines.push(``, formatEvidenceCatalog(buildEvidenceCatalog(input)));
+
   return lines.join("\n");
 }
 
@@ -255,9 +411,65 @@ export function buildUserMessage(input: ReviewInput): string {
 // Parse and validate
 // ---------------------------------------------------------------------------
 
+// Validates and normalizes one issue's raw `evidenceRefs` field against the
+// exact evidence-ID set built for THIS call. Unlike the surrounding lenient
+// field filtering (category/description/codeReference), this is strict by
+// deliberate owner decision: any of the following fails the ENTIRE review
+// (throws, propagating out of validateAndNormalize — same mechanism as the
+// invalid-verdict/missing-summary checks above), rather than silently
+// dropping just this one issue:
+//   - evidenceRefs is missing, not an array, or contains a non-string entry
+//   - evidenceRefs is empty
+//   - any ref (after dedup) is not in validEvidenceIds for this call —
+//     including a mix of valid and invalid refs on the same issue; a single
+//     hallucinated ref disqualifies the whole issue/review, it is never
+//     silently dropped while keeping the valid refs
+//   - dedup leaves zero refs (only possible if the array was non-empty but
+//     somehow reduces to nothing, kept as a defensive belt-and-suspenders
+//     check)
+// The only leniency permitted here is deduplication of exact-duplicate refs
+// on the same issue, which does not affect validity.
+function validateEvidenceRefs(raw: unknown, validEvidenceIds: ReadonlySet<string>): string[] {
+  if (!Array.isArray(raw)) {
+    throw new Error("Review parsing failed: issue evidenceRefs is missing or not an array");
+  }
+
+  if (raw.length === 0) {
+    throw new Error("Review parsing failed: issue evidenceRefs is empty");
+  }
+
+  if (!raw.every((ref): ref is string => typeof ref === "string")) {
+    throw new Error("Review parsing failed: issue evidenceRefs contains a non-string entry");
+  }
+
+  const deduped = [...new Set(raw as string[])];
+
+  const invalidRefs = deduped.filter((id) => !validEvidenceIds.has(id));
+  if (invalidRefs.length > 0) {
+    throw new Error(
+      `Review parsing failed: issue evidenceRefs contains unknown evidence id(s): ${invalidRefs.join(", ")}`
+    );
+  }
+
+  if (deduped.length === 0) {
+    throw new Error("Review parsing failed: issue evidenceRefs is empty after normalization");
+  }
+
+  return deduped;
+}
+
 // Exported for testability only (see buildSystemPrompt for the same v6/v7-era
 // precedent) — production code only reaches this via runReview() below.
-export function validateAndNormalize(raw: unknown): ReviewResult {
+//
+// `validEvidenceIds` must be the ID set of the EvidenceItem catalog built for
+// THIS specific ReviewInput/call (see buildEvidenceCatalog() in runReview()
+// below) — never a cached, global, or cross-call set. Passing a stale or
+// foreign set would let a hallucinated-but-plausible-looking ID validate
+// against the wrong submission's evidence.
+export function validateAndNormalize(
+  raw: unknown,
+  validEvidenceIds: ReadonlySet<string>
+): ReviewResult {
   if (!raw || typeof raw !== "object") {
     throw new Error("Review parsing failed: response is not an object");
   }
@@ -290,6 +502,7 @@ export function validateAndNormalize(raw: unknown): ReviewResult {
             i.codeReference !== "null"
               ? i.codeReference
               : null,
+          evidenceRefs: validateEvidenceRefs(i.evidenceRefs, validEvidenceIds),
         }))
     : [];
 
@@ -308,6 +521,12 @@ export function validateAndNormalize(raw: unknown): ReviewResult {
 
 export const MOCK_REVIEWER = process.env.MOCK_REVIEWER === "true";
 
+// NOTE on evidenceRefs below: MOCK_RESULT is returned directly by runReview()
+// when MOCK_REVIEWER is enabled, BEFORE validateAndNormalize() (and its
+// evidence-grounding checks) ever runs — see the MOCK_REVIEWER branch in
+// runReview(). These evidenceRefs values are illustrative placeholders only;
+// they are never checked against a real per-call evidence catalog, and mock
+// mode must not be mistaken for exercising the grounding contract.
 const MOCK_RESULT: ReviewResult = {
   verdict: "LIKELY_REJECT",
   summary:
@@ -323,6 +542,7 @@ const MOCK_RESULT: ReviewResult = {
       description:
         "The scope does not confirm compliance with required side and rear yard setbacks. Without a dimensioned site plan, the department cannot verify the structure meets zoning minimums.",
       codeReference: "CBC Section 1.8.1",
+      evidenceRefs: ["scope:scopeOfWork"],
     },
     {
       severity: "MAJOR",
@@ -330,6 +550,7 @@ const MOCK_RESULT: ReviewResult = {
       description:
         "No structural calculations or engineer's stamp provided. Any work affecting load-bearing elements requires wet-stamped drawings from a licensed structural engineer.",
       codeReference: "CBC Section 106.1.3",
+      evidenceRefs: ["scope:scopeOfWork"],
     },
     {
       severity: "MINOR",
@@ -337,6 +558,7 @@ const MOCK_RESULT: ReviewResult = {
       description:
         "Title 24 energy compliance forms are not referenced. If the scope includes changes to the building envelope, a CF1R and CF2R must be submitted.",
       codeReference: "Title 24 Part 6",
+      evidenceRefs: ["scope:scopeOfWork"],
     },
   ],
   rawPayload: { mock: true, note: "MOCK_REVIEWER=true — Anthropic was not called" },
@@ -437,7 +659,12 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
   }
 
   console.log("[reviewer] Anthropic response parsed successfully");
-  const result = validateAndNormalize(parsed);
+  // Built fresh from THIS call's input — never cached/reused across calls —
+  // so a hallucinated-but-plausible ID from a different submission can never
+  // validate here. See buildEvidenceCatalog()/validateAndNormalize() above.
+  const evidenceCatalog = buildEvidenceCatalog(input);
+  const validEvidenceIds = new Set(evidenceCatalog.map((item) => item.id));
+  const result = validateAndNormalize(parsed, validEvidenceIds);
   return {
     ...result,
     missingDocs: canonicalizeMissingDocs(result.missingDocs, input.profile.requiredDocuments),

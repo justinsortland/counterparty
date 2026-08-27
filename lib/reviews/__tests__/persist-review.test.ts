@@ -186,7 +186,13 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
       submission: SUBMISSION,
       result: resultWith({
         issues: [
-          { severity: "MAJOR", category: "Egress", description: "Missing egress window.", codeReference: "IRC R310.1" },
+          {
+            severity: "MAJOR",
+            category: "Egress",
+            description: "Missing egress window.",
+            codeReference: "IRC R310.1",
+            evidenceRefs: ["scope:scopeOfWork"],
+          },
         ],
       }),
     });
@@ -235,7 +241,13 @@ describe("persistReviewResult — status derivation", () => {
       submission: SUBMISSION,
       result: resultWith({
         issues: [
-          { severity: "CRITICAL", category: "Setback", description: "Setback violation.", codeReference: null },
+          {
+            severity: "CRITICAL",
+            category: "Setback",
+            description: "Setback violation.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+          },
         ],
       }),
     });
@@ -253,7 +265,13 @@ describe("persistReviewResult — status derivation", () => {
       submission: SUBMISSION,
       result: resultWith({
         issues: [
-          { severity: "MAJOR", category: "Structural", description: "Missing calcs.", codeReference: null },
+          {
+            severity: "MAJOR",
+            category: "Structural",
+            description: "Missing calcs.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+          },
         ],
       }),
     });

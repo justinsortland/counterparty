@@ -53,7 +53,7 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
       reviewContext: true,
       artifacts: {
         orderBy: { createdAt: "asc" },
-        select: { fileName: true, mimeType: true, sizeBytes: true, documentLabel: true },
+        select: { id: true, fileName: true, mimeType: true, sizeBytes: true, documentLabel: true },
       },
     },
   });
@@ -65,14 +65,27 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
 
   try {
     const profile = selectProfile(submission.permitType, submission.projectType);
-    const input = buildReviewInput(submission, profile);
+    // Map the real Artifact.id onto ArtifactMeta.artifactId so the evidence
+    // catalog (lib/ai/reviewer.ts) can build genuinely stable, DB-backed
+    // `artifact:<id>` evidence IDs instead of falling back to positional ones.
+    const submissionForReview = {
+      ...submission,
+      artifacts: submission.artifacts.map((a) => ({
+        artifactId: a.id,
+        fileName: a.fileName,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        documentLabel: a.documentLabel,
+      })),
+    };
+    const input = buildReviewInput(submissionForReview, profile);
     const result = await runReview(input);
 
     await persistReviewResultAndCompleteJob(
       {
         workspaceId: submission.workspaceId,
         submissionId: submission.id,
-        submission,
+        submission: submissionForReview,
         result,
       },
       job
