@@ -54,6 +54,14 @@ export type ParsedIssue = {
   // at least one valid ref — enforced by validateAndNormalize(), not merely
   // by this type declaration.
   evidenceRefs: string[];
+  // Resolved EvidenceItem objects for this issue's (validated) evidenceRefs,
+  // in evidenceRefs order. NOT populated by validateAndNormalize() itself —
+  // validateAndNormalize() only has the valid-ID set, not the full catalog.
+  // runReview() populates this after validateAndNormalize() succeeds, by
+  // looking up each ref against the SAME evidenceCatalog built for that call
+  // (see runReview() below). Absent/undefined for results that bypass
+  // validateAndNormalize() entirely (e.g. MOCK_REVIEWER's MOCK_RESULT).
+  evidence?: EvidenceItem[];
 };
 
 // ---------------------------------------------------------------------------
@@ -665,8 +673,26 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
   const evidenceCatalog = buildEvidenceCatalog(input);
   const validEvidenceIds = new Set(evidenceCatalog.map((item) => item.id));
   const result = validateAndNormalize(parsed, validEvidenceIds);
+
+  // Resolve each issue's validated evidenceRefs to the actual EvidenceItem
+  // objects, by looking them up against the SAME in-memory evidenceCatalog
+  // built above for this call — never a catalog rebuilt later from current
+  // DB state, and never free-form text from the model. Every ref is
+  // guaranteed present in evidenceById once validateAndNormalize() returns
+  // without throwing; the lookup still tolerates a miss defensively (skips
+  // rather than crashes) since this is display/persistence data, not a
+  // correctness-critical control path. Ordering follows evidenceRefs order.
+  const evidenceById = new Map(evidenceCatalog.map((item) => [item.id, item] as const));
+  const issuesWithEvidence: ParsedIssue[] = result.issues.map((issue) => ({
+    ...issue,
+    evidence: issue.evidenceRefs
+      .map((ref) => evidenceById.get(ref))
+      .filter((item): item is EvidenceItem => item !== undefined),
+  }));
+
   return {
     ...result,
+    issues: issuesWithEvidence,
     missingDocs: canonicalizeMissingDocs(result.missingDocs, input.profile.requiredDocuments),
   };
 }

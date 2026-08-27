@@ -123,7 +123,7 @@ model Submission {
   permitType    PermitType
   projectType   ProjectType
   scopeOfWork   String
-  reviewContext String?          // optional: prior objections, focus areas, extra context for the reviewer
+  reviewContext String? // optional: prior objections, focus areas, extra context for the reviewer
   status        SubmissionStatus @default(DRAFT)
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -155,7 +155,7 @@ model Review {
   snapshotPermitType    PermitType
   snapshotProjectType   ProjectType
   snapshotReviewContext String?
-  snapshotArtifacts     String[]   // empty for V1; document refs in V2
+  snapshotArtifacts     String[] // empty for V1; document refs in V2
 
   // AI provenance
   modelVersion  String
@@ -207,6 +207,12 @@ model ReviewIssue {
   category      String
   description   String
   codeReference String?
+
+  // Resolved snapshot of the EvidenceItem[] (lib/ai/reviewer.ts) this issue's
+  // validated evidenceRefs pointed to at review time — not raw ref strings,
+  // not re-derived from current DB state. Defaults to an empty array for
+  // historical rows created before this field existed.
+  evidence Json @default("[]")
 
   review Review @relation(fields: [reviewId], references: [id])
 

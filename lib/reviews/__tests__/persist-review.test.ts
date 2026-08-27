@@ -202,7 +202,13 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
         data: expect.objectContaining({
           issues: {
             create: [
-              { severity: "MAJOR", category: "Egress", description: "Missing egress window.", codeReference: "IRC R310.1" },
+              {
+                severity: "MAJOR",
+                category: "Egress",
+                description: "Missing egress window.",
+                codeReference: "IRC R310.1",
+                evidence: [],
+              },
             ],
           },
         }),
@@ -227,6 +233,170 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
           snapshotArtifacts: [
             JSON.stringify({ fileName: "unlabeled.pdf", mimeType: "application/pdf", sizeBytes: 1000, documentLabel: null }),
           ],
+        }),
+      })
+    );
+  });
+});
+
+describe("persistReviewResult — evidence persistence", () => {
+  const EVIDENCE_A = { id: "scope:scopeOfWork", type: "SCOPE_FACT" as const, label: "Scope of work", value: "Construct a new single-family residence." };
+  const EVIDENCE_B = { id: "artifact:artifact-1", type: "ARTIFACT" as const, label: "site-plan.pdf", value: "Site plan" };
+
+  it("persists an issue's resolved evidence exactly as provided, matching the catalog entries it was resolved from", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Egress",
+            description: "Missing egress window.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            evidence: [EVIDENCE_A],
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({ evidence: [EVIDENCE_A] }),
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("persists multiple evidence items for an issue with multiple refs, in the given order", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Egress",
+            description: "Missing egress window.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork", "artifact:artifact-1"],
+            evidence: [EVIDENCE_A, EVIDENCE_B],
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [expect.objectContaining({ evidence: [EVIDENCE_A, EVIDENCE_B] })],
+          },
+        }),
+      })
+    );
+  });
+
+  it("defaults evidence to an empty array when an issue has no evidence field (e.g. a MOCK_REVIEWER-shaped result)", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith({
+        issues: [
+          {
+            severity: "MINOR",
+            category: "Energy Compliance",
+            description: "Title 24 forms not referenced.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            // no `evidence` field — matches MOCK_RESULT's shape
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: { create: [expect.objectContaining({ evidence: [] })] },
+        }),
+      })
+    );
+  });
+
+  it("persists only resolved catalog fields on evidence — no evidenceRefs or other issue-level fields leak into the DB write", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Egress",
+            description: "Missing egress window.",
+            codeReference: "IRC R310.1",
+            evidenceRefs: ["scope:scopeOfWork"],
+            evidence: [EVIDENCE_A],
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              {
+                severity: "MAJOR",
+                category: "Egress",
+                description: "Missing egress window.",
+                codeReference: "IRC R310.1",
+                evidence: [EVIDENCE_A],
+              },
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("persistReviewResultAndCompleteJob (worker path) persists evidence identically to persistReviewResult, via the same shared core", async () => {
+    await persistReviewResultAndCompleteJob(
+      {
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        result: resultWith({
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Egress",
+              description: "Missing egress window.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork"],
+              evidence: [EVIDENCE_A],
+            },
+          ],
+        }),
+      },
+      CLAIMED_JOB
+    );
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: { create: [expect.objectContaining({ evidence: [EVIDENCE_A] })] },
         }),
       })
     );

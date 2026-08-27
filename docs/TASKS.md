@@ -68,7 +68,10 @@
 - [x] Client-side polling UI (`ReviewJobStatusView`, `getReviewJobStatus()`) so a completed review appears automatically without a manual page refresh (commit `9daa567`)
 - [x] Verified in dev and in production (Vercel + Supabase + Railway)
 
-**Next up:** Evidence-grounded review — ground AI review findings in the actual content of uploaded documents (currently only file metadata and labels are used).
+- [x] Evidence grounding contract (`lib/ai/reviewer.ts`, `PROMPT_VERSION` `v7r-evidence`): a deterministic per-call `EvidenceItem` catalog built from scope facts, artifact metadata/labels, and document-coverage status; every model-generated issue must cite `evidenceRefs` from that catalog or the whole review fails and retries — no fabricated/ungrounded citations reach the UI.
+- [x] Persist + display resolved evidence: `ReviewIssue.evidence` (Json, `@default("[]")`, migration `add_review_issue_evidence`) stores the resolved `EvidenceItem[]` snapshot per issue, resolved from the same in-memory catalog `runReview()` validated against (never rebuilt from later DB state). Rendered as a small "Evidence" disclosure under each issue card (`app/(dashboard)/submissions/[id]/page.tsx`, `lib/reviews/format-evidence.ts`); historical rows with no evidence render nothing extra.
+
+**Next up:** Evidence-grounded review, phase 2 — ground AI review findings in the actual content of uploaded documents (currently only file metadata and labels are used), plus eval-side grounding metrics (citation validity rate, coverage) for the evidence contract above.
 
 ## Backlog (V2+)
 

@@ -93,11 +93,18 @@ async function persistReviewCore(
               summary: result.summary,
               missingDocs: result.missingDocs,
               issues: {
+                // `evidence` is the resolved EvidenceItem[] snapshot runReview()
+                // attached per issue (lib/ai/reviewer.ts) — server-catalog data
+                // only, never raw evidenceRefs strings and never free-form model
+                // text. Defaults to [] when a result predates/bypasses evidence
+                // resolution (e.g. MOCK_REVIEWER), matching the column default
+                // for historical rows.
                 create: result.issues.map((issue) => ({
                   severity: issue.severity,
                   category: issue.category,
                   description: issue.description,
                   codeReference: issue.codeReference,
+                  evidence: (issue.evidence ?? []) as Prisma.InputJsonValue,
                 })),
               },
             },

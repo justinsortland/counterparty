@@ -17,6 +17,7 @@ import { ReviewJobStatusView } from "./_components/review-job-status";
 import { selectProfile } from "@/lib/ai/review-profiles";
 import { computeCoverage } from "@/lib/ai/document-coverage";
 import { computeDelta } from "@/lib/ai/review-delta";
+import { parseEvidenceItems, formatEvidenceForDisplay } from "@/lib/reviews/format-evidence";
 import type { PermitType, ProjectType, SubmissionStatus, ReviewVerdict, IssueSeverity } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
@@ -69,6 +70,7 @@ async function getSubmission(id: string, workspaceId: string) {
               category: true,
               description: true,
               codeReference: true,
+              evidence: true,
             },
           },
         },
@@ -225,6 +227,34 @@ type ReviewRecord = NonNullable<
   Awaited<ReturnType<typeof getSubmission>>
 >["reviews"][number];
 
+// Small, visually secondary disclosure of an issue's resolved evidence
+// (lib/ai/reviewer.ts's EvidenceItem[] snapshot, persisted verbatim on the
+// ReviewIssue). Renders nothing at all when there's no evidence — historical
+// pre-migration rows default to an empty array, so this is also how those
+// render: no "Evidence" heading, no empty-state message.
+function IssueEvidence({ evidence }: { evidence: unknown }) {
+  const items = formatEvidenceForDisplay(parseEvidenceItems(evidence));
+  if (items.length === 0) return null;
+
+  return (
+    <details className="group mt-2">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs text-zinc-400 hover:text-zinc-600">
+        Evidence
+        <span className="inline-block text-[10px] transition-transform group-open:rotate-90">
+          ›
+        </span>
+      </summary>
+      <ul className="mt-1 space-y-0.5 pl-3">
+        {items.map((item, i) => (
+          <li key={i} className="text-xs text-zinc-500">
+            {item.text}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function IssueSummaryChips({
   issues,
 }: {
@@ -298,6 +328,7 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
                 )}
               </div>
               <p className="text-sm text-zinc-600">{issue.description}</p>
+              <IssueEvidence evidence={issue.evidence} />
             </div>
           ))}
         </div>

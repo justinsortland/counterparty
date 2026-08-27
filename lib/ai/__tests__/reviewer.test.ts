@@ -176,6 +176,115 @@ describe("runReview — malformed-JSON parse-failure diagnostics", () => {
   });
 });
 
+describe("runReview — resolved evidence", () => {
+  it("resolves a single evidenceRef to the matching EvidenceItem from this call's catalog", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "LIKELY_APPROVE",
+          summary: "Looks fine.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Scope",
+              description: "Something to verify.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork"],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(TEST_INPUT);
+
+    expect(result.issues[0].evidence).toEqual([
+      {
+        id: "scope:scopeOfWork",
+        type: "SCOPE_FACT",
+        label: "Scope of work",
+        value: TEST_INPUT.scopeOfWork,
+      },
+    ]);
+  });
+
+  it("resolves multiple evidenceRefs to multiple EvidenceItems, in evidenceRefs order (not catalog order)", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "LIKELY_APPROVE",
+          summary: "Looks fine.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MINOR",
+              category: "Scope",
+              description: "Two facts cited.",
+              codeReference: null,
+              // Deliberately out of catalog order (catalog order is
+              // title, address, jurisdiction, ...) to prove resolution
+              // follows evidenceRefs order, not catalog order.
+              evidenceRefs: ["scope:jurisdiction", "scope:title"],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(TEST_INPUT);
+
+    expect(result.issues[0].evidence).toEqual([
+      { id: "scope:jurisdiction", type: "SCOPE_FACT", label: "Jurisdiction", value: TEST_INPUT.jurisdiction },
+      { id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: TEST_INPUT.title },
+    ]);
+  });
+
+  it("resolved evidence contains only server-catalog data — a stray free-form field on the model's issue is not reflected in evidence", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "LIKELY_APPROVE",
+          summary: "Looks fine.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MINOR",
+              category: "Scope",
+              description: "Fact cited.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork"],
+              // Model-provided free text that is not part of the schema —
+              // must never leak into resolved evidence label/value.
+              evidenceLabels: ["Totally fabricated citation text"],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(TEST_INPUT);
+
+    expect(result.issues[0].evidence).toEqual([
+      {
+        id: "scope:scopeOfWork",
+        type: "SCOPE_FACT",
+        label: "Scope of work",
+        value: TEST_INPUT.scopeOfWork,
+      },
+    ]);
+  });
+
+  it("an issue with no issues in the result has no evidence to resolve (empty issues array unaffected)", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({ text: JSON.stringify(VALID_PAYLOAD) })
+    );
+
+    const result = await runReview(TEST_INPUT);
+    expect(result.issues).toEqual([]);
+  });
+});
+
 const TEST_PROFILE: ReviewProfile = {
   id: "building-adu",
   displayName: "ADU Building Permit",
