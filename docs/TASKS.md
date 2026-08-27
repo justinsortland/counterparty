@@ -54,6 +54,22 @@
 - [x] Active production reviewer reconstructed to `v7r` (`PROMPT_VERSION` in `lib/ai/reviewer.ts`). v8's `reviewChecks` field remains intact rather than having been discarded: it stays a completed experiment in git history (commit `41c24d7`) and documented in `evals/EXPERIMENTS.md`. `v7r` removes `reviewChecks` from the active output contract while keeping the v6/v7 severity-calibration lessons: missing-doc concerns classified MAJOR not CRITICAL, unsupported-hypothetical reasoning capped at MINOR, and attached-document-content uncertainty capped at MINOR. No further prompt-version optimization (no v9) is planned.
 - [ ] Phase 2 — expand case set beyond 12 cases for deeper per-profile coverage, add `mustFlagCategories` issue-category detection, prompt-v2/model-variant comparison mode, concurrency, baseline regression-check CLI
 
+## Review Job Queue (async worker)
+
+- [x] `ReviewJob` Prisma model + migration (`review_jobs` table, `ReviewJobStatus` enum: QUEUED/RUNNING/SUCCEEDED/FAILED/DEAD_LETTER)
+- [x] Idempotent enqueue (`enqueueReviewJob()`, unique `idempotencyKey`) plus an active-job precheck to prevent duplicate concurrent jobs per submission
+- [x] Atomic job claim (`claimNextReviewJob()`) via `FOR UPDATE SKIP LOCKED`, single-statement CTE + UPDATE
+- [x] Retry/backoff/dead-letter lifecycle (`failReviewJob()`): exponential backoff capped at 15 minutes, bounded attempts, `DEAD_LETTER` on exhaustion, `FAILED` for non-retryable errors
+- [x] SERIALIZABLE persistence transaction (`lib/reviews/persist-review.ts`): Review + ReviewIssue + Submission status + ReviewJob `SUCCEEDED` committed atomically, with P2034 retry to protect revisionNumber allocation
+- [x] Stale RUNNING-job recovery (`recoverStaleReviewJobs()`, 45-minute threshold) and ownership fencing (job id + lockedBy + attempts) so a superseded worker can't commit a reclaimed job
+- [x] Polling worker process (`lib/jobs/review-worker.ts`, `scripts/review-worker.ts`, `npm run worker`): single-concurrency loop, graceful shutdown on SIGINT/SIGTERM
+- [x] Railway deployment of the worker process
+- [x] `requestReview()` cut over from synchronous inline review to enqueue-and-return (commit `7a23ac1`)
+- [x] Client-side polling UI (`ReviewJobStatusView`, `getReviewJobStatus()`) so a completed review appears automatically without a manual page refresh (commit `9daa567`)
+- [x] Verified in dev and in production (Vercel + Supabase + Railway)
+
+**Next up:** Evidence-grounded review — ground AI review findings in the actual content of uploaded documents (currently only file metadata and labels are used).
+
 ## Backlog (V2+)
 
 - [ ] File and PDF uploads (plans, photos, specs) — AI reviews actual documents

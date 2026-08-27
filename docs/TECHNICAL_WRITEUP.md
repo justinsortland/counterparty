@@ -22,16 +22,25 @@ Browser
   └── Next.js App (Vercel)
         ├── App Router: server components read data via Prisma
         ├── Server actions: mutations (submissions, artifacts, templates)
-        │     └── AI review action: reads submission + artifacts
-        │           └── Anthropic SDK ──> Claude API
-        │                 └── parses JSON, persists Review + Issues
+        │     └── requestReview(): enqueues a ReviewJob row, returns immediately
+        ├── Client polling component: polls getReviewJobStatus() until the
+        │     job reaches a terminal state, then refreshes the page
         ├── Supabase Auth middleware: validates session on every request
         └── Prisma Client ──> Supabase Postgres
-                                (Submission, Review, ReviewIssue,
-                                 Artifact, SubmissionTemplate, Workspace)
+                                (Submission, Review, ReviewIssue, Artifact,
+                                 SubmissionTemplate, Workspace, ReviewJob)
+
+Review Worker (Railway, `npm run worker`, long-running Node process)
+  └── Polls the review_jobs table for QUEUED rows
+        └── claimNextReviewJob() ──> processReviewJob()
+              └── runReview() ──> Anthropic SDK ──> Claude API
+                    └── persists Review + ReviewIssue + Submission status +
+                        ReviewJob SUCCEEDED atomically in Postgres
 ```
 
 Artifact files are referenced via a `storagePath` string field stored in Postgres. The application reads and writes file metadata through Prisma. No OCR or content extraction is performed on uploaded files.
+
+AI review execution is asynchronous: the request that triggers a review and the review's execution happen in two separate processes, described in [Review Job Queue and Worker](#review-job-queue-and-worker) below.
 
 Auth is entirely handled by Supabase Auth. The middleware (`middleware.ts`) validates the session cookie on every protected route. All data access goes through Prisma with a `workspaceId` filter on every query.
 
@@ -58,11 +67,11 @@ Ownership enforcement is at the application layer. Every Prisma query that reads
 
 3. **Attach artifacts.** The user uploads plan documents, labeling each with a document type from a profile-specific list (e.g., "Dimensioned site plan showing property lines, setbacks, and both structures"). Each file is stored in Supabase Storage; file metadata is persisted as an `Artifact` row linked to the submission.
 
-4. **Request an AI review.** The user clicks "Request Review" on the submission detail page. A server action reads the submission and its artifact list, selects a review profile, computes document coverage, builds a structured prompt, and calls the Claude API.
+4. **Request an AI review.** The user clicks "Request Review" on the submission detail page. `requestReview()` checks that no job is already queued or running for the submission, then enqueues a `ReviewJob` row and returns immediately — it does not call the Claude API itself. The page shows a live "Queued" / "Reviewing…" status via client-side polling until the job finishes, then refreshes automatically.
 
-5. **Persist review and issues.** The parsed AI response is written to Postgres in a single transaction: one `Review` row and one `ReviewIssue` row per flagged issue.
+5. **Worker processes the job.** A separate worker process (`npm run worker`, deployed on Railway) claims the queued job, reads the submission and its artifact list, selects a review profile, computes document coverage, builds a structured prompt, and calls the Claude API. See [Review Job Queue and Worker](#review-job-queue-and-worker) for the full mechanics.
 
-6. **Update submission status.** In the same transaction, `submission.status` is updated based on the review result: `NEEDS_REVISION` if any CRITICAL issue was flagged, `REVIEWED` otherwise.
+6. **Persist review and update status.** The parsed AI response, the derived submission status (`NEEDS_REVISION` if any CRITICAL issue was flagged, `REVIEWED` otherwise), and the job's completion are written to Postgres in a single transaction.
 
 7. **Revise submission.** The user edits scope of work or attaches additional documents. No new `Submission` row is created; revisions are tracked by requesting a new review, which increments the `revisionNumber`.
 
@@ -166,10 +175,33 @@ createdAt     DateTime    @default(now())
 updatedAt     DateTime    @updatedAt
 ```
 
+### ReviewJob
+
+```
+id             String          @id @default(cuid())
+submissionId   String
+status         ReviewJobStatus @default(QUEUED)
+attempts       Int             @default(0)
+maxAttempts    Int             @default(3)
+availableAt    DateTime        @default(now())
+lockedAt       DateTime?
+lockedBy       String?
+startedAt      DateTime?
+completedAt    DateTime?
+lastError      String?
+idempotencyKey String          @unique
+createdAt      DateTime        @default(now())
+updatedAt      DateTime        @updatedAt
+```
+
+Maps to the `review_jobs` table (`@@map("review_jobs")`). See [Review Job Queue and Worker](#review-job-queue-and-worker) for how these fields are used.
+
 ### Enums
 
 ```
 SubmissionStatus   DRAFT | REVIEWED | NEEDS_REVISION
+
+ReviewJobStatus    QUEUED | RUNNING | SUCCEEDED | FAILED | DEAD_LETTER
 
 PermitType         BUILDING | ELECTRICAL | PLUMBING | MECHANICAL | ZONING | GRADING
 
@@ -204,20 +236,29 @@ IssueSeverity      CRITICAL | MAJOR | MINOR
 - `lib/supabase/client.ts`: Supabase Auth browser client
 - `lib/actions/submission.ts`: server actions for create and update submission
 - `lib/actions/artifact.ts`: server actions for upload and delete artifact
-- `lib/actions/review.ts`: server action to trigger AI review and persist results
+- `lib/actions/review.ts`: server action to enqueue a review job, active-job precheck, job-status read for polling
 - `lib/actions/template.ts`: server actions for create, update, and delete template
 - `lib/ai/reviewer.ts`: Claude API call, prompt builders, JSON parsing
 - `lib/ai/review-profiles.ts`: permit-type-specific review profiles
 - `lib/ai/document-coverage.ts`: coverage computation and missing-doc canonicalization
 - `lib/ai/review-delta.ts`: revision comparison and delta computation
+- `lib/jobs/review-jobs.ts`: enqueue, atomic claim, fail/retry/dead-letter, stale-job recovery
+- `lib/jobs/process-review-job.ts`: runs one claimed `ReviewJob` through `runReview()` and persistence
+- `lib/jobs/review-worker.ts`: single-concurrency polling loop used by the worker process
+- `scripts/review-worker.ts`: worker process entrypoint (`npm run worker`)
+- `lib/reviews/persist-review.ts`: shared SERIALIZABLE persistence transaction (Review + ReviewIssue + Submission status, with or without completing a ReviewJob)
+- `lib/reviews/poll-status.ts`: pure helpers for the client-side polling component
+- `app/(dashboard)/submissions/[id]/_components/review-job-status.tsx`: client component that polls job status until it reaches a terminal state
 - `prisma/schema.prisma`: full data model
 - `prisma/seed.ts`: demo data seed script (`npm run db:seed`)
 
 ## AI Review Pipeline
 
+This pipeline runs inside `processReviewJob()` on the review worker, not inline in the request that triggers a review. See [Review Job Queue and Worker](#review-job-queue-and-worker) for how a review request reaches this point.
+
 ### 1. Input assembly
 
-`lib/actions/review.ts` reads the target `Submission` row including the full artifact list (fileName, mimeType, sizeBytes, documentLabel). These are passed to `runReview()` in `lib/ai/reviewer.ts`.
+`processReviewJob()` (`lib/jobs/process-review-job.ts`) reads the target `Submission` row including the full artifact list (fileName, mimeType, sizeBytes, documentLabel). These are passed to `runReview()` in `lib/ai/reviewer.ts`.
 
 ### 2. Review profile selection
 
@@ -291,10 +332,11 @@ This step prevents the compare/delta engine from reporting false "resolved" or "
 
 ### 8. Persistence
 
-All write operations happen in a single `db.$transaction()`:
+All write operations happen in a single SERIALIZABLE transaction (`persistReviewResultAndCompleteJob()` in `lib/reviews/persist-review.ts` — see [Review Job Queue and Worker](#review-job-queue-and-worker) for the transaction and retry details):
 - One `Review` row is created with all snapshot fields populated and `rawPayload` set to the verbatim AI response
 - `ReviewIssue` rows are created as nested `issues: { create: [...] }` within the Review create
 - `submission.status` is updated in the same transaction (see step 9)
+- The `ReviewJob` row is transitioned to `SUCCEEDED` in the same transaction
 
 Snapshot fields capture the submission state at review time. If the user later edits their submission, prior review records remain accurate to what the AI actually evaluated.
 
@@ -312,6 +354,70 @@ No intermediate status (such as a pending state) exists. The submission moves di
 ### 10. Mock reviewer mode
 
 Setting `MOCK_REVIEWER=true` in the environment causes `runReview()` to return a hardcoded `LIKELY_REJECT` result with two issues and two missing documents, bypassing the Anthropic API entirely. This is useful for local development and demo recordings where review latency or API cost matters.
+
+## Review Job Queue and Worker
+
+AI review execution is asynchronous. `requestReview()` does not call the Anthropic API or write a `Review` directly; it enqueues a `ReviewJob` row and returns. A separate long-running worker process claims and executes queued jobs.
+
+### Request path
+
+`requestReview()` (`lib/actions/review.ts`):
+1. Confirms the caller is authenticated and owns the submission (`workspaceId` check).
+2. Checks for an existing `QUEUED` or `RUNNING` job for the submission (`getActiveReviewJobStatus()`) and skips enqueueing if one is already active. This is what makes a repeated click or page refresh idempotent, not a database constraint on submission id.
+3. Calls `enqueueReviewJob()`, which upserts on a unique `idempotencyKey` (`review:<submissionId>:<idempotencyToken>`), so a duplicate submit with the same token is also a no-op.
+4. Redirects back to the submission detail page immediately. No review or job result is available yet at this point.
+
+The submission detail page reads the most recent `ReviewJob` for the submission and, if it is `QUEUED` or `RUNNING`, mounts a client-side polling component (`ReviewJobStatusView`) that calls `getReviewJobStatus()` roughly every 3 seconds. `getReviewJobStatus()` returns only `id` and `status` — never `lastError`, `lockedBy`, `attempts`, or timestamps. On `SUCCEEDED` the component calls `router.refresh()` so the server re-renders with the new review; on `FAILED` or `DEAD_LETTER` it shows a generic failure message and refreshes so the Request Review button re-enables.
+
+### Worker path
+
+`npm run worker` runs `scripts/review-worker.ts`, which starts `runReviewWorker()` (`lib/jobs/review-worker.ts`) with a randomly generated `workerId` and listens for `SIGINT`/`SIGTERM` for graceful shutdown: stop claiming new jobs, let an in-flight job finish.
+
+The worker loop:
+1. Runs `recoverStaleReviewJobs()` on startup and again every 5 minutes.
+2. Calls `claimNextReviewJob(workerId)`.
+3. If a job was claimed, calls `processReviewJob(job)` and awaits it fully before looping again. The worker never processes more than one job at a time (concurrency is 1).
+4. If nothing was queued, sleeps 5 seconds (interruptible on shutdown) and loops.
+
+`processReviewJob()` (`lib/jobs/process-review-job.ts`) loads the submission and its artifacts, then runs the same review-profile-selection, prompt-building, and Claude-call pipeline described in [AI Review Pipeline](#ai-review-pipeline) above — just invoked from the worker instead of the request. On success it calls `persistReviewResultAndCompleteJob()`; on failure it classifies the error and calls `failReviewJob()`.
+
+### Queue storage
+
+The queue is a table in the same Postgres database as the rest of the app — there is no separate broker. The `ReviewJob` model maps to the `review_jobs` table (`@@map("review_jobs")` in `prisma/schema.prisma`).
+
+### Claiming
+
+`claimNextReviewJob()` runs a single raw SQL statement (a CTE plus `UPDATE ... RETURNING`) rather than a multi-statement interactive transaction, since a single round trip is safer under pgbouncer transaction pooling. It selects the oldest eligible row — `status = 'QUEUED'`, `availableAt <= NOW()`, `attempts < maxAttempts` — with `FOR UPDATE SKIP LOCKED` so concurrent workers cannot double-claim the same row, then in the same statement sets `status = 'RUNNING'`, increments `attempts`, and stamps `lockedAt`, `lockedBy` (the worker's id), and `startedAt`.
+
+### Failure states
+
+`failReviewJob()` classifies every failure as retryable or not:
+- Retryable and `attempts < maxAttempts`: the job goes back to `QUEUED` with `availableAt` pushed into the future using exponential backoff (`30s * 2^(attempts-1)`, capped at 15 minutes), and `lastError` is recorded.
+- Retryable but attempts exhausted: the job moves to `DEAD_LETTER`.
+- Non-retryable (currently only "submission no longer exists"): the job moves to `FAILED` immediately, regardless of attempts remaining.
+
+`maxAttempts` defaults to 3. `classifyError()` currently treats nearly every runtime failure (Anthropic API errors, timeouts, response parse/validation failures) as retryable — the bias is toward retrying anything ambiguous rather than guessing wrong and losing a review permanently. This is a bounded-retry queue, not a guaranteed-delivery or exactly-once one: a job that exhausts its attempts lands in `DEAD_LETTER` and stays there.
+
+### Persistence
+
+The Anthropic call happens outside any database transaction. Once `runReview()` returns, `persistReviewResultAndCompleteJob()` writes the `Review` row (with nested `ReviewIssue` rows), updates `submission.status`, and transitions the `ReviewJob` to `SUCCEEDED` — all in one `SERIALIZABLE` transaction (`lib/reviews/persist-review.ts`). The transaction computes `revisionNumber` as `COUNT(*) + 1` inside the transaction itself; under `SERIALIZABLE` isolation, Postgres aborts one of two concurrent transactions racing on the same `submissionId` (Prisma error `P2034`) rather than letting both compute the same revision number. On a `P2034` conflict the whole transaction is retried, up to 3 attempts.
+
+The `ReviewJob → SUCCEEDED` transition inside that same transaction is ownership-guarded: it only applies `WHERE id = job.id AND status = 'RUNNING' AND lockedBy = job.lockedBy AND attempts = job.attempts`. If that guard matches zero rows — meaning this attempt's ownership was already superseded — the transaction throws and rolls back the entire write, including the `Review` and `Submission` update, rather than committing a review under a job it no longer owns.
+
+### Stale recovery and ownership fencing
+
+If a worker dies mid-job, its claimed `ReviewJob` would otherwise stay `RUNNING` forever. `recoverStaleReviewJobs()` finds `RUNNING` jobs whose `lockedAt` is older than a 45-minute threshold and requeues them (or dead-letters them if attempts are exhausted) through the same `failReviewJob()` path used for ordinary failures.
+
+Because reclaiming a stale job is just another `failReviewJob()` call, and every completion or failure path is ownership-guarded on `id + lockedBy + attempts`, a worker whose job was reclaimed out from under it (e.g. it was slow, not actually dead) cannot later commit a review or fail the job on behalf of a newer attempt — its write matches zero rows and is a no-op.
+
+### Runtime and deployment
+
+- **Vercel** runs the Next.js web app: server components, server actions, and the polling read endpoint. It uses Supabase's transaction-pooled connection string, appropriate for many short-lived serverless invocations.
+- **Supabase** hosts the Postgres database, including the `review_jobs` table. There is no separate queue infrastructure.
+- **Railway** runs the review worker as a long-running Node process (`npm run worker`). It uses Supabase's session-pooled connection string, since a long-lived Prisma client benefits from a persistent session rather than per-query pooling.
+- **Anthropic** is called directly from the Railway worker process, not from Vercel.
+
+No Redis, message broker, or other external queue is involved. The queue is a Postgres table polled by a single worker process.
 
 ## Eval Harness
 
@@ -376,6 +482,8 @@ The compare page uses `computeDelta()` to determine which section (resolved, per
 - **Workspace-scoped queries:** every Prisma query filters by `workspaceId`, enforcing data isolation at the application layer; Supabase RLS can be added in a future version without schema changes.
 - **Artifact metadata only:** the `storagePath` string and document label are stored, but no OCR or content extraction is performed; artifact metadata is already useful to the AI for document coverage reasoning.
 - **Single-user workspace for MVP:** the `WorkspaceMember` join table is already in place; multi-user access requires only new rows and RLS policies.
+- **Postgres-backed job queue, no separate broker:** `ReviewJob` is a regular table in the same database. This keeps review execution durable and retryable without adding Redis or another piece of infrastructure.
+- **Ownership-guarded job transitions:** every job state change (fail, retry, dead-letter, complete) is scoped to `id + lockedBy + attempts`, not just job id, so a worker that has lost ownership of a job (e.g. after stale-job recovery reclaims it) cannot mutate a newer attempt's state.
 
 ## Limitations
 
@@ -383,7 +491,7 @@ The compare page uses `computeDelta()` to determine which section (resolved, per
 - **No jurisdiction code database.** Jurisdiction is a free-text field. The AI cites code sections from training knowledge; citations are best-effort and should be verified against current local requirements before use in a real permit submission.
 - **Application-layer ownership only.** Supabase RLS is not enabled. The `workspaceId` filter in Prisma queries is the sole access control boundary.
 - **Single-user workspace.** The current implementation assumes one user per workspace. The schema and bootstrap logic support adding team members, but no multi-user UI or invitation flow exists yet.
-- **No AI retry logic.** If the Anthropic API call fails or returns unparseable JSON, the user sees an error and must re-request the review manually.
+- **Bounded automatic retries, not guaranteed delivery.** A failed review attempt (Anthropic API error, timeout, or unparseable/invalid JSON) is retried automatically with backoff, up to `maxAttempts` (default 3), before the job lands in `DEAD_LETTER` and requires a manual new request. This is not an exactly-once queue.
 - **Permit rules are not authoritative.** Counterparty is a review aid, not a regulatory source. Verdicts and issue flags reflect AI judgment and should be treated accordingly.
 
 ## See Also
