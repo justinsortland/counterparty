@@ -1,8 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { formatFailures, toMarkdownSummary } from "../format";
 import {
+  aggregateEvidenceCoverage,
+  aggregateEvidenceRefsPerIssue,
+  aggregateGroundingValidationFailureRate,
   aggregatePairwiseAgreement,
   aggregateVerdictSeverityConsistency,
+  computeEvidenceConsistency,
+  computeEvidenceCoverage,
+  computeEvidenceRefsPerIssue,
+  computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
   computeMissingDocMetrics,
   computeMissingDocSetConsistency,
@@ -100,6 +107,11 @@ function buildRun(cases: BenchmarkCase[], caseResults: CaseResult[]): BenchmarkR
     const verdictSeverityConsistency = computeVerdictSeverityConsistency(
       validRepeats.map((r) => ({ repeatIndex: r.repeatIndex, verdict: r.result.verdict, issues: r.result.issues }))
     );
+    const validIssues = validRepeats.flatMap((r) => r.result.issues);
+    const evidenceCoverage = computeEvidenceCoverage(validIssues);
+    const evidenceRefsPerIssue = computeEvidenceRefsPerIssue(validIssues);
+    const evidenceConsistency = computeEvidenceConsistency(validRepeats.map((r) => ({ issues: r.result.issues })));
+    const groundingValidationFailureRate = computeGroundingValidationFailureRate(cr.repeats);
     return {
       caseId: c.id,
       validationSuccessRate: computeValidationSuccessRate(cr.repeats),
@@ -117,6 +129,10 @@ function buildRun(cases: BenchmarkCase[], caseResults: CaseResult[]): BenchmarkR
       verdictPairwiseConsistency,
       missingDocSetConsistency,
       verdictSeverityConsistency,
+      evidenceCoverage,
+      evidenceRefsPerIssue,
+      evidenceConsistency,
+      groundingValidationFailureRate,
     };
   });
 
@@ -159,6 +175,17 @@ function buildRun(cases: BenchmarkCase[], caseResults: CaseResult[]): BenchmarkR
       overallVerdictPairwiseConsistency: aggregatePairwiseAgreement(perCase.map((c) => c.verdictPairwiseConsistency)),
       overallMissingDocSetConsistency: aggregatePairwiseAgreement(perCase.map((c) => c.missingDocSetConsistency)),
       overallVerdictSeverityConsistency: aggregateVerdictSeverityConsistency(perCase.map((c) => c.verdictSeverityConsistency)),
+      overallEvidenceCoverage: aggregateEvidenceCoverage(perCase.map((c) => c.evidenceCoverage)),
+      overallEvidenceRefsPerIssue: aggregateEvidenceRefsPerIssue(perCase.map((c) => c.evidenceRefsPerIssue)),
+      meanEvidenceConsistencyScore: (() => {
+        const scores = perCase
+          .map((c) => c.evidenceConsistency.meanJaccardSimilarity)
+          .filter((s): s is number => s !== null);
+        return scores.length === 0 ? null : scores.reduce((a, b) => a + b, 0) / scores.length;
+      })(),
+      overallGroundingValidationFailureRate: aggregateGroundingValidationFailureRate(
+        perCase.map((c) => c.groundingValidationFailureRate)
+      ),
       perCase,
     },
   };
@@ -204,6 +231,130 @@ describe("toMarkdownSummary", () => {
     const run = buildRun(cases, caseResults);
     const md = toMarkdownSummary(run);
     expect(md).toContain("N/A (< 2 valid repeats)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Evidence grounding metrics (Commit 3) — Markdown + JSON formatting, and
+// backward compatibility with a BenchmarkRun shaped like one persisted
+// before this metric existed (fields absent, not null).
+// ---------------------------------------------------------------------------
+
+describe("toMarkdownSummary — evidence grounding metrics", () => {
+  // A longer, real-sentence description (>= 4 significant tokens) than the
+  // shared `reviewResult()` default's "Fixture issue." — needed so
+  // computeDelta()'s description-token-overlap matcher (lib/ai/review-delta.ts,
+  // k=4) actually finds a match between the two repeats' issues below.
+  // Without this, computeEvidenceConsistency (which reuses that same
+  // matcher) would report 0 matched pairs regardless of evidenceRefs.
+  function evidencedReviewResult(): ReviewResult {
+    return reviewResult({
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Structural",
+          description: "No structural calculations provided for load-bearing elements affecting the addition.",
+          codeReference: null,
+          evidenceRefs: ["scope:scopeOfWork"],
+        },
+      ],
+    });
+  }
+
+  function twoValidRepeatsRun(): BenchmarkRun {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [
+          { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: evidencedReviewResult() },
+          { repeatIndex: 1, validationSucceeded: true, latencyMs: 12, result: evidencedReviewResult() },
+        ],
+      },
+    ];
+    return buildRun(cases, caseResults);
+  }
+
+  it("renders the overall and per-case evidence grounding sections with the expected values", () => {
+    const md = toMarkdownSummary(twoValidRepeatsRun());
+
+    expect(md).toContain("## Evidence grounding metrics");
+    expect(md).toContain("## Per-case evidence grounding");
+
+    // Both repeats' single issue carries evidenceRefs: ["scope:scopeOfWork"]
+    // -> coverage 2/2 = 100%, avg refs/issue = 1.0, evidence consistency
+    // (identical evidenceRefs across the matched issue-pair) = 100%, and no
+    // repeat failed validation so grounding-validation failure rate = 0%.
+    const coverageLine = md.split("\n").find((l) => l.startsWith("| Evidence coverage"));
+    expect(coverageLine).toContain("100%");
+    expect(coverageLine).toContain("(2/2)");
+
+    const avgRefsLine = md.split("\n").find((l) => l.startsWith("| Avg evidence refs / issue"));
+    expect(avgRefsLine).toContain("1.0");
+
+    const consistencyLine = md.split("\n").find((l) => l.startsWith("| Evidence-reference consistency"));
+    expect(consistencyLine).toContain("100%");
+
+    const failureRateLine = md.split("\n").find((l) => l.startsWith("| Grounding-validation failure rate"));
+    expect(failureRateLine).toContain("0%");
+    expect(failureRateLine).toContain("(0/2)");
+
+    const perCaseRow = md.split("\n").find((l) => l.startsWith("| fixture-case") && l.includes("100%"));
+    expect(perCaseRow).toBeTruthy();
+  });
+
+  it("serializes the evidence-grounding fields into the run JSON", () => {
+    const run = twoValidRepeatsRun();
+    const json = JSON.parse(JSON.stringify(run));
+
+    expect(json.metrics.overallEvidenceCoverage).toEqual({ totalIssues: 2, issuesWithEvidence: 2, coverageRate: 1 });
+    expect(json.metrics.overallEvidenceRefsPerIssue.meanRefsPerIssue).toBe(1);
+    expect(json.metrics.meanEvidenceConsistencyScore).toBe(1);
+    expect(json.metrics.overallGroundingValidationFailureRate).toEqual({
+      total: 2,
+      groundingFailureCount: 0,
+      groundingValidationFailureRate: 0,
+    });
+    expect(json.metrics.perCase[0].evidenceConsistency.meanJaccardSimilarity).toBe(1);
+  });
+
+  it("does not crash and renders N/A when evidence-grounding fields are entirely absent (old/pre-Commit-3 run shape)", () => {
+    const run = twoValidRepeatsRun();
+    // Reproduce what an eval run persisted BEFORE this metric existed would
+    // look like once loaded back in: the fields are simply absent, not null.
+    const oldShapedRun: BenchmarkRun = {
+      ...run,
+      metrics: {
+        ...run.metrics,
+        overallEvidenceCoverage: undefined,
+        overallEvidenceRefsPerIssue: undefined,
+        meanEvidenceConsistencyScore: undefined,
+        overallGroundingValidationFailureRate: undefined,
+        perCase: run.metrics.perCase.map((c) => ({
+          ...c,
+          evidenceCoverage: undefined,
+          evidenceRefsPerIssue: undefined,
+          evidenceConsistency: undefined,
+          groundingValidationFailureRate: undefined,
+        })),
+      },
+    };
+
+    expect(() => toMarkdownSummary(oldShapedRun)).not.toThrow();
+    expect(() => formatFailures(oldShapedRun)).not.toThrow();
+
+    const md = toMarkdownSummary(oldShapedRun);
+    const evidenceSection = md.split("## Evidence grounding metrics")[1].split("## Per-case results")[0];
+    expect(evidenceSection).toContain("N/A");
+    expect(evidenceSection).not.toContain("NaN");
+    expect(evidenceSection).not.toContain("undefined");
+
+    const perCaseEvidenceSection = md.split("## Per-case evidence grounding")[1];
+    expect(perCaseEvidenceSection).toContain("N/A");
+    expect(perCaseEvidenceSection).not.toContain("NaN");
+    expect(perCaseEvidenceSection).not.toContain("undefined");
   });
 });
 

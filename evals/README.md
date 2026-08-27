@@ -38,6 +38,10 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
 
   See the repeated-observations caveat below before reading N repeats as N
   independent samples.
+- **Evidence grounding metrics** (Commit 3): evidence coverage, evidence
+  refs per issue, and evidence-reference consistency, measuring the
+  evidence-grounding contract `lib/ai/reviewer.ts` enforces (Commit 1) and
+  persists (Commit 2). See "Evidence grounding metrics" below.
 
 ## What this benchmark does NOT measure
 
@@ -57,6 +61,13 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   See "What missing-doc precision/recall/F1 actually measures" below.
 - **Raw structured-output reliability of the model's JSON.** See "What
   production-validation success rate actually measures" below.
+- **Evidence precision/recall against ground truth.** Measuring whether a
+  cited evidence ref is a GOOD (relevant, sufficient) citation for its issue
+  — as opposed to merely a valid one — would require explicit human-labeled
+  expected-evidence-per-issue data. The current 12 `HUMAN_REVIEWED` cases
+  label expected verdict and missing-docs, not expected evidence IDs per
+  issue. This is deferred pending that labeling work, not implemented as a
+  placeholder or stubbed metric. See "Evidence grounding metrics" below.
 
 ## What missing-doc precision/recall/F1 actually measures
 
@@ -398,6 +409,138 @@ failures are also surfaced in the `.failures.md` output via
 `formatFailures()`. See `lib/eval/metrics.ts` →
 `computeVerdictSeverityConsistency` / `impliedVerdictFromSeverities`.
 
+## Evidence grounding metrics
+
+Commit 1 (`b159ac6`, "Add evidence grounding contract") added a hard
+server-side contract to `runReview()`: every issue must carry a non-empty
+`evidenceRefs: string[]`, validated against a deterministic per-call
+evidence catalog — a hallucinated or missing ref fails the WHOLE review
+(throws) rather than silently dropping just that issue. Commit 2 (`fe0b762`,
+"Persist and display review evidence") resolves and persists the referenced
+`EvidenceItem[]` onto each `ReviewIssue` and renders it in the UI. Commit 3
+(this instrumentation) adds eval-side metrics that observe that contract's
+behavior across runs. **These metrics do not change, relax, or re-implement
+the contract itself.**
+
+### Evidence coverage
+
+`issues with >= 1 evidenceRef / total issues`, across a case's (or run's)
+production-validation-successful repeats. Because `validateAndNormalize()`
+already REQUIRES every issue to carry a non-empty `evidenceRefs` array as a
+precondition of the whole review surviving validation (see
+`validateEvidenceRefs()` in `lib/ai/reviewer.ts`), a successfully-returned
+`runReview()` result's issues should, in practice, always score 100% here.
+**Read this as an invariant/regression check confirming the production
+contract held — not as a discriminating model-quality signal.** A 100% run
+confirms the guarantee held; it says nothing about whether the citations are
+GOOD citations (see "What this benchmark does NOT measure" above).
+
+Zero issues is scored as `coverageRate: null` (not `0` or `1`) — there is
+nothing to measure coverage over, and defaulting to either extreme would
+misrepresent "no issues" as a measurement outcome.
+
+Field names: `CaseMetrics.evidenceCoverage` (per case), `EvalMetrics.overallEvidenceCoverage`
+(run-level, micro-aggregated: counts summed across cases, then the rate
+computed from the sums — same convention as `aggregateMissingDocMetrics`).
+See `lib/eval/metrics.ts` → `computeEvidenceCoverage` / `aggregateEvidenceCoverage`.
+
+### Evidence refs per issue
+
+A purely descriptive stat — mean/min/max `evidenceRefs.length` across a
+case's (or run's) valid-repeat issues. This is NOT a quality judgment: a
+higher or lower ref count per issue is never asserted to be "better."
+
+Field names: `CaseMetrics.evidenceRefsPerIssue` (per case),
+`EvalMetrics.overallEvidenceRefsPerIssue` (run-level — issue counts summed,
+mean recomputed as the true weighted mean across all issues, NOT a
+mean-of-per-case-means; min/max taken across all inputs). See
+`lib/eval/metrics.ts` → `computeEvidenceRefsPerIssue` / `aggregateEvidenceRefsPerIssue`.
+
+### Evidence-reference consistency
+
+For every pair of a case's valid repeats, this metric reuses the SAME
+issue-matching mechanism issue-level consistency (above) already relies
+on — `computeDelta()` from `lib/ai/review-delta.ts` — to determine which
+issues in one repeat correspond to which issues in the other. For each
+matched pair, their `evidenceRefs` are compared as SETS via Jaccard
+similarity: `|A ∩ B| / |A ∪ B|`. Ref order and exact-duplicate refs within
+one issue's `evidenceRefs` never affect the score (both sides are deduped
+via `Set` before comparing). Both-empty is scored `1` (trivial agreement) —
+the same convention this harness already uses for missing-doc set
+consistency's empty-vs-empty case. Post-Commit-1, a successfully-validated
+issue can never actually have empty `evidenceRefs` (`validateEvidenceRefs()`
+throws first) — that case is a defensive edge case for malformed/synthetic
+input, not an expected real-world path.
+
+**This is a NEW, independent signal alongside issue-level consistency — it
+is not a replacement for it, not merged into it, and not guaranteed to agree
+with it.** A case could score high on issue-level consistency (the same
+issues reappear across repeats) while scoring lower on evidence-reference
+consistency (those same issues cite different, non-overlapping evidence each
+time), or vice versa. Any observed relationship between the two must be
+established from a real eval run, not assumed from this description.
+
+Matching mechanism, precisely: issue-level consistency only needs to know
+THAT some match exists for an issue anywhere in the opposing repeat's issue
+list. Evidence comparison needs to know WHICH specific issue matched, so
+this metric probes one candidate pair at a time via
+`computeDelta({issues:[a]}, {issues:[b]}).hasChanges === false`, which
+invokes the exact same category-family + description-token-overlap matcher
+`computeDelta()` uses internally for the full-list case — just scoped to a
+single candidate pair so the specific match can be recovered without
+duplicating any of `review-delta.ts`'s matching logic. Matching is greedy
+left-to-right and each issue is consumed by at most one match, so unmatched
+or unrelated issues are never compared against each other.
+
+Aggregation mirrors issue-level consistency's run-level number for direct
+comparability: the per-case score is the mean Jaccard similarity across all
+matched pairs from every repeat-pair of that case; the run-level score is
+the mean of each case's own score, excluding cases with zero matched pairs
+(not defaulted to 0 or 1).
+
+Field names: `CaseMetrics.evidenceConsistency` (`{ matchedPairs,
+meanJaccardSimilarity }`, per case), `EvalMetrics.meanEvidenceConsistencyScore`
+(run-level — mean of each case's `meanJaccardSimilarity`, excluding cases
+with `matchedPairs === 0`; `null` when no case had a matched pair to
+compare). See `lib/eval/metrics.ts` → `computeEvidenceConsistency` /
+`jaccardSimilarity`.
+
+### Grounding-validation failure rate
+
+Every throw inside `validateEvidenceRefs()` (`lib/ai/reviewer.ts` — the sole
+place the evidence-grounding contract itself can fail a review) carries the
+shared substring `"issue evidenceRefs"` in its `Error` message, distinct
+from every OTHER `validateAndNormalize()` failure message (invalid verdict,
+missing/empty summary, non-object response) and from the JSON-extraction
+error elsewhere in `runReview()`. This lets the harness classify an
+already-recorded `RepeatOutcome`'s error string as grounding-specific with a
+plain substring check, WITHOUT any change to the runner's error handling or
+to `reviewer.ts`'s error types.
+
+**This is NOT an "invalid reference rate" computed from successful
+results** — Commit 1's validation is strict-fail (a hallucinated or missing
+ref fails the WHOLE review, never silently drops just that issue), so a
+successful result can never contain an invalid/missing ref by construction.
+This measures how often the MODEL failed the grounding contract outright
+(and the review was rejected), as a fraction of attempts — not how "clean" a
+returned review is.
+
+Field names: `CaseMetrics.groundingValidationFailureRate` (per case),
+`EvalMetrics.overallGroundingValidationFailureRate` (run-level, summed
+total/groundingFailureCount across cases — same convention as
+`aggregateVerdictSeverityConsistency`). See `lib/eval/metrics.ts` →
+`computeGroundingValidationFailureRate` / `isGroundingValidationFailure`.
+
+### Backward compatibility with runs persisted before Commit 3
+
+All four evidence-grounding fields above are optional on `CaseMetrics` and
+`EvalMetrics` (see `lib/eval/types.ts`) so that a `BenchmarkRun` loaded from
+a run persisted before this metric existed type-checks and can be rendered
+by `lib/eval/format.ts` without crashing — absent fields render as `N/A`,
+never as a misleading `0%`/`NaN`. This is a simple optional-field/defensive-
+access approach, not a versioned-migration system; there is no tooling in
+this commit to backfill these metrics onto old persisted runs.
+
 ## Reusing this harness for a future baseline comparison
 
 Every run's metadata (`RunMetadata` in `lib/eval/types.ts`) captures: model id
@@ -447,3 +590,14 @@ comparison support.
   `validateAndNormalize()` (malformed `issues`/`missingDocs` entries are
   dropped, not treated as failures) — a raw-vs-normalized field-loss metric
   is deferred to Phase 2, not built here.
+- Evidence coverage is largely an invariant after Commit 1's strict
+  production validation, not a discriminating quality signal on its own —
+  see "Evidence grounding metrics" above.
+- Evidence-reference consistency inherits issue-level consistency's
+  structural (not semantic) matching limitation, since it reuses the same
+  `computeDelta()` matcher — two repeats citing the same real-world defect in
+  different words, below the matcher's token-overlap threshold, are treated
+  as unmatched issues and their evidence is never compared.
+- Evidence precision/recall against ground truth is not measured — no
+  human-labeled expected-evidence-per-issue data exists yet. See "What this
+  benchmark does NOT measure" above.

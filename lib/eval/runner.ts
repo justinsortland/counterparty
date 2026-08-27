@@ -3,9 +3,16 @@ import { execSync } from "node:child_process";
 import { runReview, REVIEW_MODEL, PROMPT_VERSION, MOCK_REVIEWER } from "../ai/reviewer";
 import { selectProfile } from "../ai/review-profiles";
 import {
+  aggregateEvidenceCoverage,
+  aggregateEvidenceRefsPerIssue,
+  aggregateGroundingValidationFailureRate,
   aggregateMissingDocMetrics,
   aggregatePairwiseAgreement,
   aggregateVerdictSeverityConsistency,
+  computeEvidenceConsistency,
+  computeEvidenceCoverage,
+  computeEvidenceRefsPerIssue,
+  computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
   computeMissingDocMetrics,
   computeMissingDocSetConsistency,
@@ -13,6 +20,10 @@ import {
   computeVerdictAccuracy,
   computeVerdictPairwiseConsistency,
   computeVerdictSeverityConsistency,
+  type EvidenceConsistencyResult,
+  type EvidenceCoverageResult,
+  type EvidenceRefsPerIssueStats,
+  type GroundingValidationFailureResult,
   type MissingDocMetrics,
   type VerdictPrediction,
 } from "./metrics";
@@ -25,6 +36,18 @@ import type {
   RepeatOutcome,
   RunMetadata,
 } from "./types";
+
+// buildCaseMetrics() below always populates every evidence-grounding field —
+// those fields are declared optional on CaseMetrics itself only to stay
+// backward-compatible with metrics data persisted before Commit 3 (see
+// lib/eval/types.ts). This narrower type lets the rest of this file consume
+// them as always-present without `!` assertions or filtering.
+type FreshCaseMetrics = CaseMetrics & {
+  evidenceCoverage: EvidenceCoverageResult;
+  evidenceRefsPerIssue: EvidenceRefsPerIssueStats;
+  evidenceConsistency: EvidenceConsistencyResult;
+  groundingValidationFailureRate: GroundingValidationFailureResult;
+};
 
 const DEFAULT_REPEATS = 5;
 
@@ -101,7 +124,7 @@ function meanPRF(list: { precision: number; recall: number; f1: number }[]) {
   };
 }
 
-function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): CaseMetrics {
+function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): FreshCaseMetrics {
   const validRepeats = caseResult.repeats.filter(
     (r): r is Extract<RepeatOutcome, { validationSucceeded: true }> => r.validationSucceeded
   );
@@ -142,6 +165,17 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Cas
     }))
   );
 
+  const validIssues = validRepeats.flatMap((r) => r.result.issues);
+  const evidenceCoverage = computeEvidenceCoverage(validIssues);
+  const evidenceRefsPerIssue = computeEvidenceRefsPerIssue(validIssues);
+  const evidenceConsistency = computeEvidenceConsistency(
+    validRepeats.map((r) => ({ issues: r.result.issues }))
+  );
+  // Grounding-validation failures are drawn from ALL repeats (not just valid
+  // ones) — the denominator here is every attempt, since a grounding
+  // failure is precisely a repeat that did NOT become a valid repeat.
+  const groundingValidationFailureRate = computeGroundingValidationFailureRate(caseResult.repeats);
+
   return {
     caseId: benchCase.id,
     validationSuccessRate: computeValidationSuccessRate(caseResult.repeats),
@@ -152,6 +186,10 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Cas
     verdictPairwiseConsistency,
     missingDocSetConsistency,
     verdictSeverityConsistency,
+    evidenceCoverage,
+    evidenceRefsPerIssue,
+    evidenceConsistency,
+    groundingValidationFailureRate,
   };
 }
 
@@ -242,6 +280,24 @@ export async function runBenchmark(
     perCase.map((c) => c.verdictSeverityConsistency)
   );
 
+  const overallEvidenceCoverage = aggregateEvidenceCoverage(perCase.map((c) => c.evidenceCoverage));
+  const overallEvidenceRefsPerIssue = aggregateEvidenceRefsPerIssue(
+    perCase.map((c) => c.evidenceRefsPerIssue)
+  );
+  // Same "mean of each case's own rate, excluding cases with nothing to
+  // compare" style as meanIssueLevelConsistencyAgreementRate above, so the
+  // two numbers are directly comparable — see evals/README.md.
+  const evidenceConsistencyScores = perCase
+    .map((c) => c.evidenceConsistency.meanJaccardSimilarity)
+    .filter((score): score is number => score !== null);
+  const meanEvidenceConsistencyScore =
+    evidenceConsistencyScores.length === 0
+      ? null
+      : evidenceConsistencyScores.reduce((a, b) => a + b, 0) / evidenceConsistencyScores.length;
+  const overallGroundingValidationFailureRate = aggregateGroundingValidationFailureRate(
+    perCase.map((c) => c.groundingValidationFailureRate)
+  );
+
   const metrics: EvalMetrics = {
     overallValidationSuccessRate: computeValidationSuccessRate(allValidationResults),
     overallVerdictAccuracy: computeVerdictAccuracy(allVerdictPredictions),
@@ -250,6 +306,10 @@ export async function runBenchmark(
     overallVerdictPairwiseConsistency,
     overallMissingDocSetConsistency,
     overallVerdictSeverityConsistency,
+    overallEvidenceCoverage,
+    overallEvidenceRefsPerIssue,
+    meanEvidenceConsistencyScore,
+    overallGroundingValidationFailureRate,
     perCase,
   };
 

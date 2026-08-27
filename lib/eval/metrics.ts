@@ -458,3 +458,269 @@ export function aggregateVerdictSeverityConsistency(
   const consistentCount = results.reduce((sum, r) => sum + r.consistentCount, 0);
   return { total, consistentCount, consistentRate: total === 0 ? null : consistentCount / total };
 }
+
+// ---------------------------------------------------------------------------
+// Evidence grounding metrics (Commit 3)
+//
+// Commit 1 (`b159ac6`, "Add evidence grounding contract") added a hard
+// server-side contract to `runReview()`: every issue must carry a non-empty
+// `evidenceRefs: string[]`, validated against a deterministic per-call
+// evidence catalog — a hallucinated or missing ref fails the WHOLE review
+// (throws) rather than being silently dropped. Commit 2 (`fe0b762`, "Persist
+// and display review evidence") resolves and persists the referenced
+// `EvidenceItem[]` onto each `ReviewIssue`. The metrics below measure that
+// contract's observed behavior across eval runs. They do NOT change, relax,
+// or re-implement the contract itself — see `lib/ai/reviewer.ts`.
+// ---------------------------------------------------------------------------
+
+// --- Evidence coverage -------------------------------------------------------
+//
+// Fraction of issues (across a case's/run's valid repeats) that carry >= 1
+// evidenceRefs. Because validateAndNormalize() already REQUIRES every issue
+// to have a non-empty evidenceRefs array as a precondition of the whole
+// review surviving validation (see `validateEvidenceRefs()` in
+// lib/ai/reviewer.ts), a successfully-returned runReview() result's issues
+// should, in practice, always score 100% here. Read this as an
+// invariant/regression check on the production contract holding — not as a
+// discriminating model-quality signal. A 100% run confirms the guarantee
+// held; it says nothing about whether the citations are GOOD citations.
+
+export type EvidenceCoverageResult = {
+  totalIssues: number;
+  issuesWithEvidence: number;
+  /** issuesWithEvidence / totalIssues; null when totalIssues === 0 — no issues means nothing to measure coverage over, deliberately not defaulted to 0% or 100%. */
+  coverageRate: number | null;
+};
+
+export function computeEvidenceCoverage(issues: { evidenceRefs: string[] }[]): EvidenceCoverageResult {
+  const totalIssues = issues.length;
+  if (totalIssues === 0) {
+    return { totalIssues: 0, issuesWithEvidence: 0, coverageRate: null };
+  }
+  const issuesWithEvidence = issues.filter((i) => i.evidenceRefs.length > 0).length;
+  return { totalIssues, issuesWithEvidence, coverageRate: issuesWithEvidence / totalIssues };
+}
+
+/** Micro-aggregates several EvidenceCoverageResults (e.g. one per case) by summing counts and computing the rate from the sums — same convention as aggregateMissingDocMetrics above. */
+export function aggregateEvidenceCoverage(results: EvidenceCoverageResult[]): EvidenceCoverageResult {
+  const totalIssues = results.reduce((sum, r) => sum + r.totalIssues, 0);
+  const issuesWithEvidence = results.reduce((sum, r) => sum + r.issuesWithEvidence, 0);
+  if (totalIssues === 0) return { totalIssues: 0, issuesWithEvidence: 0, coverageRate: null };
+  return { totalIssues, issuesWithEvidence, coverageRate: issuesWithEvidence / totalIssues };
+}
+
+// --- Evidence refs per issue --------------------------------------------------
+//
+// Purely descriptive: how many evidenceRefs a typical issue carries. This is
+// NOT a quality judgment — a higher or lower count is never asserted to be
+// "better" anywhere this stat is surfaced.
+
+export type EvidenceRefsPerIssueStats = {
+  issueCount: number;
+  /** null when issueCount === 0 */
+  meanRefsPerIssue: number | null;
+  minRefsPerIssue: number | null;
+  maxRefsPerIssue: number | null;
+};
+
+export function computeEvidenceRefsPerIssue(
+  issues: { evidenceRefs: string[] }[]
+): EvidenceRefsPerIssueStats {
+  if (issues.length === 0) {
+    return { issueCount: 0, meanRefsPerIssue: null, minRefsPerIssue: null, maxRefsPerIssue: null };
+  }
+  const counts = issues.map((i) => i.evidenceRefs.length);
+  return {
+    issueCount: counts.length,
+    meanRefsPerIssue: counts.reduce((a, b) => a + b, 0) / counts.length,
+    minRefsPerIssue: Math.min(...counts),
+    maxRefsPerIssue: Math.max(...counts),
+  };
+}
+
+/** Recombines several EvidenceRefsPerIssueStats (e.g. one per case) into a run-level stat: issueCount summed, mean recomputed as the true weighted mean (NOT a mean-of-means), min/max taken across all inputs. Cases with issueCount === 0 contribute nothing. */
+export function aggregateEvidenceRefsPerIssue(
+  results: EvidenceRefsPerIssueStats[]
+): EvidenceRefsPerIssueStats {
+  const withData = results.filter((r) => r.issueCount > 0);
+  const issueCount = withData.reduce((sum, r) => sum + r.issueCount, 0);
+  if (issueCount === 0) {
+    return { issueCount: 0, meanRefsPerIssue: null, minRefsPerIssue: null, maxRefsPerIssue: null };
+  }
+  const weightedSum = withData.reduce((sum, r) => sum + (r.meanRefsPerIssue as number) * r.issueCount, 0);
+  return {
+    issueCount,
+    meanRefsPerIssue: weightedSum / issueCount,
+    minRefsPerIssue: Math.min(...withData.map((r) => r.minRefsPerIssue as number)),
+    maxRefsPerIssue: Math.max(...withData.map((r) => r.maxRefsPerIssue as number)),
+  };
+}
+
+// --- Evidence-reference consistency ------------------------------------------
+//
+// For every pair of a case's valid repeats, reuses the SAME issue-matching
+// mechanism computeIssueLevelConsistency() above already relies on —
+// computeDelta() from lib/ai/review-delta.ts — to determine which issues in
+// one repeat correspond to which issues in the other, then compares each
+// matched pair's evidenceRefs as SETS via Jaccard similarity
+// (|A ∩ B| / |A ∪ B|). This is a NEW, independent signal alongside
+// issueLevelConsistency — not a replacement for it, not merged into it, and
+// not guaranteed to agree with it.
+//
+// Matching mechanism: computeIssueLevelConsistency() only needed to know
+// THAT some match existed for an issue anywhere in the opposing list (via
+// `issueHasMatchIn()` inside review-delta.ts). Evidence comparison needs to
+// know WHICH specific issue matched, so this file probes one candidate pair
+// at a time using computeDelta() itself — `computeDelta({issues:[a]},
+// {issues:[b]}).hasChanges === false` — which invokes the exact same
+// category-family + description-token-overlap matcher `issueHasMatchIn()`
+// uses internally, just scoped to a single candidate so the match can be
+// recovered without duplicating any of review-delta.ts's matching logic.
+// Matching is greedy left-to-right and each repeat's issue is consumed by at
+// most one match, so no issue is compared against more than one counterpart,
+// and unmatched/unrelated issues are never compared against each other.
+//
+// Refs are deduped (via Set) before comparing, so ref ORDER and exact
+// duplicate refs within one issue's evidenceRefs never affect the score.
+// Both-empty is scored 1 (trivial agreement) — the same convention this file
+// already uses for missingDocSetConsistency's empty-vs-empty case above.
+// Post-Commit-1, a successfully-validated issue can never actually have
+// empty evidenceRefs (validateEvidenceRefs() throws first) — this is a
+// defensive edge case for malformed/synthetic test input, not an expected
+// real-world path.
+
+function dedupedSet(refs: string[]): Set<string> {
+  return new Set(refs);
+}
+
+/** |A ∩ B| / |A ∪ B| over deduped sets; both-empty → 1 (see header comment above). */
+export function jaccardSimilarity(a: string[], b: string[]): number {
+  const setA = dedupedSet(a);
+  const setB = dedupedSet(b);
+  if (setA.size === 0 && setB.size === 0) return 1;
+  let intersection = 0;
+  for (const v of setA) {
+    if (setB.has(v)) intersection++;
+  }
+  const unionSize = setA.size + setB.size - intersection;
+  return intersection / unionSize;
+}
+
+type EvidenceIssue = DeltaIssue & { evidenceRefs: string[] };
+
+/** Greedy left-to-right pairing that reuses computeDelta() as the single-pair match predicate — see the header comment above. Each issue in `b` is consumed by at most one match. */
+function matchIssuePairs(a: EvidenceIssue[], b: EvidenceIssue[]): { a: EvidenceIssue; b: EvidenceIssue }[] {
+  const remaining = [...b];
+  const pairs: { a: EvidenceIssue; b: EvidenceIssue }[] = [];
+  for (const ai of a) {
+    const idx = remaining.findIndex(
+      (bj) => !computeDelta({ issues: [ai], missingDocs: [] }, { issues: [bj], missingDocs: [] }).hasChanges
+    );
+    if (idx !== -1) {
+      pairs.push({ a: ai, b: remaining[idx] });
+      remaining.splice(idx, 1);
+    }
+  }
+  return pairs;
+}
+
+export type EvidenceConsistencyInput = {
+  issues: EvidenceIssue[];
+};
+
+export type EvidenceConsistencyResult = {
+  /** Total matched issue-pairs across every pair of this case's valid repeats whose evidenceRefs were compared. */
+  matchedPairs: number;
+  /** Mean Jaccard similarity across those matched pairs; null when matchedPairs === 0 — nothing was matched to compare, NOT the same as perfect or zero consistency. */
+  meanJaccardSimilarity: number | null;
+};
+
+export function computeEvidenceConsistency(repeats: EvidenceConsistencyInput[]): EvidenceConsistencyResult {
+  if (repeats.length < 2) {
+    return { matchedPairs: 0, meanJaccardSimilarity: null };
+  }
+
+  const scores: number[] = [];
+  for (let i = 0; i < repeats.length; i++) {
+    for (let j = i + 1; j < repeats.length; j++) {
+      const pairs = matchIssuePairs(repeats[i].issues, repeats[j].issues);
+      for (const { a, b } of pairs) {
+        scores.push(jaccardSimilarity(a.evidenceRefs, b.evidenceRefs));
+      }
+    }
+  }
+
+  if (scores.length === 0) {
+    return { matchedPairs: 0, meanJaccardSimilarity: null };
+  }
+
+  return {
+    matchedPairs: scores.length,
+    meanJaccardSimilarity: scores.reduce((a, b) => a + b, 0) / scores.length,
+  };
+}
+
+// --- Grounding-validation failure rate ---------------------------------------
+//
+// Every throw inside `validateEvidenceRefs()` (lib/ai/reviewer.ts) — the
+// sole place the evidence-grounding contract itself can fail a review —
+// carries the shared substring "issue evidenceRefs" in its Error message,
+// distinct from every OTHER validateAndNormalize() failure message (invalid
+// verdict, missing/empty summary, non-object response) and from the
+// JSON-extraction error elsewhere in runReview(). That lets the eval harness
+// classify an already-recorded `RepeatOutcome`'s error string as
+// grounding-specific with a plain substring check on the message the runner
+// already captures — WITHOUT any change to runner.ts's error handling or to
+// reviewer.ts's error types.
+//
+// IMPORTANT: because Commit 1's validation is strict-fail (a hallucinated or
+// missing ref fails the WHOLE review, never silently drops just that issue),
+// this rate is NOT an "invalid reference rate" computed from successful
+// results — a successful result can never contain an invalid/missing ref by
+// construction (see validateEvidenceRefs()). This measures how often the
+// MODEL failed the grounding contract outright (and the review was
+// rejected), as a fraction of attempts — not how "clean" a returned review
+// is.
+
+const GROUNDING_ERROR_MARKER = "issue evidenceRefs";
+
+/** Whether a captured validateAndNormalize() failure message indicates the evidence-grounding contract specifically (validateEvidenceRefs() in lib/ai/reviewer.ts), as opposed to some other validation failure. See the header comment above. */
+export function isGroundingValidationFailure(errorMessage: string): boolean {
+  return errorMessage.includes(GROUNDING_ERROR_MARKER);
+}
+
+export type GroundingValidationFailureResult = {
+  total: number;
+  groundingFailureCount: number;
+  /** groundingFailureCount / total; null when total === 0 */
+  groundingValidationFailureRate: number | null;
+};
+
+export function computeGroundingValidationFailureRate(
+  repeats: { validationSucceeded: boolean; error?: string }[]
+): GroundingValidationFailureResult {
+  if (repeats.length === 0) {
+    return { total: 0, groundingFailureCount: 0, groundingValidationFailureRate: null };
+  }
+  const groundingFailureCount = repeats.filter(
+    (r) => !r.validationSucceeded && r.error !== undefined && isGroundingValidationFailure(r.error)
+  ).length;
+  return {
+    total: repeats.length,
+    groundingFailureCount,
+    groundingValidationFailureRate: groundingFailureCount / repeats.length,
+  };
+}
+
+/** Sums per-case GroundingValidationFailureResults into a run-level total/rate — same convention as aggregateVerdictSeverityConsistency above. */
+export function aggregateGroundingValidationFailureRate(
+  results: GroundingValidationFailureResult[]
+): GroundingValidationFailureResult {
+  const total = results.reduce((sum, r) => sum + r.total, 0);
+  const groundingFailureCount = results.reduce((sum, r) => sum + r.groundingFailureCount, 0);
+  return {
+    total,
+    groundingFailureCount,
+    groundingValidationFailureRate: total === 0 ? null : groundingFailureCount / total,
+  };
+}

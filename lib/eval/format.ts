@@ -6,9 +6,14 @@ function pct(n: number): string {
   return `${(n * 100).toFixed(0)}%`;
 }
 
-/** Renders a possibly-null rate (e.g. consistency with < 2 valid repeats) as "N/A" instead of misleadingly formatting null as 0% or 100%. */
-function pctOrNA(n: number | null): string {
-  return n === null ? "N/A" : pct(n);
+/** Renders a possibly-null rate (e.g. consistency with < 2 valid repeats) as "N/A" instead of misleadingly formatting null as 0% or 100%. Also accepts `undefined` so evidence-grounding fields absent from a run persisted before Commit 3 (see lib/eval/types.ts) render as "N/A" rather than crashing — see numOrNA() below for the same convention applied to a plain (non-percentage) number. */
+function pctOrNA(n: number | null | undefined): string {
+  return n === null || n === undefined ? "N/A" : pct(n);
+}
+
+/** Same null/undefined-safe "N/A" convention as pctOrNA() above, for a plain descriptive number (e.g. avg evidence refs/issue) rather than a rate to be rendered as a percentage. */
+function numOrNA(n: number | null | undefined, digits = 1): string {
+  return n === null || n === undefined ? "N/A" : n.toFixed(digits);
 }
 
 /** Renders "num/denom", or "vacuous, none expected/predicted" when denom is 0 rather than a confusing literal "0/0" next to a 100% vacuous-truth rate. */
@@ -125,6 +130,39 @@ export function toMarkdownSummary(run: BenchmarkRun): string {
   );
   lines.push("");
 
+  // -------------------------------------------------------------------------
+  // Evidence grounding metrics (Commit 3) — see evals/README.md "Evidence
+  // grounding metrics". Independent of the four consistency signals above;
+  // evidenceConsistency in particular is a NEW signal, not a sub-part of
+  // issue-level consistency. Fields are read defensively (optional chaining)
+  // since they're absent on a BenchmarkRun persisted before this metric
+  // existed — see lib/eval/types.ts.
+  // -------------------------------------------------------------------------
+
+  lines.push(`## Evidence grounding metrics`);
+  lines.push("");
+  lines.push(`| Metric | Value |`);
+  lines.push(`|---|---|`);
+  lines.push(
+    `| Evidence coverage (issues with >= 1 evidenceRef / total issues) | ${pctOrNA(metrics.overallEvidenceCoverage?.coverageRate)}${
+      metrics.overallEvidenceCoverage
+        ? ` (${metrics.overallEvidenceCoverage.issuesWithEvidence}/${metrics.overallEvidenceCoverage.totalIssues})`
+        : ""
+    } |`
+  );
+  lines.push(`| Avg evidence refs / issue | ${numOrNA(metrics.overallEvidenceRefsPerIssue?.meanRefsPerIssue)} |`);
+  lines.push(
+    `| Evidence-reference consistency (mean Jaccard similarity across matched issue-pairs; mean per-case) | ${pctOrNA(metrics.meanEvidenceConsistencyScore)} |`
+  );
+  lines.push(
+    `| Grounding-validation failure rate (repeats that failed validateAndNormalize() specifically on evidenceRefs) | ${pctOrNA(metrics.overallGroundingValidationFailureRate?.groundingValidationFailureRate)}${
+      metrics.overallGroundingValidationFailureRate
+        ? ` (${metrics.overallGroundingValidationFailureRate.groundingFailureCount}/${metrics.overallGroundingValidationFailureRate.total})`
+        : ""
+    } |`
+  );
+  lines.push("");
+
   lines.push(`## Per-case results`);
   lines.push("");
   lines.push(
@@ -137,6 +175,17 @@ export function toMarkdownSummary(run: BenchmarkRun): string {
     const validCount = cr?.repeats.filter((r) => r.validationSucceeded).length ?? 0;
     lines.push(
       `| ${c.caseId} | ${pct(c.verdictAccuracy.accuracy)} | ${pct(c.validationSuccessRate)} (${validCount}/${repeatCount}) | ${pct(c.missingDocMean.f1)} | ${pairwiseCell(c.issueLevelConsistency)} | ${pairwiseCell(c.verdictPairwiseConsistency)} | ${pairwiseCell(c.missingDocSetConsistency)} | ${verdictSeverityCell(c)} |`
+    );
+  }
+  lines.push("");
+
+  lines.push(`## Per-case evidence grounding`);
+  lines.push("");
+  lines.push(`| Case | Evidence coverage | Avg refs/issue | Evidence consistency | Grounding-validation failure rate |`);
+  lines.push(`|---|---|---|---|---|`);
+  for (const c of metrics.perCase) {
+    lines.push(
+      `| ${c.caseId} | ${pctOrNA(c.evidenceCoverage?.coverageRate)} | ${numOrNA(c.evidenceRefsPerIssue?.meanRefsPerIssue)} | ${pctOrNA(c.evidenceConsistency?.meanJaccardSimilarity)} | ${pctOrNA(c.groundingValidationFailureRate?.groundingValidationFailureRate)} |`
     );
   }
   lines.push("");

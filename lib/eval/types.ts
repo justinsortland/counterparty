@@ -1,6 +1,10 @@
 import type { PermitType, ProjectType, ReviewVerdict } from "@prisma/client";
 import type { ArtifactMeta, ReviewResult } from "../ai/reviewer";
 import type {
+  EvidenceConsistencyResult,
+  EvidenceCoverageResult,
+  EvidenceRefsPerIssueStats,
+  GroundingValidationFailureResult,
   IssueLevelConsistencyResult,
   MissingDocAggregate,
   MissingDocMetrics,
@@ -101,6 +105,19 @@ export type CaseMetrics = {
   missingDocSetConsistency: MissingDocSetConsistencyResult;
   /** Per-repeat (not pairwise) verdict/severity semantic self-consistency against the production mapping — see evals/README.md. */
   verdictSeverityConsistency: VerdictSeverityConsistencyResult;
+  /**
+   * Evidence grounding metrics (Commit 3) — see evals/README.md "Evidence
+   * grounding metrics". Optional so a `CaseMetrics` object loaded from a run
+   * persisted before this field existed (or any other producer that hasn't
+   * been updated) type-checks and can be handled defensively by
+   * lib/eval/format.ts rather than crashing. Every CaseMetrics object
+   * produced by the CURRENT runner.ts always sets all four fields.
+   */
+  evidenceCoverage?: EvidenceCoverageResult;
+  evidenceRefsPerIssue?: EvidenceRefsPerIssueStats;
+  /** A NEW, independent signal alongside issueLevelConsistency above — not a replacement for it and not guaranteed to agree with it. */
+  evidenceConsistency?: EvidenceConsistencyResult;
+  groundingValidationFailureRate?: GroundingValidationFailureResult;
 };
 
 export type EvalMetrics = {
@@ -122,6 +139,17 @@ export type EvalMetrics = {
   overallMissingDocSetConsistency: MissingDocSetConsistencyResult;
   /** Aggregated (summed) verdict/severity semantic self-consistency across every valid repeat of every case — see evals/README.md. */
   overallVerdictSeverityConsistency: VerdictSeverityAggregate;
+  /**
+   * Run-level evidence grounding metrics (Commit 3) — see evals/README.md
+   * "Evidence grounding metrics". Optional for the same backward-compatibility
+   * reason as CaseMetrics's evidence fields above; the CURRENT runner.ts
+   * always sets all four fields.
+   */
+  overallEvidenceCoverage?: EvidenceCoverageResult;
+  overallEvidenceRefsPerIssue?: EvidenceRefsPerIssueStats;
+  /** Mean of each case's evidenceConsistency.meanJaccardSimilarity, excluding cases with matchedPairs === 0 — the SAME aggregation style as meanIssueLevelConsistencyAgreementRate above, for direct side-by-side comparability. null when no case had a matched issue-pair to compare. */
+  meanEvidenceConsistencyScore?: number | null;
+  overallGroundingValidationFailureRate?: GroundingValidationFailureResult;
   perCase: CaseMetrics[];
 };
 

@@ -70,8 +70,9 @@
 
 - [x] Evidence grounding contract (`lib/ai/reviewer.ts`, `PROMPT_VERSION` `v7r-evidence`): a deterministic per-call `EvidenceItem` catalog built from scope facts, artifact metadata/labels, and document-coverage status; every model-generated issue must cite `evidenceRefs` from that catalog or the whole review fails and retries — no fabricated/ungrounded citations reach the UI.
 - [x] Persist + display resolved evidence: `ReviewIssue.evidence` (Json, `@default("[]")`, migration `add_review_issue_evidence`) stores the resolved `EvidenceItem[]` snapshot per issue, resolved from the same in-memory catalog `runReview()` validated against (never rebuilt from later DB state). Rendered as a small "Evidence" disclosure under each issue card (`app/(dashboard)/submissions/[id]/page.tsx`, `lib/reviews/format-evidence.ts`); historical rows with no evidence render nothing extra.
+- [x] Evidence grounding eval instrumentation (`lib/eval/`): evidence coverage, evidence refs per issue, and evidence-reference consistency (Jaccard-set agreement across issue-level-consistency's matched issue-pairs) added to `CaseMetrics`/`EvalMetrics` and both the JSON and Markdown eval outputs; grounding-validation-failure rate classified from `validateAndNormalize()` error messages. Eval-harness-only change — no changes to `lib/ai/reviewer.ts`, persistence, UI, or the worker. Grounding precision/recall against ground truth remains unmeasured (no human evidence labels exist yet). See `evals/README.md` "Evidence grounding metrics".
 
-**Next up:** Evidence-grounded review, phase 2 — ground AI review findings in the actual content of uploaded documents (currently only file metadata and labels are used), plus eval-side grounding metrics (citation validity rate, coverage) for the evidence contract above.
+**Next up:** Evidence-grounded review, phase 2 — ground AI review findings in the actual content of uploaded documents (currently only file metadata and labels are used), plus human-labeled expected-evidence-per-issue data so grounding precision/recall can eventually be measured.
 
 ## Backlog (V2+)
 

@@ -427,8 +427,11 @@ auth/workspace involvement) against a fixed set of 12 hand-authored,
 human-reviewed synthetic cases in `evals/cases/`, covering all 9 review
 profiles. Run via `npm run eval` (`scripts/run-eval.ts`); it measures verdict
 accuracy, missing-doc precision/recall/F1, production-validation success
-rate, and four decomposed consistency/semantic signals across repeats of
-each case. It drove four rounds of prompt calibration on
+rate, four decomposed consistency/semantic signals, and (since the
+evidence-grounding contract and persisted per-issue evidence described
+above) evidence coverage, evidence-reference consistency, and a
+grounding-validation-failure rate — see `evals/README.md` "Evidence
+grounding metrics". It drove four rounds of prompt calibration on
 `buildSystemPrompt()` (`v5` → `v8`), raising verdict accuracy from 56.7% to
 76.7% on this benchmark. See `evals/README.md` for full metric definitions
 and `evals/EXPERIMENTS.md` for the complete v5→v8 experiment history.

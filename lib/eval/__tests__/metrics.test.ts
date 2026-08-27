@@ -1,9 +1,16 @@
 import { describe, it, expect } from "vitest";
 import type { ReviewVerdict } from "@prisma/client";
 import {
+  aggregateEvidenceCoverage,
+  aggregateEvidenceRefsPerIssue,
+  aggregateGroundingValidationFailureRate,
   aggregateMissingDocMetrics,
   aggregatePairwiseAgreement,
   aggregateVerdictSeverityConsistency,
+  computeEvidenceConsistency,
+  computeEvidenceCoverage,
+  computeEvidenceRefsPerIssue,
+  computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
   computeMissingDocMetrics,
   computeMissingDocSetConsistency,
@@ -12,6 +19,8 @@ import {
   computeVerdictPairwiseConsistency,
   computeVerdictSeverityConsistency,
   impliedVerdictFromSeverities,
+  isGroundingValidationFailure,
+  jaccardSimilarity,
   type VerdictPrediction,
 } from "../metrics";
 import type { DeltaIssue } from "../../ai/review-delta";
@@ -479,5 +488,281 @@ describe("aggregateVerdictSeverityConsistency", () => {
     const agg = aggregateVerdictSeverityConsistency([computeVerdictSeverityConsistency([])]);
     expect(agg.total).toBe(0);
     expect(agg.consistentRate).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Evidence grounding metrics (Commit 3)
+// ---------------------------------------------------------------------------
+
+function evidenceIssue(overrides: Partial<DeltaIssue> = {}, evidenceRefs: string[] = ["scope:scopeOfWork"]) {
+  return { ...issue(overrides), evidenceRefs };
+}
+
+describe("computeEvidenceCoverage", () => {
+  it("computes coverage across a mix of issues with and without evidenceRefs", () => {
+    const r = computeEvidenceCoverage([
+      { evidenceRefs: ["a"] },
+      { evidenceRefs: [] },
+      { evidenceRefs: ["b", "c"] },
+    ]);
+    expect(r.totalIssues).toBe(3);
+    expect(r.issuesWithEvidence).toBe(2);
+    expect(r.coverageRate).toBeCloseTo(2 / 3);
+  });
+
+  it("returns null coverageRate (not NaN or a default of 0/1) for zero issues", () => {
+    const r = computeEvidenceCoverage([]);
+    expect(r.totalIssues).toBe(0);
+    expect(r.issuesWithEvidence).toBe(0);
+    expect(r.coverageRate).toBeNull();
+  });
+
+  it("scores 100% when every issue carries evidence — the expected post-Commit-1 invariant for a successful runReview() result", () => {
+    const r = computeEvidenceCoverage([{ evidenceRefs: ["a"] }, { evidenceRefs: ["b"] }]);
+    expect(r.coverageRate).toBe(1);
+  });
+});
+
+describe("aggregateEvidenceCoverage", () => {
+  it("micro-aggregates counts across cases rather than averaging rates", () => {
+    const a = computeEvidenceCoverage([{ evidenceRefs: ["x"] }, { evidenceRefs: [] }]); // 1/2
+    const b = computeEvidenceCoverage([{ evidenceRefs: ["y"] }]); // 1/1
+    const agg = aggregateEvidenceCoverage([a, b]);
+    expect(agg.totalIssues).toBe(3);
+    expect(agg.issuesWithEvidence).toBe(2);
+    expect(agg.coverageRate).toBeCloseTo(2 / 3);
+  });
+
+  it("returns null coverageRate for an empty result list", () => {
+    const agg = aggregateEvidenceCoverage([]);
+    expect(agg.coverageRate).toBeNull();
+  });
+});
+
+describe("computeEvidenceRefsPerIssue", () => {
+  it("computes mean/min/max evidenceRefs count per issue", () => {
+    const r = computeEvidenceRefsPerIssue([
+      { evidenceRefs: ["a"] },
+      { evidenceRefs: ["a", "b", "c"] },
+      { evidenceRefs: ["a", "b"] },
+    ]);
+    expect(r.issueCount).toBe(3);
+    expect(r.meanRefsPerIssue).toBeCloseTo(2);
+    expect(r.minRefsPerIssue).toBe(1);
+    expect(r.maxRefsPerIssue).toBe(3);
+  });
+
+  it("returns nulls (not NaN) for zero issues", () => {
+    const r = computeEvidenceRefsPerIssue([]);
+    expect(r.issueCount).toBe(0);
+    expect(r.meanRefsPerIssue).toBeNull();
+    expect(r.minRefsPerIssue).toBeNull();
+    expect(r.maxRefsPerIssue).toBeNull();
+  });
+});
+
+describe("aggregateEvidenceRefsPerIssue", () => {
+  it("recombines per-case stats into a true weighted mean, not a mean-of-means", () => {
+    const a = computeEvidenceRefsPerIssue([{ evidenceRefs: ["a"] }]); // mean 1 over 1 issue
+    const b = computeEvidenceRefsPerIssue([
+      { evidenceRefs: ["a", "b", "c"] },
+      { evidenceRefs: ["a", "b", "c"] },
+      { evidenceRefs: ["a", "b", "c"] },
+    ]); // mean 3 over 3 issues
+    const agg = aggregateEvidenceRefsPerIssue([a, b]);
+    // weighted mean = (1*1 + 3*3) / 4 = 2.5 — a naive mean-of-means would give (1+3)/2 = 2
+    expect(agg.issueCount).toBe(4);
+    expect(agg.meanRefsPerIssue).toBeCloseTo(2.5);
+    expect(agg.minRefsPerIssue).toBe(1);
+    expect(agg.maxRefsPerIssue).toBe(3);
+  });
+
+  it("returns nulls when every input has zero issues", () => {
+    const agg = aggregateEvidenceRefsPerIssue([computeEvidenceRefsPerIssue([])]);
+    expect(agg.issueCount).toBe(0);
+    expect(agg.meanRefsPerIssue).toBeNull();
+  });
+});
+
+describe("jaccardSimilarity", () => {
+  it("scores identical sets as 1", () => {
+    expect(jaccardSimilarity(["a", "b"], ["a", "b"])).toBe(1);
+  });
+
+  it("is order-independent", () => {
+    expect(jaccardSimilarity(["a", "b", "c"], ["c", "a", "b"])).toBe(1);
+  });
+
+  it("dedupes duplicate refs within a single set before comparing", () => {
+    expect(jaccardSimilarity(["a", "a", "b"], ["a", "b"])).toBe(1);
+  });
+
+  it("computes a correct proportional score for partial overlap (2 shared of 4 total)", () => {
+    expect(jaccardSimilarity(["a", "b", "c"], ["b", "c", "d"])).toBeCloseTo(0.5);
+  });
+
+  it("scores fully disjoint sets as 0", () => {
+    expect(jaccardSimilarity(["a", "b"], ["c", "d"])).toBe(0);
+  });
+
+  it("scores both-empty as 1 (trivial agreement), matching missingDocSetConsistency's empty-vs-empty convention above", () => {
+    expect(jaccardSimilarity([], [])).toBe(1);
+  });
+});
+
+describe("computeEvidenceConsistency", () => {
+  it("flags insufficient data with fewer than 2 repeats", () => {
+    const r = computeEvidenceConsistency([{ issues: [evidenceIssue()] }]);
+    expect(r.matchedPairs).toBe(0);
+    expect(r.meanJaccardSimilarity).toBeNull();
+  });
+
+  it("scores identical evidence sets across two matched repeats as 1", () => {
+    const a = { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] };
+    const b = { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] };
+    const r = computeEvidenceConsistency([a, b]);
+    expect(r.matchedPairs).toBe(1);
+    expect(r.meanJaccardSimilarity).toBe(1);
+  });
+
+  it("is order-independent — the same refs in a different order still score 1", () => {
+    const a = { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] };
+    const b = { issues: [evidenceIssue({}, ["ref-2", "ref-1"])] };
+    const r = computeEvidenceConsistency([a, b]);
+    expect(r.meanJaccardSimilarity).toBe(1);
+  });
+
+  it("computes a correct proportional Jaccard score for partially overlapping evidence", () => {
+    // {ref-1,ref-2,ref-3} vs {ref-2,ref-3,ref-4} -> intersection 2, union 4 -> 0.5
+    const a = { issues: [evidenceIssue({}, ["ref-1", "ref-2", "ref-3"])] };
+    const b = { issues: [evidenceIssue({}, ["ref-2", "ref-3", "ref-4"])] };
+    const r = computeEvidenceConsistency([a, b]);
+    expect(r.matchedPairs).toBe(1);
+    expect(r.meanJaccardSimilarity).toBeCloseTo(0.5);
+  });
+
+  it("scores completely disjoint evidence sets as 0", () => {
+    const a = { issues: [evidenceIssue({}, ["ref-1"])] };
+    const b = { issues: [evidenceIssue({}, ["ref-2"])] };
+    const r = computeEvidenceConsistency([a, b]);
+    expect(r.meanJaccardSimilarity).toBe(0);
+  });
+
+  it("dedupes duplicate refs within one issue's evidenceRefs without changing the score", () => {
+    const a = { issues: [evidenceIssue({}, ["ref-1", "ref-1", "ref-2"])] };
+    const b = { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] };
+    const r = computeEvidenceConsistency([a, b]);
+    expect(r.meanJaccardSimilarity).toBe(1);
+  });
+
+  it("only compares matched issue-pairs — an unmatched issue is never compared against an unrelated issue", () => {
+    // `a` has one Structural issue; `b` has that SAME Structural issue plus
+    // an unrelated Energy Compliance issue with deliberately disjoint
+    // evidence. If the implementation ever fell back to a cross product,
+    // the unrelated pair's disjoint evidence would pull the mean below 1.
+    const structural = evidenceIssue(
+      {
+        category: "Structural",
+        description: "No structural calculations provided for load-bearing elements affecting the addition.",
+      },
+      ["ref-shared"]
+    );
+    const energy = evidenceIssue(
+      {
+        category: "Energy Compliance",
+        description: "Title 24 forms not referenced anywhere in the submittal package for this remodel.",
+      },
+      ["ref-unrelated"]
+    );
+    const a = { issues: [structural] };
+    const b = { issues: [structural, energy] };
+    const r = computeEvidenceConsistency([a, b]);
+    expect(r.matchedPairs).toBe(1);
+    expect(r.meanJaccardSimilarity).toBe(1);
+  });
+
+  it("aggregates across 3+ repeats as the mean of every matched pair from every repeat-pair", () => {
+    const a = { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] };
+    const b = { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] }; // agrees with a -> 1
+    const c = { issues: [evidenceIssue({}, ["ref-3"])] }; // disjoint from a and b -> 0, 0
+    const r = computeEvidenceConsistency([a, b, c]);
+    // 3 repeat-pairs, 1 matched issue-pair each (all 3 repeats share the same
+    // category/description) -> 3 matched pairs total; scores (a,b)=1, (a,c)=0, (b,c)=0
+    expect(r.matchedPairs).toBe(3);
+    expect(r.meanJaccardSimilarity).toBeCloseTo(1 / 3);
+  });
+
+  it("returns null when repeats have no issues to match", () => {
+    const r = computeEvidenceConsistency([{ issues: [] }, { issues: [] }]);
+    expect(r.matchedPairs).toBe(0);
+    expect(r.meanJaccardSimilarity).toBeNull();
+  });
+});
+
+describe("isGroundingValidationFailure", () => {
+  it("matches every evidenceRefs-specific validateEvidenceRefs() error message (lib/ai/reviewer.ts)", () => {
+    expect(
+      isGroundingValidationFailure("Review parsing failed: issue evidenceRefs is missing or not an array")
+    ).toBe(true);
+    expect(isGroundingValidationFailure("Review parsing failed: issue evidenceRefs is empty")).toBe(true);
+    expect(
+      isGroundingValidationFailure("Review parsing failed: issue evidenceRefs contains a non-string entry")
+    ).toBe(true);
+    expect(
+      isGroundingValidationFailure(
+        "Review parsing failed: issue evidenceRefs contains unknown evidence id(s): scope:bogus"
+      )
+    ).toBe(true);
+    expect(
+      isGroundingValidationFailure("Review parsing failed: issue evidenceRefs is empty after normalization")
+    ).toBe(true);
+  });
+
+  it("does not match other validateAndNormalize() failure messages", () => {
+    expect(isGroundingValidationFailure('Review parsing failed: invalid verdict "BOGUS"')).toBe(false);
+    expect(isGroundingValidationFailure("Review parsing failed: missing or empty summary")).toBe(false);
+    expect(isGroundingValidationFailure("Review parsing failed: response is not an object")).toBe(false);
+    expect(isGroundingValidationFailure("Review parsing failed: unexpected content block type")).toBe(false);
+  });
+});
+
+describe("computeGroundingValidationFailureRate", () => {
+  it("counts only failed repeats whose error is grounding-specific, as a fraction of ALL repeats", () => {
+    const r = computeGroundingValidationFailureRate([
+      { validationSucceeded: true },
+      { validationSucceeded: false, error: "Review parsing failed: issue evidenceRefs is empty" },
+      { validationSucceeded: false, error: 'Review parsing failed: invalid verdict "BOGUS"' },
+      { validationSucceeded: true },
+    ]);
+    expect(r.total).toBe(4);
+    expect(r.groundingFailureCount).toBe(1);
+    expect(r.groundingValidationFailureRate).toBe(0.25);
+  });
+
+  it("returns null (not NaN) for zero repeats", () => {
+    const r = computeGroundingValidationFailureRate([]);
+    expect(r.total).toBe(0);
+    expect(r.groundingValidationFailureRate).toBeNull();
+  });
+});
+
+describe("aggregateGroundingValidationFailureRate", () => {
+  it("sums total/groundingFailureCount across cases", () => {
+    const a = computeGroundingValidationFailureRate([
+      { validationSucceeded: false, error: "Review parsing failed: issue evidenceRefs is empty" },
+      { validationSucceeded: true },
+    ]);
+    const b = computeGroundingValidationFailureRate([{ validationSucceeded: true }]);
+    const agg = aggregateGroundingValidationFailureRate([a, b]);
+    expect(agg.total).toBe(3);
+    expect(agg.groundingFailureCount).toBe(1);
+    expect(agg.groundingValidationFailureRate).toBeCloseTo(1 / 3);
+  });
+
+  it("returns null when no case had any repeats", () => {
+    const agg = aggregateGroundingValidationFailureRate([computeGroundingValidationFailureRate([])]);
+    expect(agg.total).toBe(0);
+    expect(agg.groundingValidationFailureRate).toBeNull();
   });
 });
