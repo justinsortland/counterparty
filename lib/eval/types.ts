@@ -6,6 +6,8 @@ import type {
   EvidenceRefsPerIssueStats,
   GroundingValidationFailureResult,
   IssueLevelConsistencyResult,
+  MatchedIssueOverlapAggregate,
+  MatchedIssueOverlapResult,
   MissingDocAggregate,
   MissingDocMetrics,
   MissingDocSetConsistencyResult,
@@ -99,6 +101,15 @@ export type CaseMetrics = {
    * of this one.
    */
   issueLevelConsistency: IssueLevelConsistencyResult;
+  /**
+   * Matched-issue F1/Jaccard partial-credit metrics, over the SAME repeat-pairs
+   * issueLevelConsistency evaluates — see evals/README.md "Matched-issue
+   * overlap metrics". Complementary to issueLevelConsistency, not a
+   * replacement for it. Optional for the same backward-compatibility reason
+   * as the evidence-grounding fields below; the CURRENT runner.ts always
+   * sets it.
+   */
+  matchedIssueOverlap?: MatchedIssueOverlapResult;
   /** Verdict-ONLY pairwise agreement across this case's valid repeats — see evals/README.md. */
   verdictPairwiseConsistency: VerdictPairwiseConsistencyResult;
   /** Canonicalized missing-doc SET-ONLY pairwise agreement across this case's valid repeats — see evals/README.md. */
@@ -133,6 +144,14 @@ export type EvalMetrics = {
    * >= 2 valid repeats to compare (nothing to aggregate) — see runner.ts.
    */
   meanIssueLevelConsistencyAgreementRate: number | null;
+  /**
+   * Run-level matched-issue F1/Jaccard — pooled directly across every case's
+   * individual per-pair scores into one flat list, then averaged once (NOT
+   * a mean of each case's own mean) — see evals/README.md "Matched-issue
+   * overlap metrics". Optional for the same backward-compatibility reason as
+   * the evidence-grounding fields below; the CURRENT runner.ts always sets it.
+   */
+  overallMatchedIssueOverlap?: MatchedIssueOverlapAggregate;
   /** Micro-aggregated (summed pairs/agreementPairs across all cases) verdict-only pairwise consistency — see evals/README.md. */
   overallVerdictPairwiseConsistency: VerdictPairwiseConsistencyResult;
   /** Micro-aggregated missing-doc-set pairwise consistency — see evals/README.md. */

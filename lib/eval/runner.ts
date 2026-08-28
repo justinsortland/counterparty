@@ -6,6 +6,7 @@ import {
   aggregateEvidenceCoverage,
   aggregateEvidenceRefsPerIssue,
   aggregateGroundingValidationFailureRate,
+  aggregateMatchedIssueOverlap,
   aggregateMissingDocMetrics,
   aggregatePairwiseAgreement,
   aggregateVerdictSeverityConsistency,
@@ -14,6 +15,7 @@ import {
   computeEvidenceRefsPerIssue,
   computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
+  computeMatchedIssueOverlap,
   computeMissingDocMetrics,
   computeMissingDocSetConsistency,
   computeValidationSuccessRate,
@@ -24,6 +26,7 @@ import {
   type EvidenceCoverageResult,
   type EvidenceRefsPerIssueStats,
   type GroundingValidationFailureResult,
+  type MatchedIssueOverlapResult,
   type MissingDocMetrics,
   type VerdictPrediction,
 } from "./metrics";
@@ -43,6 +46,7 @@ import type {
 // lib/eval/types.ts). This narrower type lets the rest of this file consume
 // them as always-present without `!` assertions or filtering.
 type FreshCaseMetrics = CaseMetrics & {
+  matchedIssueOverlap: MatchedIssueOverlapResult;
   evidenceCoverage: EvidenceCoverageResult;
   evidenceRefsPerIssue: EvidenceRefsPerIssueStats;
   evidenceConsistency: EvidenceConsistencyResult;
@@ -148,6 +152,10 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Fre
     }))
   );
 
+  const matchedIssueOverlap = computeMatchedIssueOverlap(
+    validRepeats.map((r) => ({ issues: r.result.issues }))
+  );
+
   const verdictPairwiseConsistency = computeVerdictPairwiseConsistency(
     validRepeats.map((r) => ({ verdict: r.result.verdict }))
   );
@@ -183,6 +191,7 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Fre
     missingDocPerRepeat,
     missingDocMean: meanPRF(missingDocPerRepeat),
     issueLevelConsistency,
+    matchedIssueOverlap,
     verdictPairwiseConsistency,
     missingDocSetConsistency,
     verdictSeverityConsistency,
@@ -270,6 +279,10 @@ export async function runBenchmark(
       ? null
       : issueLevelConsistencyRates.reduce((a, b) => a + b, 0) / issueLevelConsistencyRates.length;
 
+  const overallMatchedIssueOverlap = aggregateMatchedIssueOverlap(
+    perCase.map((c) => c.matchedIssueOverlap)
+  );
+
   const overallVerdictPairwiseConsistency = aggregatePairwiseAgreement(
     perCase.map((c) => c.verdictPairwiseConsistency)
   );
@@ -303,6 +316,7 @@ export async function runBenchmark(
     overallVerdictAccuracy: computeVerdictAccuracy(allVerdictPredictions),
     overallMissingDocMetrics,
     meanIssueLevelConsistencyAgreementRate,
+    overallMatchedIssueOverlap,
     overallVerdictPairwiseConsistency,
     overallMissingDocSetConsistency,
     overallVerdictSeverityConsistency,

@@ -4,6 +4,7 @@ import {
   aggregateEvidenceCoverage,
   aggregateEvidenceRefsPerIssue,
   aggregateGroundingValidationFailureRate,
+  aggregateMatchedIssueOverlap,
   aggregateMissingDocMetrics,
   aggregatePairwiseAgreement,
   aggregateVerdictSeverityConsistency,
@@ -12,6 +13,10 @@ import {
   computeEvidenceRefsPerIssue,
   computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
+  computeMatchedIssueCount,
+  computeMatchedIssueF1,
+  computeMatchedIssueJaccard,
+  computeMatchedIssueOverlap,
   computeMissingDocMetrics,
   computeMissingDocSetConsistency,
   computeValidationSuccessRate,
@@ -23,7 +28,7 @@ import {
   jaccardSimilarity,
   type VerdictPrediction,
 } from "../metrics";
-import type { DeltaIssue } from "../../ai/review-delta";
+import { computeDelta, type DeltaIssue } from "../../ai/review-delta";
 
 const REQUIRED_DOCS = [
   "Floor plans with dimensions and room labels",
@@ -246,6 +251,220 @@ describe("computeIssueLevelConsistency", () => {
     expect(r.pairs).toBe(3);
     expect(r.agreementPairs).toBe(1);
     expect(r.agreementRate).toBeCloseTo(1 / 3);
+  });
+
+  it("REGRESSION: computeIssueLevelConsistency's exact-match behavior is unchanged after extracting the shared matchIssuePairs() helper — same inputs, same outputs as every case above and as the brittleness scenario below", () => {
+    // Re-run the exact "introduced/resolved issue counts as disagreement"
+    // case from above with a fresh assertion set, isolated in its own test
+    // so this specific regression claim (strict metric unaffected by the
+    // matched-issue-overlap addition) is easy to find and doesn't rely on
+    // reading assertions embedded in an unrelated-looking test above.
+    const a = { verdict: "CONDITIONAL" as const, issues: [issue()], missingDocs: [] };
+    const b = {
+      verdict: "CONDITIONAL" as const,
+      issues: [issue({ category: "Energy Compliance", description: "Title 24 forms not referenced anywhere in the submittal package for this remodel." })],
+      missingDocs: [],
+    };
+    const r = computeIssueLevelConsistency([a, b]);
+    expect(r.pairs).toBe(1);
+    expect(r.agreementPairs).toBe(0);
+    expect(r.agreementRate).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Matched-issue overlap (partial-credit) metrics
+//
+// Complementary to computeIssueLevelConsistency above — see that function's
+// header comment. All test issues below use distinct, unclassified category
+// strings (not matching any CATEGORY_FAMILIES pattern in
+// lib/ai/review-delta.ts) so each issue only matches another issue with the
+// EXACT SAME category string, making expected matches/non-matches
+// unambiguous and independent of description-token overlap.
+// ---------------------------------------------------------------------------
+
+function catIssue(category: string, description = "Standard filler description text used only for category-keyed matching in these tests."): DeltaIssue {
+  return { severity: "MAJOR", category, description, codeReference: null };
+}
+
+describe("computeMatchedIssueCount / computeMatchedIssueF1 / computeMatchedIssueJaccard", () => {
+  it("scores two identical issue sets as F1=1, Jaccard=1", () => {
+    const a = [catIssue("Category A"), catIssue("Category B")];
+    const b = [catIssue("Category A"), catIssue("Category B")];
+    expect(computeMatchedIssueCount(a, b)).toBe(2);
+    expect(computeMatchedIssueF1(a, b)).toBe(1);
+    expect(computeMatchedIssueJaccard(a, b)).toBe(1);
+  });
+
+  it("gives partial credit (not 0) for one extra issue on one side, else identical", () => {
+    const a = [catIssue("Category A"), catIssue("Category B")];
+    const b = [catIssue("Category A"), catIssue("Category B"), catIssue("Category C")];
+    // matched=2, countA=2, countB=3 -> F1 = 2*2/5 = 0.8, Jaccard = 2/(2+3-2) = 2/3
+    expect(computeMatchedIssueCount(a, b)).toBe(2);
+    expect(computeMatchedIssueF1(a, b)).toBeCloseTo(0.8);
+    expect(computeMatchedIssueF1(a, b)).not.toBe(0);
+    expect(computeMatchedIssueJaccard(a, b)).toBeCloseTo(2 / 3);
+    expect(computeMatchedIssueJaccard(a, b)).not.toBe(0);
+  });
+
+  it("gives partial credit (not 0) for one missing issue on one side, else identical", () => {
+    const a = [catIssue("Category A"), catIssue("Category B"), catIssue("Category C")];
+    const b = [catIssue("Category A"), catIssue("Category B")];
+    // Symmetric to the "one extra issue" case above.
+    expect(computeMatchedIssueCount(a, b)).toBe(2);
+    expect(computeMatchedIssueF1(a, b)).toBeCloseTo(0.8);
+    expect(computeMatchedIssueF1(a, b)).not.toBe(0);
+    expect(computeMatchedIssueJaccard(a, b)).toBeCloseTo(2 / 3);
+    expect(computeMatchedIssueJaccard(a, b)).not.toBe(0);
+  });
+
+  it("computes correct proportional values for partial overlap on both sides (hand-verified)", () => {
+    const a = [catIssue("Category A"), catIssue("Category B"), catIssue("Category C")];
+    const b = [catIssue("Category B"), catIssue("Category C"), catIssue("Category D")];
+    // matched = {B, C} = 2; countA=3, countB=3
+    // F1 = 2*2/(3+3) = 4/6 = 2/3; Jaccard = 2/(3+3-2) = 2/4 = 0.5
+    expect(computeMatchedIssueCount(a, b)).toBe(2);
+    expect(computeMatchedIssueF1(a, b)).toBeCloseTo(2 / 3);
+    expect(computeMatchedIssueJaccard(a, b)).toBeCloseTo(0.5);
+  });
+
+  it("scores no overlap at all as F1=0, Jaccard=0", () => {
+    const a = [catIssue("Category A"), catIssue("Category B")];
+    const b = [catIssue("Category C"), catIssue("Category D")];
+    expect(computeMatchedIssueCount(a, b)).toBe(0);
+    expect(computeMatchedIssueF1(a, b)).toBe(0);
+    expect(computeMatchedIssueJaccard(a, b)).toBe(0);
+  });
+
+  it("scores two empty issue sets as F1=1, Jaccard=1 (both-empty convention)", () => {
+    expect(computeMatchedIssueF1([], [])).toBe(1);
+    expect(computeMatchedIssueJaccard([], [])).toBe(1);
+  });
+
+  it("scores one empty / one nonempty side as F1=0, Jaccard=0 (falls out of the formula, not special-cased)", () => {
+    const b = [catIssue("Category A")];
+    expect(computeMatchedIssueCount([], b)).toBe(0);
+    expect(computeMatchedIssueF1([], b)).toBe(0);
+    expect(computeMatchedIssueJaccard([], b)).toBe(0);
+  });
+
+  it("is order-independent — a differently-ordered but identical issue set scores the same", () => {
+    const a = [catIssue("Category A"), catIssue("Category B"), catIssue("Category C")];
+    const bInOrder = [catIssue("Category B"), catIssue("Category C"), catIssue("Category A")];
+    const bShuffled = [catIssue("Category C"), catIssue("Category A"), catIssue("Category B")];
+    expect(computeMatchedIssueF1(a, bInOrder)).toBe(computeMatchedIssueF1(a, bShuffled));
+    expect(computeMatchedIssueJaccard(a, bInOrder)).toBe(computeMatchedIssueJaccard(a, bShuffled));
+    expect(computeMatchedIssueF1(a, bShuffled)).toBe(1);
+  });
+
+  it("does not double-match duplicate-looking candidates — one-to-one matching", () => {
+    // Two issues on side `a` that would BOTH match the single "Category A"
+    // issue on side `b` if double-matching were allowed (identical category
+    // + identical description on all three). matchIssuePairs() splices a
+    // matched candidate out of the remaining pool, so only ONE of the two
+    // `a` issues can consume `b`'s single candidate.
+    const desc = "Missing calculation for beam load transfer path documentation required here.";
+    const dup1 = catIssue("Category A", desc);
+    const dup2 = catIssue("Category A", desc);
+    const target = catIssue("Category A", desc);
+    expect(computeMatchedIssueCount([dup1, dup2], [target])).toBe(1);
+    // countA=2, countB=1, matched=1 -> F1 = 2*1/3 = 2/3; Jaccard = 1/(2+1-1) = 0.5
+    expect(computeMatchedIssueF1([dup1, dup2], [target])).toBeCloseTo(2 / 3);
+    expect(computeMatchedIssueJaccard([dup1, dup2], [target])).toBeCloseTo(0.5);
+  });
+
+  it("BRITTLENESS vs PARTIAL CREDIT: 8 matched issues + 1 unmatched extra fails the strict metric but scores high on matched-issue F1/Jaccard", () => {
+    const shared = Array.from({ length: 8 }, (_, i) => catIssue(`Category ${i + 1}`));
+    const a = shared;
+    const b = [...shared, catIssue("Category 9")]; // one extra, unmatched issue
+
+    // (a) STRICT issueLevelConsistency / computeDelta: a single unmatched
+    // issue anywhere fails the whole pair — zero partial credit.
+    const delta = computeDelta({ issues: a, missingDocs: [] }, { issues: b, missingDocs: [] });
+    expect(delta.hasChanges).toBe(true);
+    const strict = computeIssueLevelConsistency([
+      { verdict: "CONDITIONAL", issues: a, missingDocs: [] },
+      { verdict: "CONDITIONAL", issues: b, missingDocs: [] },
+    ]);
+    expect(strict.agreementPairs).toBe(0);
+    expect(strict.agreementRate).toBe(0);
+
+    // (b) Matched-issue F1 gives substantial partial credit, NOT near-zero:
+    // matched=8, countA=8, countB=9 -> F1 = 2*8/(8+9) = 16/17 ≈ 0.941
+    const f1 = computeMatchedIssueF1(a, b);
+    expect(f1).toBeCloseTo(16 / 17, 5);
+    expect(f1).toBeGreaterThan(0.9);
+
+    // (c) Matched-issue Jaccard likewise gives substantial partial credit:
+    // matched=8, denom = 8+9-8=9 -> Jaccard = 8/9 ≈ 0.889
+    const jaccard = computeMatchedIssueJaccard(a, b);
+    expect(jaccard).toBeCloseTo(8 / 9, 5);
+    expect(jaccard).toBeGreaterThan(0.85);
+  });
+});
+
+describe("computeMatchedIssueOverlap", () => {
+  it("flags insufficient data with fewer than 2 repeats", () => {
+    const r = computeMatchedIssueOverlap([{ issues: [catIssue("Category A")] }]);
+    expect(r.pairs).toBe(0);
+    expect(r.f1Scores).toEqual([]);
+    expect(r.jaccardScores).toEqual([]);
+    expect(r.meanMatchedIssueF1).toBeNull();
+    expect(r.meanMatchedIssueJaccard).toBeNull();
+  });
+
+  it("evaluates the SAME pair count as computeIssueLevelConsistency for the same repeats", () => {
+    const repeats = [
+      { verdict: "CONDITIONAL" as const, issues: [catIssue("Category A")], missingDocs: [] },
+      { verdict: "CONDITIONAL" as const, issues: [catIssue("Category A"), catIssue("Category B")], missingDocs: [] },
+      { verdict: "LIKELY_APPROVE" as const, issues: [], missingDocs: [] },
+    ];
+    const strict = computeIssueLevelConsistency(repeats);
+    const overlap = computeMatchedIssueOverlap(repeats.map((r) => ({ issues: r.issues })));
+    expect(overlap.pairs).toBe(strict.pairs);
+    expect(overlap.pairs).toBe(3);
+  });
+
+  it("aggregates 3+ repeats correctly as one score per repeat-pair", () => {
+    const r1 = { issues: [catIssue("Category A"), catIssue("Category B")] };
+    const r2 = { issues: [catIssue("Category A"), catIssue("Category B")] }; // agrees with r1 -> F1=1, Jaccard=1
+    const r3 = { issues: [catIssue("Category C"), catIssue("Category D")] }; // disjoint from r1 and r2 -> F1=0, Jaccard=0 for both pairs
+    const r = computeMatchedIssueOverlap([r1, r2, r3]);
+    expect(r.pairs).toBe(3);
+    expect(r.f1Scores.sort()).toEqual([0, 0, 1]);
+    expect(r.jaccardScores.sort()).toEqual([0, 0, 1]);
+    expect(r.meanMatchedIssueF1).toBeCloseTo(1 / 3);
+    expect(r.meanMatchedIssueJaccard).toBeCloseTo(1 / 3);
+  });
+});
+
+describe("aggregateMatchedIssueOverlap", () => {
+  it("pools every case's per-pair scores into ONE flat list and takes a single mean (not a mean of case means)", () => {
+    // Case A: 1 pair, score 1 (identical issues)
+    const caseA = computeMatchedIssueOverlap([
+      { issues: [catIssue("Category A")] },
+      { issues: [catIssue("Category A")] },
+    ]);
+    // Case B: 3 pairs (3 repeats), scores 0, 0, 0 (all disjoint from each other)
+    const caseB = computeMatchedIssueOverlap([
+      { issues: [catIssue("Category X")] },
+      { issues: [catIssue("Category Y")] },
+      { issues: [catIssue("Category Z")] },
+    ]);
+    const agg = aggregateMatchedIssueOverlap([caseA, caseB]);
+    // Pooled mean over all 4 pairs (1 + 0 + 0 + 0) / 4 = 0.25 -- a naive
+    // mean-of-case-means would instead give (1 + 0)/2 = 0.5.
+    expect(agg.pairs).toBe(4);
+    expect(agg.meanMatchedIssueF1).toBeCloseTo(0.25);
+    expect(agg.meanMatchedIssueJaccard).toBeCloseTo(0.25);
+  });
+
+  it("returns null means and 0 pairs when no case had any pairs", () => {
+    const insufficient = computeMatchedIssueOverlap([{ issues: [catIssue("Category A")] }]);
+    const agg = aggregateMatchedIssueOverlap([insufficient]);
+    expect(agg.pairs).toBe(0);
+    expect(agg.meanMatchedIssueF1).toBeNull();
+    expect(agg.meanMatchedIssueJaccard).toBeNull();
   });
 });
 

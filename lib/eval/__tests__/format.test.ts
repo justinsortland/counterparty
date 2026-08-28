@@ -4,6 +4,7 @@ import {
   aggregateEvidenceCoverage,
   aggregateEvidenceRefsPerIssue,
   aggregateGroundingValidationFailureRate,
+  aggregateMatchedIssueOverlap,
   aggregatePairwiseAgreement,
   aggregateVerdictSeverityConsistency,
   computeEvidenceConsistency,
@@ -11,6 +12,7 @@ import {
   computeEvidenceRefsPerIssue,
   computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
+  computeMatchedIssueOverlap,
   computeMissingDocMetrics,
   computeMissingDocSetConsistency,
   computeValidationSuccessRate,
@@ -97,6 +99,7 @@ function buildRun(cases: BenchmarkCase[], caseResults: CaseResult[]): BenchmarkR
     const issueLevelConsistency = computeIssueLevelConsistency(
       validRepeats.map((r) => ({ verdict: r.result.verdict, issues: r.result.issues, missingDocs: r.result.missingDocs }))
     );
+    const matchedIssueOverlap = computeMatchedIssueOverlap(validRepeats.map((r) => ({ issues: r.result.issues })));
     const verdictPairwiseConsistency = computeVerdictPairwiseConsistency(
       validRepeats.map((r) => ({ verdict: r.result.verdict }))
     );
@@ -126,6 +129,7 @@ function buildRun(cases: BenchmarkCase[], caseResults: CaseResult[]): BenchmarkR
               f1: missingDocPerRepeat.reduce((s, m) => s + m.f1, 0) / missingDocPerRepeat.length,
             },
       issueLevelConsistency,
+      matchedIssueOverlap,
       verdictPairwiseConsistency,
       missingDocSetConsistency,
       verdictSeverityConsistency,
@@ -172,6 +176,7 @@ function buildRun(cases: BenchmarkCase[], caseResults: CaseResult[]): BenchmarkR
         f1: 1,
       },
       meanIssueLevelConsistencyAgreementRate: 1,
+      overallMatchedIssueOverlap: aggregateMatchedIssueOverlap(perCase.map((c) => c.matchedIssueOverlap)),
       overallVerdictPairwiseConsistency: aggregatePairwiseAgreement(perCase.map((c) => c.verdictPairwiseConsistency)),
       overallMissingDocSetConsistency: aggregatePairwiseAgreement(perCase.map((c) => c.missingDocSetConsistency)),
       overallVerdictSeverityConsistency: aggregateVerdictSeverityConsistency(perCase.map((c) => c.verdictSeverityConsistency)),
@@ -231,6 +236,128 @@ describe("toMarkdownSummary", () => {
     const run = buildRun(cases, caseResults);
     const md = toMarkdownSummary(run);
     expect(md).toContain("N/A (< 2 valid repeats)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Matched-issue overlap (partial-credit) metrics — Markdown + JSON
+// formatting, and backward compatibility with a BenchmarkRun shaped like one
+// persisted before this metric existed (fields absent, not null).
+// ---------------------------------------------------------------------------
+
+// A longer, real-sentence description (>= 4 significant tokens) than the
+// shared `reviewResult()` default's "Fixture issue." — needed so
+// computeDelta()'s description-token-overlap matcher actually finds a match
+// between two repeats' issues below. Without this, two repeats using the
+// short default description would never match (same reason documented next
+// to `evidencedReviewResult()` in the evidence-grounding describe block
+// below).
+function matchableReviewResult(overrides: Partial<ReviewResult> = {}): ReviewResult {
+  return reviewResult({
+    issues: [
+      {
+        severity: "MAJOR",
+        category: "Structural",
+        description: "No structural calculations provided for load-bearing elements affecting the addition.",
+        codeReference: null,
+        evidenceRefs: ["scope:scopeOfWork"],
+      },
+    ],
+    ...overrides,
+  });
+}
+
+describe("toMarkdownSummary — matched-issue overlap metrics", () => {
+  it("renders matched-issue F1/Jaccard rows with the pooled mean and pair count", () => {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [
+          { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: matchableReviewResult() },
+          { repeatIndex: 1, validationSucceeded: true, latencyMs: 12, result: matchableReviewResult() },
+        ],
+      },
+    ];
+    const run = buildRun(cases, caseResults);
+    const md = toMarkdownSummary(run);
+
+    // Both repeats' single issue is identical, so matched-issue F1 and
+    // Jaccard are both a full 100% over 1 pair.
+    const f1Line = md.split("\n").find((l) => l.startsWith("| Matched-issue F1"));
+    expect(f1Line).toContain("100%");
+    expect(f1Line).toContain("(1 pairs)");
+
+    const jaccardLine = md.split("\n").find((l) => l.startsWith("| Matched-issue Jaccard"));
+    expect(jaccardLine).toContain("100%");
+    expect(jaccardLine).toContain("(1 pairs)");
+
+    expect(md).toContain(
+      "Issue-level consistency above gives no partial credit"
+    );
+  });
+
+  it("serializes the matchedIssueOverlap fields into the run JSON", () => {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [
+          { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: matchableReviewResult() },
+          { repeatIndex: 1, validationSucceeded: true, latencyMs: 12, result: matchableReviewResult() },
+        ],
+      },
+    ];
+    const run = buildRun(cases, caseResults);
+    const json = JSON.parse(JSON.stringify(run));
+
+    expect(json.metrics.overallMatchedIssueOverlap).toEqual({
+      pairs: 1,
+      meanMatchedIssueF1: 1,
+      meanMatchedIssueJaccard: 1,
+    });
+    expect(json.metrics.perCase[0].matchedIssueOverlap.pairs).toBe(1);
+    expect(json.metrics.perCase[0].matchedIssueOverlap.meanMatchedIssueF1).toBe(1);
+  });
+
+  it("does not crash and renders N/A when matchedIssueOverlap fields are entirely absent (old/pre-this-commit run shape)", () => {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [
+          { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() },
+          { repeatIndex: 1, validationSucceeded: true, latencyMs: 12, result: reviewResult() },
+        ],
+      },
+    ];
+    const run = buildRun(cases, caseResults);
+    const oldShapedRun: BenchmarkRun = {
+      ...run,
+      metrics: {
+        ...run.metrics,
+        overallMatchedIssueOverlap: undefined,
+        perCase: run.metrics.perCase.map((c) => ({ ...c, matchedIssueOverlap: undefined })),
+      },
+    };
+
+    expect(() => toMarkdownSummary(oldShapedRun)).not.toThrow();
+
+    const md = toMarkdownSummary(oldShapedRun);
+    const f1Line = md.split("\n").find((l) => l.startsWith("| Matched-issue F1"));
+    const jaccardLine = md.split("\n").find((l) => l.startsWith("| Matched-issue Jaccard"));
+    expect(f1Line).toContain("N/A");
+    expect(f1Line).not.toContain("NaN");
+    expect(f1Line).not.toContain("undefined");
+    expect(jaccardLine).toContain("N/A");
+    expect(jaccardLine).not.toContain("NaN");
+    expect(jaccardLine).not.toContain("undefined");
   });
 });
 

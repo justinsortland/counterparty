@@ -128,6 +128,20 @@ export function toMarkdownSummary(run: BenchmarkRun): string {
         : `${pct(metrics.overallVerdictSeverityConsistency.consistentRate)} (${metrics.overallVerdictSeverityConsistency.consistentCount}/${metrics.overallVerdictSeverityConsistency.total})`
     } |`
   );
+  lines.push(
+    `| Matched-issue F1 (partial credit; 2·matched/(countA+countB); same matcher, pooled mean across all pairs) | ${pctOrNA(metrics.overallMatchedIssueOverlap?.meanMatchedIssueF1)}${
+      metrics.overallMatchedIssueOverlap ? ` (${metrics.overallMatchedIssueOverlap.pairs} pairs)` : ""
+    } |`
+  );
+  lines.push(
+    `| Matched-issue Jaccard (partial credit; matched/(countA+countB-matched); same matcher, pooled mean across all pairs) | ${pctOrNA(metrics.overallMatchedIssueOverlap?.meanMatchedIssueJaccard)}${
+      metrics.overallMatchedIssueOverlap ? ` (${metrics.overallMatchedIssueOverlap.pairs} pairs)` : ""
+    } |`
+  );
+  lines.push("");
+  lines.push(
+    `Issue-level consistency above gives no partial credit — one unmatched issue anywhere fails the whole pair. Matched-issue F1/Jaccard quantify partial issue-set overlap using the same issue matcher (matchIssuePairs()/computeDelta()). They are complementary signals, not a replacement for issue-level consistency or for each other.`
+  );
   lines.push("");
 
   // -------------------------------------------------------------------------

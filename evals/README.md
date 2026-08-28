@@ -35,6 +35,9 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   - **Verdict/severity semantic consistency**: NOT pairwise; checks each
     individual output's own internal consistency against the documented
     production verdict/severity mapping.
+  - **Matched-issue overlap (F1/Jaccard)**: a complementary, partial-credit
+    pair alongside issue-level consistency — see "Matched-issue overlap
+    metrics" below.
 
   See the repeated-observations caveat below before reading N repeats as N
   independent samples.
@@ -348,6 +351,47 @@ each case's own rate, excluding insufficient-data cases; NOT a
 pairs-micro-aggregate like the other two pairwise metrics, to preserve
 historical comparability with runs recorded before this metric existed under
 its current name). See `lib/eval/metrics.ts` → `computeIssueLevelConsistency`.
+
+##### Matched-issue overlap metrics (partial credit)
+
+Issue-level consistency above gives **no partial credit**: two repeats agree
+only if every issue on each side finds a match on the other side (via
+`matchIssuePairs()`/`computeDelta()`) and their verdicts match exactly — one
+unmatched issue anywhere fails the whole pair. As per-repeat issue counts
+grow, the probability that a pair clears this all-or-nothing bar collapses
+combinatorially even when the underlying overlap barely changed, which makes
+this metric brittle at higher issue counts.
+
+`matchedIssueF1` and `matchedIssueJaccard` are a **complementary, not a
+replacement**, signal: for the SAME set of valid repeat-pairs
+issueLevelConsistency already evaluates, they quantify how much issue-set
+overlap existed, using the exact same matcher (`matchIssuePairs()`, which
+`computeIssueLevelConsistency()` and `computeEvidenceConsistency()` also
+rely on) — rather than collapsing any partial overlap to pass/fail:
+
+- **Matched-issue F1** (per pair): `2 * matched / (countA + countB)`.
+- **Matched-issue Jaccard** (per pair): `matched / (countA + countB - matched)`.
+
+`matched` is the count of issues from one repeat that found a one-to-one
+match in the other (matched candidates are consumed from the pool, so no
+issue is ever double-matched). Both-empty (zero issues on both sides) scores
+`1` (trivial full agreement) — same convention as
+`missingDocSetConsistency`'s and `jaccardSimilarity`'s empty-vs-empty cases
+elsewhere in this harness; one-empty/one-nonempty is not special-cased and
+naturally scores `0` from the formula.
+
+Run-level aggregation pools every case's individual per-pair scores into ONE
+flat list across the whole run and takes a single mean — NOT a mean of each
+case's own mean (unlike `meanEvidenceConsistencyScore`) — so the number is
+directly comparable to a pooled-over-all-pairs computation across the run's
+raw pair data.
+
+Field names: `CaseMetrics.matchedIssueOverlap` (`{ pairs, f1Scores,
+jaccardScores, meanMatchedIssueF1, meanMatchedIssueJaccard }`, per case),
+`EvalMetrics.overallMatchedIssueOverlap` (`{ pairs, meanMatchedIssueF1,
+meanMatchedIssueJaccard }`, run-level, pooled mean). See
+`lib/eval/metrics.ts` → `computeMatchedIssueF1` / `computeMatchedIssueJaccard`
+/ `computeMatchedIssueOverlap` / `aggregateMatchedIssueOverlap`.
 
 #### 2. Verdict pairwise consistency
 

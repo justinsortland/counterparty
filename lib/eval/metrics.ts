@@ -214,6 +214,40 @@ export function aggregatePairwiseAgreement(results: PairwiseAgreementResult[]): 
 }
 
 // ---------------------------------------------------------------------------
+// Shared issue-matching helper
+//
+// Greedy left-to-right one-to-one pairing that reuses computeDelta() as a
+// single-pair match predicate — the same category-family +
+// description-token-overlap matcher issueHasMatchIn() (lib/ai/review-delta.ts)
+// uses internally, just probed one candidate at a time so the SPECIFIC
+// matching counterpart can be recovered (issueHasMatchIn() only reports THAT
+// a match exists somewhere in a list, not WHICH element it is). Each issue
+// in `b` is consumed by at most one match — matched candidates are spliced
+// out of the remaining pool, so no issue is ever double-matched.
+//
+// Generic over any DeltaIssue-shaped type so both computeEvidenceConsistency
+// (needs to know WHICH issue matched, to compare evidenceRefs) and the
+// matched-issue overlap metrics below (needs only HOW MANY issues matched)
+// share this exact same matching logic rather than each re-implementing the
+// greedy-matching loop.
+// ---------------------------------------------------------------------------
+
+function matchIssuePairs<T extends DeltaIssue>(a: T[], b: T[]): { a: T; b: T }[] {
+  const remaining = [...b];
+  const pairs: { a: T; b: T }[] = [];
+  for (const ai of a) {
+    const idx = remaining.findIndex(
+      (bj) => !computeDelta({ issues: [ai], missingDocs: [] }, { issues: [bj], missingDocs: [] }).hasChanges
+    );
+    if (idx !== -1) {
+      pairs.push({ a: ai, b: remaining[idx] });
+      remaining.splice(idx, 1);
+    }
+  }
+  return pairs;
+}
+
+// ---------------------------------------------------------------------------
 // Issue-level consistency (formerly "cross-run consistency" / computeConsistency)
 //
 // Pairwise agreement across N repeats of the SAME case (identical inputs,
@@ -278,6 +312,138 @@ export function computeIssueLevelConsistency(
   }
 
   return { pairs, agreementPairs, agreementRate: agreementPairs / pairs, insufficientData: false };
+}
+
+// ---------------------------------------------------------------------------
+// Matched-issue overlap (partial-credit) metrics
+//
+// computeIssueLevelConsistency() above is intentionally all-or-nothing per
+// pair: two repeats "agree" only if EVERY issue on each side finds a match
+// on the other side (via matchIssuePairs()/computeDelta()) AND verdicts
+// match exactly. One unmatched issue anywhere fails the whole pair — zero
+// partial credit. That is a deliberate design choice for that metric and is
+// NOT changed here.
+//
+// The two metrics below are a complementary, NOT a replacement, signal: for
+// the SAME set of valid repeat-pairs computeIssueLevelConsistency() already
+// evaluates, they quantify HOW MUCH issue-set overlap existed between the
+// two repeats, using the exact same matchIssuePairs()/computeDelta() matcher
+// — rather than collapsing any partial overlap to a single pass/fail bit.
+// Read them side by side with issueLevelConsistency, never as a substitute
+// for it: a run can show issueLevelConsistency collapsing toward 0% while
+// matched-issue F1/Jaccard stay comparatively high, when repeats mostly
+// agree on individual issues but rarely agree on the ENTIRE issue set.
+//
+// Both-empty (zero issues on both sides of a pair) is scored 1 (trivial full
+// agreement) — same convention as missingDocSetConsistency's and
+// jaccardSimilarity's empty-vs-empty cases elsewhere in this file.
+// One-empty/one-nonempty is NOT special-cased — the formulas below already
+// produce 0 in that case (matched = 0, so both numerators are 0).
+// ---------------------------------------------------------------------------
+
+/** Count of issues from `a` that found a one-to-one match in `b`, via the shared matchIssuePairs() helper above — the SAME matcher computeIssueLevelConsistency()/computeEvidenceConsistency() already rely on. */
+export function computeMatchedIssueCount(a: DeltaIssue[], b: DeltaIssue[]): number {
+  return matchIssuePairs(a, b).length;
+}
+
+/** 2 * matched / (countA + countB); both-empty -> 1 (see header comment above). matched is one-to-one — see computeMatchedIssueCount(). */
+export function computeMatchedIssueF1(a: DeltaIssue[], b: DeltaIssue[]): number {
+  if (a.length === 0 && b.length === 0) return 1;
+  const matched = computeMatchedIssueCount(a, b);
+  return (2 * matched) / (a.length + b.length);
+}
+
+/** matched / (countA + countB - matched); both-empty -> 1 (see header comment above). Since matched can never exceed min(countA, countB) under one-to-one matching, the denominator is provably > 0 whenever this branch is reached. */
+export function computeMatchedIssueJaccard(a: DeltaIssue[], b: DeltaIssue[]): number {
+  if (a.length === 0 && b.length === 0) return 1;
+  const matched = computeMatchedIssueCount(a, b);
+  return matched / (a.length + b.length - matched);
+}
+
+export type MatchedIssueOverlapResult = {
+  /** Number of valid repeat-pairs evaluated — the SAME pairs computeIssueLevelConsistency() evaluates for this case (same >= 2 valid repeats precondition, same C(n,2) pair count). */
+  pairs: number;
+  /** Per-pair matched-issue F1 scores, one per repeat-pair, in the same (i,j) iteration order as `pairs`. */
+  f1Scores: number[];
+  /** Per-pair matched-issue Jaccard scores, one per repeat-pair, in the same iteration order as `f1Scores`. */
+  jaccardScores: number[];
+  /** Mean of f1Scores; null when pairs === 0 (nothing to compare — NOT the same as perfect agreement). */
+  meanMatchedIssueF1: number | null;
+  /** Mean of jaccardScores; null when pairs === 0. */
+  meanMatchedIssueJaccard: number | null;
+};
+
+const INSUFFICIENT_MATCHED_ISSUE_OVERLAP_RESULT: MatchedIssueOverlapResult = {
+  pairs: 0,
+  f1Scores: [],
+  jaccardScores: [],
+  meanMatchedIssueF1: null,
+  meanMatchedIssueJaccard: null,
+};
+
+/**
+ * Computes matched-issue F1/Jaccard for every pair of a case's valid
+ * repeats — the SAME set of pairs computeIssueLevelConsistency() iterates
+ * over. Returns the per-pair scores (not just their mean) so a run-level
+ * aggregator can pool every case's individual pair scores into one flat
+ * list before averaging — see aggregateMatchedIssueOverlap() below.
+ */
+export function computeMatchedIssueOverlap(
+  repeats: { issues: DeltaIssue[] }[]
+): MatchedIssueOverlapResult {
+  if (repeats.length < 2) {
+    return { ...INSUFFICIENT_MATCHED_ISSUE_OVERLAP_RESULT };
+  }
+
+  const f1Scores: number[] = [];
+  const jaccardScores: number[] = [];
+
+  for (let i = 0; i < repeats.length; i++) {
+    for (let j = i + 1; j < repeats.length; j++) {
+      f1Scores.push(computeMatchedIssueF1(repeats[i].issues, repeats[j].issues));
+      jaccardScores.push(computeMatchedIssueJaccard(repeats[i].issues, repeats[j].issues));
+    }
+  }
+
+  return {
+    pairs: f1Scores.length,
+    f1Scores,
+    jaccardScores,
+    meanMatchedIssueF1: f1Scores.reduce((a, b) => a + b, 0) / f1Scores.length,
+    meanMatchedIssueJaccard: jaccardScores.reduce((a, b) => a + b, 0) / jaccardScores.length,
+  };
+}
+
+export type MatchedIssueOverlapAggregate = {
+  /** Total repeat-pairs pooled across every case. */
+  pairs: number;
+  /**
+   * Mean matched-issue F1, pooled from every case's individual per-pair
+   * scores into ONE flat list before averaging (NOT a mean of each case's
+   * own mean). This deliberately differs from meanEvidenceConsistencyScore's
+   * mean-of-case-means convention below, so this number is directly
+   * comparable to a pooled-over-all-pairs computation done across a whole
+   * run's raw pair data. null when pairs === 0.
+   */
+  meanMatchedIssueF1: number | null;
+  /** Same pooling convention as meanMatchedIssueF1, applied to Jaccard scores. */
+  meanMatchedIssueJaccard: number | null;
+};
+
+/** Pools every case's per-pair f1Scores/jaccardScores into one flat list across the whole run and takes a single mean over that pooled list — see MatchedIssueOverlapAggregate's header comment for why this differs from the mean-of-case-means convention used elsewhere in this file (e.g. meanEvidenceConsistencyScore). */
+export function aggregateMatchedIssueOverlap(
+  results: MatchedIssueOverlapResult[]
+): MatchedIssueOverlapAggregate {
+  const allF1 = results.flatMap((r) => r.f1Scores);
+  const allJaccard = results.flatMap((r) => r.jaccardScores);
+  if (allF1.length === 0) {
+    return { pairs: 0, meanMatchedIssueF1: null, meanMatchedIssueJaccard: null };
+  }
+  return {
+    pairs: allF1.length,
+    meanMatchedIssueF1: allF1.reduce((a, b) => a + b, 0) / allF1.length,
+    meanMatchedIssueJaccard: allJaccard.reduce((a, b) => a + b, 0) / allJaccard.length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -608,21 +774,9 @@ export function jaccardSimilarity(a: string[], b: string[]): number {
 
 type EvidenceIssue = DeltaIssue & { evidenceRefs: string[] };
 
-/** Greedy left-to-right pairing that reuses computeDelta() as the single-pair match predicate — see the header comment above. Each issue in `b` is consumed by at most one match. */
-function matchIssuePairs(a: EvidenceIssue[], b: EvidenceIssue[]): { a: EvidenceIssue; b: EvidenceIssue }[] {
-  const remaining = [...b];
-  const pairs: { a: EvidenceIssue; b: EvidenceIssue }[] = [];
-  for (const ai of a) {
-    const idx = remaining.findIndex(
-      (bj) => !computeDelta({ issues: [ai], missingDocs: [] }, { issues: [bj], missingDocs: [] }).hasChanges
-    );
-    if (idx !== -1) {
-      pairs.push({ a: ai, b: remaining[idx] });
-      remaining.splice(idx, 1);
-    }
-  }
-  return pairs;
-}
+// matchIssuePairs() is now the shared generic helper defined above (see
+// "Shared issue-matching helper") — EvidenceIssue satisfies its `T extends
+// DeltaIssue` constraint, so it's reused here as-is, not redefined.
 
 export type EvidenceConsistencyInput = {
   issues: EvidenceIssue[];
