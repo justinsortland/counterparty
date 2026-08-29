@@ -18,6 +18,7 @@ import { selectProfile } from "@/lib/ai/review-profiles";
 import { computeCoverage } from "@/lib/ai/document-coverage";
 import { computeDelta } from "@/lib/ai/review-delta";
 import { parseEvidenceItems, formatEvidenceForDisplay } from "@/lib/reviews/format-evidence";
+import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { formatReviewProfileLabel } from "@/lib/reviews/format-review-provenance";
 import type { PermitType, ProjectType, SubmissionStatus, ReviewVerdict, IssueSeverity } from "@prisma/client";
 
@@ -231,6 +232,27 @@ type ReviewRecord = NonNullable<
   Awaited<ReturnType<typeof getSubmission>>
 >["reviews"][number];
 
+// Small, visually secondary presentation of an issue's model-generated
+// codeReference (see format-code-reference.ts) — an unverified suggestion,
+// never resolved against a jurisdiction code or any source Counterparty
+// supplied. Deliberately styled and worded so it cannot be mistaken for the
+// grounded Evidence disclosure below it. Renders nothing when there's no
+// codeReference, matching the existing null-handling behavior.
+function IssueCodeReference({ codeReference }: { codeReference: string | null }) {
+  const formatted = formatCodeReferenceLabel(codeReference);
+  if (!formatted) return null;
+
+  return (
+    <p className="mt-2 text-xs text-zinc-400">
+      {formatted.label}
+      <span className="mx-1 text-zinc-300">·</span>
+      <span className="text-zinc-400">Unverified</span>
+      <br />
+      {formatted.value}
+    </p>
+  );
+}
+
 // Small, visually secondary disclosure of an issue's resolved evidence
 // (lib/ai/reviewer.ts's EvidenceItem[] snapshot, persisted verbatim on the
 // ReviewIssue). Renders nothing at all when there's no evidence — historical
@@ -325,13 +347,9 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
                 <span className="text-xs font-medium text-zinc-700">
                   {issue.category}
                 </span>
-                {issue.codeReference && (
-                  <span className="ml-auto text-xs text-zinc-400">
-                    {issue.codeReference}
-                  </span>
-                )}
               </div>
               <p className="text-sm text-zinc-600">{issue.description}</p>
+              <IssueCodeReference codeReference={issue.codeReference} />
               <IssueEvidence evidence={issue.evidence} />
             </div>
           ))}
