@@ -9,6 +9,7 @@ import { selectProfile } from "@/lib/ai/review-profiles";
 import { computeCoverage } from "@/lib/ai/document-coverage";
 import type { ArtifactForCoverage } from "@/lib/ai/document-coverage";
 import type { PermitType, ProjectType, ReviewVerdict, IssueSeverity } from "@prisma/client";
+import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { PrintButton } from "./_components/print-button";
 
 // ---------------------------------------------------------------------------
@@ -59,6 +60,26 @@ const SEVERITY_STYLES: Record<IssueSeverity, string> = {
   MAJOR: "bg-amber-50 text-amber-700",
   MINOR: "bg-zinc-100 text-zinc-600",
 };
+
+// Print-friendly presentation of an issue's model-generated codeReference
+// (see lib/reviews/format-code-reference.ts) — an unverified suggestion,
+// never resolved against a jurisdiction code. Mirrors the wording used on
+// the main submission detail page so the distinction is consistent across
+// surfaces; renders nothing when there's no codeReference.
+function IssueCodeReference({ codeReference }: { codeReference: string | null }) {
+  const formatted = formatCodeReferenceLabel(codeReference);
+  if (!formatted) return null;
+
+  return (
+    <p className="mt-1 text-xs text-zinc-400">
+      {formatted.label}
+      <span className="mx-1 text-zinc-300">·</span>
+      <span className="text-zinc-400">Unverified</span>
+      <br />
+      {formatted.value}
+    </p>
+  );
+}
 
 function formatDate(date: Date): string {
   return new Intl.DateTimeFormat("en-US", {
@@ -258,13 +279,9 @@ export default async function ReportPage({
                           <span className="text-xs font-medium text-zinc-700">
                             {issue.category}
                           </span>
-                          {issue.codeReference && (
-                            <span className="ml-auto text-xs text-zinc-400">
-                              {issue.codeReference}
-                            </span>
-                          )}
                         </div>
                         <p className="text-sm text-zinc-600">{issue.description}</p>
+                        <IssueCodeReference codeReference={issue.codeReference} />
                       </div>
                     ))}
                   </div>
