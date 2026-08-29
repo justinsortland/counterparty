@@ -123,6 +123,8 @@ snapshotArtifacts     String[]  (each element is a JSON-serialized artifact obje
 
 modelVersion   String        (e.g. "claude-sonnet-4-6")
 promptVersion  String        (see PROMPT_VERSION in lib/ai/reviewer.ts for the current value; bumped when the prompt changes)
+reviewProfileId      String? (id of the ReviewProfile selected for this execution; null for reviews predating this field)
+reviewProfileVersion String? (REVIEW_PROFILES_VERSION in force at execution time; null alongside reviewProfileId for historical reviews — see "Review Provenance" below)
 rawPayload     Json          (verbatim AI response for auditability and debugging)
 
 verdict        ReviewVerdict
@@ -142,7 +144,8 @@ reviewId      String
 severity      IssueSeverity
 category      String        (e.g. "Setbacks", "Egress", "Energy Compliance")
 description   String
-codeReference String?       (best-effort; may be null)
+codeReference String?       (unverified model-generated text; may be null — see "Review Provenance" below)
+evidence      Json @default("[]")  (resolved EvidenceItem[] snapshot backing this issue's cited evidence; empty for reviews predating this field)
 ```
 
 ### Artifact
@@ -354,6 +357,37 @@ No intermediate status (such as a pending state) exists. The submission moves di
 ### 10. Mock reviewer mode
 
 Setting `MOCK_REVIEWER=true` in the environment causes `runReview()` to return a hardcoded `LIKELY_REJECT` result with two issues and two missing documents, bypassing the Anthropic API entirely. This is useful for local development and demo recordings where review latency or API cost matters.
+
+## Review Provenance
+
+Two distinct kinds of provenance exist on a `Review`/`ReviewIssue`, and neither should be confused with the other:
+
+- **Execution provenance** (on `Review`): `modelVersion`, `promptVersion`, `reviewProfileId`, `reviewProfileVersion`. Identifies HOW a review was produced.
+- **Source/evidence provenance** (on `ReviewIssue.evidence`): identifies WHAT structured information Counterparty actually supplied or resolved in support of one specific finding.
+
+### Execution provenance
+
+`modelVersion` (`REVIEW_MODEL`) and `promptVersion` (`PROMPT_VERSION`) record the model and prompt contract used. `reviewProfileId` and `reviewProfileVersion` record the `id` of the `ReviewProfile` (`lib/ai/review-profiles.ts`) actually selected and used to build that call's `ReviewInput`, plus the shared `REVIEW_PROFILES_VERSION` in force at that moment. All four are threaded through from the values actually used for that execution — the caller's own `selectProfile()` result (`lib/jobs/process-review-job.ts`) is passed to `persistReviewResultAndCompleteJob()`/`persistReviewResult()` (`lib/reviews/persist-review.ts`) — never re-derived from the submission's current `permitType`/`projectType` at persistence time, so editing a submission later cannot retroactively change what a past review says it used.
+
+`REVIEW_PROFILES_VERSION` (`lib/ai/review-profiles.ts`) is currently `"v1"` — one value shared by every profile in the `PROFILES` registry, not a per-profile version. All profiles are authored and maintained as a single literal object edited together, with no independent per-profile revision history in the codebase today; the constant is bumped whenever any profile's `reviewerGuidance`, `requiredDocuments`, or `focusAreas` changes in a way that could materially change review output.
+
+Reviews created before `reviewProfileId`/`reviewProfileVersion` existed have both fields `null`. No backfill was attempted — there is no reliable way to know after the fact which profile definition produced an old review. The UI does not guess: `formatReviewProfileLabel()` (`lib/reviews/format-review-provenance.ts`) renders `"Not recorded"` whenever either field is null.
+
+Recording this configuration identifies what produced a review. It does not make that review's output reproducible: calling the Anthropic API again with the identical recorded model, prompt version, and profile is not guaranteed to return the same JSON. Execution provenance is an identity record, not a replay mechanism.
+
+**`PROMPT_VERSION` convention.** Per the convention documented in `lib/ai/reviewer.ts`, `PROMPT_VERSION` must change whenever any of the following changes: the prompt wording itself (`buildSystemPrompt()`/`buildUserMessage()`), the structured reviewer output contract (the JSON schema the model is instructed to return, or how `validateAndNormalize()` parses/validates it), or evidence-catalog semantics/representation supplied to the model (`buildEvidenceCatalog()`'s item types/IDs/ordering, or how `formatEvidenceCatalog()` presents them). A change to any of these three can change what the model is asked to do or how its output should be interpreted, so reviews from different prompt versions are not directly comparable. This is also why the schema does not carry separate `reviewerVersion` or `evidenceCatalogVersion` fields — a deliberate scoping decision, not an oversight: `PROMPT_VERSION` already covers all three concerns as one value. `PROMPT_VERSION` is unaffected by profile-content changes, which are tracked separately via `REVIEW_PROFILES_VERSION`.
+
+### Source/evidence provenance
+
+`ReviewIssue.evidence` stores the resolved `EvidenceItem[]` snapshot backing that issue's model-cited `evidenceRefs`, resolved against the same in-memory evidence catalog `runReview()` built and validated for that call (`buildEvidenceCatalog()`/`validateAndNormalize()` in `lib/ai/reviewer.ts` — every issue must cite at least one valid catalog id or the whole review fails). Current evidence types (`EvidenceItem.type` in `lib/ai/reviewer.ts`): `SCOPE_FACT`, `ARTIFACT`, `DOCUMENT_REQUIREMENT`. This is the one form of provenance in the system that is traceable to something Counterparty actually supplied or computed — it is not model-invented text.
+
+`codeReference`, by contrast, remains free-form model-generated text (e.g. `"CBC Section 1030.2"`). It is not validated against a legal or code database, a web lookup, jurisdiction source material, or extracted document content — the model is only instructed to cite codes it is "confident" about and use `null` otherwise. On both the submission detail page and the printable report page, `codeReference` is rendered in its own block labeled "Suggested code reference · Unverified" (`formatCodeReferenceLabel()` in `lib/reviews/format-code-reference.ts`), visually and structurally separate from the grounded "Evidence" disclosure (`formatEvidenceForDisplay()` in `lib/reviews/format-evidence.ts`). Counterparty does not verify the cited section, and the UI is written not to imply otherwise.
+
+This evidence/source boundary could later be extended to cover document excerpts or pages, or jurisdiction rule citations — that is future work, not scoped or designed as part of the current system.
+
+### Review details UI
+
+The submission detail page shows a small "Review details" line under each review's issue list: `Model`, `Prompt`, `Profile`, `Generated`. `Profile` reads `"Not recorded"` for historical reviews with null provenance, per `formatReviewProfileLabel()` above.
 
 ## Review Job Queue and Worker
 
