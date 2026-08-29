@@ -5,6 +5,7 @@ import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer
 import { selectProfile, REVIEW_PROFILES_VERSION } from "@/lib/ai/review-profiles";
 import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
 import { failReviewJob } from "@/lib/jobs/review-jobs";
+import { ensureArtifactExtraction } from "@/lib/documents/ensure-artifact-extraction";
 
 type ErrorClassification = { retryable: boolean; message: string };
 
@@ -53,7 +54,14 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
       reviewContext: true,
       artifacts: {
         orderBy: { createdAt: "asc" },
-        select: { id: true, fileName: true, mimeType: true, sizeBytes: true, documentLabel: true },
+        select: {
+          id: true,
+          fileName: true,
+          mimeType: true,
+          sizeBytes: true,
+          documentLabel: true,
+          storagePath: true,
+        },
       },
     },
   });
@@ -65,6 +73,32 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
 
   try {
     const profile = selectProfile(submission.permitType, submission.projectType);
+
+    // Phase 2: ensure a cached text-extraction result exists for each PDF
+    // artifact before building the review input. One artifact's extraction
+    // failing/throwing unexpectedly must never fail the whole ReviewJob —
+    // each attempt is caught and continued past independently, logging only
+    // safe metadata (artifact ID, never content or raw error text). Known,
+    // bounded extraction-failure categories (e.g. no text layer, encrypted)
+    // are already handled inside ensureArtifactExtraction() itself and
+    // persisted as UNAVAILABLE without throwing; only a genuinely
+    // unexpected error (e.g. a storage download failure) reaches this catch.
+    //
+    // This commit does NOT pass any extracted content into
+    // buildReviewInput()/runReview() below — the evidence catalog built
+    // there remains the existing metadata-only catalog, completely
+    // unchanged. Extraction is made available/cached here for a future
+    // commit to consume.
+    for (const artifact of submission.artifacts) {
+      try {
+        await ensureArtifactExtraction(artifact);
+      } catch {
+        console.error(
+          `[process-review-job] artifact extraction failed unexpectedly, continuing without it: artifactId=${artifact.id}`
+        );
+      }
+    }
+
     // Map the real Artifact.id onto ArtifactMeta.artifactId so the evidence
     // catalog (lib/ai/reviewer.ts) can build genuinely stable, DB-backed
     // `artifact:<id>` evidence IDs instead of falling back to positional ones.

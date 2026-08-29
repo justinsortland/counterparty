@@ -30,6 +30,7 @@ const {
   mockSelectProfile,
   mockPersistReviewResultAndCompleteJob,
   mockFailReviewJob,
+  mockEnsureArtifactExtraction,
 } = vi.hoisted(() => ({
   mockFindUnique: vi.fn(),
   mockRunReview: vi.fn(),
@@ -37,12 +38,21 @@ const {
   mockSelectProfile: vi.fn(),
   mockPersistReviewResultAndCompleteJob: vi.fn(),
   mockFailReviewJob: vi.fn(),
+  mockEnsureArtifactExtraction: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
   db: {
     submission: { findUnique: mockFindUnique },
   },
+}));
+
+// Phase 2 document extraction (lib/documents/ensure-artifact-extraction.ts)
+// is mocked so these tests exercise processReviewJob()'s own per-artifact
+// try/catch orchestration around it, not the real extraction/DB/storage
+// logic (covered separately in lib/documents/__tests__).
+vi.mock("@/lib/documents/ensure-artifact-extraction", () => ({
+  ensureArtifactExtraction: mockEnsureArtifactExtraction,
 }));
 
 vi.mock("@/lib/ai/reviewer", async () => {
@@ -101,6 +111,7 @@ beforeEach(() => {
   mockSelectProfile.mockReset();
   mockPersistReviewResultAndCompleteJob.mockReset();
   mockFailReviewJob.mockReset();
+  mockEnsureArtifactExtraction.mockReset();
 
   mockFindUnique.mockResolvedValue(SUBMISSION_ROW);
   mockSelectProfile.mockReturnValue(PROFILE);
@@ -108,6 +119,7 @@ beforeEach(() => {
   mockRunReview.mockResolvedValue(RESULT);
   mockPersistReviewResultAndCompleteJob.mockResolvedValue(undefined);
   mockFailReviewJob.mockResolvedValue({});
+  mockEnsureArtifactExtraction.mockResolvedValue(undefined);
 });
 
 describe("processReviewJob — success path", () => {
@@ -241,5 +253,117 @@ describe("processReviewJob — no Review row is ever persisted on any failure pa
     const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3 };
     await processReviewJob(job as never);
     expect(mockPersistReviewResultAndCompleteJob).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 2 document extraction integration — ensureArtifactExtraction() is
+// called once per submission artifact BEFORE buildReviewInput()/runReview(),
+// and a per-artifact failure must never fail the whole ReviewJob nor affect
+// the (still metadata-only) review input/evidence catalog. See
+// lib/documents/__tests__ for the real extraction/caching logic itself.
+// ---------------------------------------------------------------------------
+describe("processReviewJob — Phase 2 document extraction integration", () => {
+  const SUBMISSION_WITH_ARTIFACTS = {
+    ...SUBMISSION_ROW,
+    artifacts: [
+      {
+        id: "artifact-1",
+        fileName: "site-plan.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1000,
+        documentLabel: "Site plan",
+        storagePath: "ws-1/sub-1/uuid-site-plan.pdf",
+      },
+      {
+        id: "artifact-2",
+        fileName: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 10,
+        documentLabel: null,
+        storagePath: "ws-1/sub-1/uuid-notes.txt",
+      },
+    ],
+  };
+
+  it("calls ensureArtifactExtraction once per artifact, before buildReviewInput/runReview", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
+
+    const callOrder: string[] = [];
+    mockEnsureArtifactExtraction.mockImplementation(async (a: { id: string }) => {
+      callOrder.push(`extract:${a.id}`);
+    });
+    mockBuildReviewInput.mockImplementation(() => {
+      callOrder.push("buildReviewInput");
+      return INPUT;
+    });
+
+    await processReviewJob(job as never);
+
+    expect(mockEnsureArtifactExtraction).toHaveBeenCalledTimes(2);
+    expect(mockEnsureArtifactExtraction).toHaveBeenNthCalledWith(
+      1,
+      SUBMISSION_WITH_ARTIFACTS.artifacts[0]
+    );
+    expect(mockEnsureArtifactExtraction).toHaveBeenNthCalledWith(
+      2,
+      SUBMISSION_WITH_ARTIFACTS.artifacts[1]
+    );
+    expect(callOrder).toEqual(["extract:artifact-1", "extract:artifact-2", "buildReviewInput"]);
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+  });
+
+  it("continues processing remaining artifacts and completes the review normally when one artifact's extraction throws unexpectedly", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
+
+    mockEnsureArtifactExtraction.mockImplementation(async (a: { id: string }) => {
+      if (a.id === "artifact-1") {
+        throw new Error("storage download failed");
+      }
+    });
+
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await processReviewJob(job as never);
+
+    expect(mockEnsureArtifactExtraction).toHaveBeenCalledTimes(2);
+    expect(mockRunReview).toHaveBeenCalledWith(INPUT);
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalled();
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+
+    // Only safe metadata (artifact ID) is logged — never the raw error.
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+    const loggedArgs = consoleErrorSpy.mock.calls[0];
+    expect(loggedArgs.join(" ")).toContain("artifact-1");
+    expect(loggedArgs.join(" ")).not.toContain("storage download failed");
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("does not alter runReview's input — the evidence catalog remains metadata-only regardless of extraction outcome", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
+    mockEnsureArtifactExtraction.mockResolvedValue({ status: "SUCCEEDED" });
+
+    await processReviewJob(job as never);
+
+    // buildReviewInput() is called with exactly the same submissionForReview
+    // shape as the no-extraction case — no extracted content, no new field.
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(
+      {
+        ...SUBMISSION_WITH_ARTIFACTS,
+        artifacts: SUBMISSION_WITH_ARTIFACTS.artifacts.map((a) => ({
+          artifactId: a.id,
+          fileName: a.fileName,
+          mimeType: a.mimeType,
+          sizeBytes: a.sizeBytes,
+          documentLabel: a.documentLabel,
+        })),
+      },
+      PROFILE
+    );
+    expect(mockRunReview).toHaveBeenCalledWith(INPUT);
   });
 });

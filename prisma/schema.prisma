@@ -65,6 +65,20 @@ enum ReviewJobStatus {
   DEAD_LETTER
 }
 
+enum ArtifactExtractionStatus {
+  SUCCEEDED
+  UNAVAILABLE
+}
+
+// Bounded, non-content failure categories only — never a raw parser message.
+// See lib/documents/extract-pdf.ts for how each is determined.
+enum ArtifactExtractionUnavailableReason {
+  UNSUPPORTED_MIME_TYPE
+  ENCRYPTED_OR_PASSWORD_PROTECTED
+  NO_TEXT_LAYER
+  PARSE_FAILED
+}
+
 // ---------------------------------------------------------------------------
 // Workspace + User + Membership
 // ---------------------------------------------------------------------------
@@ -200,12 +214,40 @@ model Artifact {
   documentLabel String?
   createdAt     DateTime @default(now())
 
-  workspace  Workspace  @relation(fields: [workspaceId], references: [id])
-  submission Submission @relation(fields: [submissionId], references: [id])
+  workspace  Workspace           @relation(fields: [workspaceId], references: [id])
+  submission Submission          @relation(fields: [submissionId], references: [id])
+  extraction ArtifactExtraction?
 
   @@index([submissionId])
   @@index([workspaceId])
   @@map("artifacts")
+}
+
+// One row per Artifact (not per page) — cached result of Phase 2 document
+// text extraction (lib/documents/extract-pdf.ts). Existing artifacts get no
+// row until extraction is first attempted for them; no backfill. See
+// lib/documents/ensure-artifact-extraction.ts for the reuse/re-extraction
+// rules keyed on parserName + parserVersion.
+model ArtifactExtraction {
+  id                String                               @id @default(cuid())
+  artifactId        String                               @unique
+  status            ArtifactExtractionStatus
+  parserName        String
+  parserVersion     String
+  // Present only when status = SUCCEEDED — page-aware chunked text, shape
+  // documented on ExtractedPdf in lib/documents/extract-pdf.ts. Never a
+  // single raw document string.
+  pages             Json?
+  // Present only when status = UNAVAILABLE — a bounded category, never a
+  // raw exception message or document content.
+  unavailableReason ArtifactExtractionUnavailableReason?
+  extractedAt       DateTime
+  createdAt         DateTime                             @default(now())
+  updatedAt         DateTime                             @updatedAt
+
+  artifact Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+
+  @@map("artifact_extractions")
 }
 
 model ReviewIssue {
