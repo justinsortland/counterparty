@@ -5,6 +5,20 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 
 // ---------------------------------------------------------------------------
 // Provenance constants — bump PROMPT_VERSION whenever the prompt changes
+//
+// "The prompt" here means any of: the prompt wording itself
+// (buildSystemPrompt()/buildUserMessage()), the structured reviewer output
+// contract (the JSON schema the model is instructed to return, or how
+// validateAndNormalize() parses/validates it), OR evidence-catalog
+// semantics/representation supplied to the model (buildEvidenceCatalog()'s
+// item types/IDs/ordering, or how formatEvidenceCatalog() presents them).
+// A change to any of these three can change what the model is asked to do
+// or how its output is interpreted, so old and new reviews are no longer
+// directly comparable without knowing which prompt version produced them.
+// This is already the de facto convention (see the current value's name);
+// this comment makes it explicit. Not affected by review PROFILE content
+// changes (lib/ai/review-profiles.ts) — those are tracked separately via
+// REVIEW_PROFILES_VERSION.
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";

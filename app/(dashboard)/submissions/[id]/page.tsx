@@ -18,6 +18,7 @@ import { selectProfile } from "@/lib/ai/review-profiles";
 import { computeCoverage } from "@/lib/ai/document-coverage";
 import { computeDelta } from "@/lib/ai/review-delta";
 import { parseEvidenceItems, formatEvidenceForDisplay } from "@/lib/reviews/format-evidence";
+import { formatReviewProfileLabel } from "@/lib/reviews/format-review-provenance";
 import type { PermitType, ProjectType, SubmissionStatus, ReviewVerdict, IssueSeverity } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
@@ -61,6 +62,9 @@ async function getSubmission(id: string, workspaceId: string) {
           missingDocs: true,
           snapshotArtifacts: true,
           modelVersion: true,
+          promptVersion: true,
+          reviewProfileId: true,
+          reviewProfileVersion: true,
           createdAt: true,
           issues: {
             orderBy: { severity: "asc" },
@@ -373,7 +377,15 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
         )}
       </div>
 
-      <p className="mt-3 text-xs text-zinc-300">Model: {review.modelVersion}</p>
+      {/* Review details — visually secondary execution provenance, not a debug panel */}
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-zinc-100 pt-3 text-xs text-zinc-300">
+        <span>Model: {review.modelVersion}</span>
+        <span>Prompt: {review.promptVersion}</span>
+        <span>
+          Profile: {formatReviewProfileLabel(review.reviewProfileId, review.reviewProfileVersion)}
+        </span>
+        <span>Generated: {formatDate(review.createdAt)}</span>
+      </div>
     </>
   );
 }

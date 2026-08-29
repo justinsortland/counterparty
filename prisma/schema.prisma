@@ -161,6 +161,14 @@ model Review {
   modelVersion  String
   promptVersion String
 
+  // Review profile provenance — the profile actually selected/used for this
+  // specific review execution (lib/ai/review-profiles.ts), persisted as data
+  // at persistence time, never re-derived from current Submission state.
+  // Null for reviews created before this field existed — no backfill, no
+  // inference. See lib/reviews/persist-review.ts.
+  reviewProfileId      String?
+  reviewProfileVersion String?
+
   // Full structured output from the model, verbatim
   rawPayload Json
 

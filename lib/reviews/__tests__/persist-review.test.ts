@@ -98,6 +98,8 @@ describe("persistReviewResult — revision number", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith(),
     });
 
@@ -114,6 +116,8 @@ describe("persistReviewResult — revision number", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith(),
     });
 
@@ -137,6 +141,8 @@ describe("persistReviewResult — revision number", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith(),
     });
 
@@ -151,6 +157,8 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({ summary: "All good.", missingDocs: ["Elevation drawings"] }),
     });
 
@@ -175,6 +183,8 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
         verdict: "LIKELY_APPROVE",
         summary: "All good.",
         missingDocs: ["Elevation drawings"],
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
       }),
     });
   });
@@ -184,6 +194,8 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -224,6 +236,8 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
         ...SUBMISSION,
         artifacts: [{ fileName: "unlabeled.pdf", mimeType: "application/pdf", sizeBytes: 1000, documentLabel: null }],
       },
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith(),
     });
 
@@ -248,6 +262,8 @@ describe("persistReviewResult — evidence persistence", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -280,6 +296,8 @@ describe("persistReviewResult — evidence persistence", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -310,6 +328,8 @@ describe("persistReviewResult — evidence persistence", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -338,6 +358,8 @@ describe("persistReviewResult — evidence persistence", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -377,6 +399,8 @@ describe("persistReviewResult — evidence persistence", () => {
         workspaceId: "ws-1",
         submissionId: "sub-1",
         submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
         result: resultWith({
           issues: [
             {
@@ -409,6 +433,8 @@ describe("persistReviewResult — status derivation", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -433,6 +459,8 @@ describe("persistReviewResult — status derivation", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({
         issues: [
           {
@@ -457,6 +485,8 @@ describe("persistReviewResult — status derivation", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith({ issues: [] }),
     });
 
@@ -471,6 +501,8 @@ describe("persistReviewResult — status derivation", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith(),
     });
 
@@ -499,6 +531,8 @@ describe("persistReviewResultAndCompleteJob — atomic job completion, ownership
         workspaceId: "ws-1",
         submissionId: "sub-1",
         submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
         result: resultWith(),
       },
       CLAIMED_JOB
@@ -529,6 +563,8 @@ describe("persistReviewResultAndCompleteJob — ownership guard misses (supersed
           workspaceId: "ws-1",
           submissionId: "sub-1",
           submission: SUBMISSION,
+          reviewProfileId: "building-adu",
+          reviewProfileVersion: "v1",
           result: resultWith(),
         },
         CLAIMED_JOB
@@ -555,6 +591,8 @@ describe("persistReviewResultAndCompleteJob — ownership guard misses (supersed
           workspaceId: "ws-1",
           submissionId: "sub-1",
           submission: SUBMISSION,
+          reviewProfileId: "building-adu",
+          reviewProfileVersion: "v1",
           result: resultWith(),
         },
         CLAIMED_JOB
@@ -577,6 +615,8 @@ describe("persistReviewResultAndCompleteJob — ownership guard misses (supersed
           workspaceId: "ws-1",
           submissionId: "sub-1",
           submission: SUBMISSION,
+          reviewProfileId: "building-adu",
+          reviewProfileVersion: "v1",
           result: resultWith(),
         },
         CLAIMED_JOB
@@ -607,6 +647,8 @@ describe("SERIALIZABLE conflict retry (P2034)", () => {
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
       result: resultWith(),
     });
 
@@ -624,6 +666,8 @@ describe("SERIALIZABLE conflict retry (P2034)", () => {
         workspaceId: "ws-1",
         submissionId: "sub-1",
         submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
         result: resultWith(),
       })
     ).rejects.toMatchObject({ code: "P2034" });
@@ -642,10 +686,88 @@ describe("SERIALIZABLE conflict retry (P2034)", () => {
         workspaceId: "ws-1",
         submissionId: "sub-1",
         submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
         result: resultWith(),
       })
     ).rejects.toBe(otherError);
 
     expect(mockTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("persistReviewResult / persistReviewResultAndCompleteJob — review profile provenance", () => {
+  it("persists the given reviewProfileId/reviewProfileVersion on the Review row via persistReviewResult", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "electrical",
+      reviewProfileVersion: "v1",
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          reviewProfileId: "electrical",
+          reviewProfileVersion: "v1",
+        }),
+      })
+    );
+  });
+
+  it("persists the same reviewProfileId/reviewProfileVersion via persistReviewResultAndCompleteJob (worker path), through the same shared core", async () => {
+    await persistReviewResultAndCompleteJob(
+      {
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        reviewProfileId: "electrical",
+        reviewProfileVersion: "v1",
+        result: resultWith(),
+      },
+      CLAIMED_JOB
+    );
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          reviewProfileId: "electrical",
+          reviewProfileVersion: "v1",
+        }),
+      })
+    );
+  });
+
+  it("persists the exact reviewProfileId/reviewProfileVersion passed in, NOT one re-derived by calling selectProfile() against the submission's own permitType/projectType at persistence time", async () => {
+    // SUBMISSION is BUILDING/NEW_CONSTRUCTION — selectProfile() against it
+    // would resolve to the "building-new-construction" profile. Here we
+    // simulate a caller that actually ran the review under a DIFFERENT
+    // profile (e.g. because the submission's permit/project type was
+    // reclassified between review time and now) and assert the ORIGINALLY-
+    // SELECTED profile's id/version is what gets persisted — proving
+    // persistReviewCore() never re-derives it from current Submission state.
+    const { selectProfile } = await import("../../ai/review-profiles");
+    const currentlyResolvedProfile = selectProfile(SUBMISSION.permitType, SUBMISSION.projectType);
+    expect(currentlyResolvedProfile.id).toBe("building-new-construction");
+
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          reviewProfileId: "building-adu",
+          reviewProfileVersion: "v1",
+        }),
+      })
+    );
   });
 });

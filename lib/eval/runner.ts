@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { execSync } from "node:child_process";
 import { runReview, REVIEW_MODEL, PROMPT_VERSION, MOCK_REVIEWER } from "../ai/reviewer";
-import { selectProfile } from "../ai/review-profiles";
+import { selectProfile, REVIEW_PROFILES_VERSION } from "../ai/review-profiles";
 import {
   aggregateEvidenceCoverage,
   aggregateEvidenceRefsPerIssue,
@@ -102,6 +102,7 @@ export async function runCase(
   return {
     caseId: benchCase.id,
     profileId: profile.id,
+    profileVersion: REVIEW_PROFILES_VERSION,
     requiredDocuments: profile.requiredDocuments,
     repeats: repeatOutcomes,
   };

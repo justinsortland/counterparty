@@ -13,6 +13,25 @@ export type ReviewProfile = {
 };
 
 // ---------------------------------------------------------------------------
+// Profile-definition version
+//
+// Every profile below is authored and maintained as one set — all added in a
+// single commit, with no independent per-profile revision history anywhere
+// in this codebase today. REVIEW_PROFILES_VERSION is therefore ONE explicit,
+// human-readable version for the whole PROFILES set, not a per-profile field.
+// Bump it whenever ANY profile's reviewerGuidance, requiredDocuments, or
+// focusAreas changes in a way that could materially change review output.
+// Persisted alongside a profile's `id` on Review (reviewProfileVersion — see
+// lib/reviews/persist-review.ts) so a historical review can be tied to the
+// profile-definition revision that actually produced it, even if PROFILES is
+// edited later. Deliberately plain and manually bumped — no hashing, no
+// semver, no per-profile fields. Revisit this shared-constant approach only
+// if profiles ever start being revised independently of one another.
+// ---------------------------------------------------------------------------
+
+export const REVIEW_PROFILES_VERSION = "v1";
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 

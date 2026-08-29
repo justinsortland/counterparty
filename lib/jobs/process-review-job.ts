@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { APIError } from "@anthropic-ai/sdk";
 import type { ReviewJob } from "@prisma/client";
 import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer";
-import { selectProfile } from "@/lib/ai/review-profiles";
+import { selectProfile, REVIEW_PROFILES_VERSION } from "@/lib/ai/review-profiles";
 import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
 import { failReviewJob } from "@/lib/jobs/review-jobs";
 
@@ -87,6 +87,10 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
         submissionId: submission.id,
         submission: submissionForReview,
         result,
+        // Same `profile` object used to build the ReviewInput passed to
+        // runReview() above — not re-derived here.
+        reviewProfileId: profile.id,
+        reviewProfileVersion: REVIEW_PROFILES_VERSION,
       },
       job
     );

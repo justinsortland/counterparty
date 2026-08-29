@@ -56,6 +56,7 @@ vi.mock("@/lib/ai/reviewer", async () => {
 
 vi.mock("@/lib/ai/review-profiles", () => ({
   selectProfile: mockSelectProfile,
+  REVIEW_PROFILES_VERSION: "v1",
 }));
 
 vi.mock("@/lib/reviews/persist-review", () => ({
@@ -124,12 +125,17 @@ describe("processReviewJob — success path", () => {
     // persistReviewResultAndCompleteJob() now receives the full claimed job
     // (its ownership identity — id/lockedBy/attempts — is used for the
     // ownership-guarded SUCCEEDED transition; see persist-review.test.ts).
+    // reviewProfileId/reviewProfileVersion come from the SAME `profile`
+    // object selectProfile() returned above and buildReviewInput() was
+    // called with — not re-derived here.
     expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
       {
         workspaceId: "ws-1",
         submissionId: "sub-1",
         submission: SUBMISSION_ROW,
         result: RESULT,
+        reviewProfileId: "generic",
+        reviewProfileVersion: "v1",
       },
       job
     );

@@ -205,6 +205,7 @@ describe("toMarkdownSummary", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() },
@@ -229,6 +230,7 @@ describe("toMarkdownSummary", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [{ repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() }],
       },
@@ -274,6 +276,7 @@ describe("toMarkdownSummary — matched-issue overlap metrics", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: matchableReviewResult() },
@@ -305,6 +308,7 @@ describe("toMarkdownSummary — matched-issue overlap metrics", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: matchableReviewResult() },
@@ -330,6 +334,7 @@ describe("toMarkdownSummary — matched-issue overlap metrics", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() },
@@ -394,6 +399,7 @@ describe("toMarkdownSummary — evidence grounding metrics", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: evidencedReviewResult() },
@@ -492,6 +498,7 @@ describe("formatFailures", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [{ repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() }],
       },
@@ -508,6 +515,7 @@ describe("formatFailures", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult({ verdict: "LIKELY_REJECT" }) },
@@ -526,6 +534,7 @@ describe("formatFailures", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           { repeatIndex: 0, validationSucceeded: false, latencyMs: 5, error: "Review parsing failed: invalid JSON" },
@@ -544,6 +553,7 @@ describe("formatFailures", () => {
       {
         caseId: "fixture-case",
         profileId: "building-remodel-addition",
+        profileVersion: "v1",
         requiredDocuments: REQUIRED_DOCS,
         repeats: [
           {

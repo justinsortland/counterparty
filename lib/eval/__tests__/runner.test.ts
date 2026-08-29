@@ -57,6 +57,18 @@ beforeEach(() => {
   mockRunReview.mockReset();
 });
 
+describe("runBenchmark — CaseResult profile provenance", () => {
+  it("populates profileId/profileVersion on the CaseResult from the real selectProfile()/REVIEW_PROFILES_VERSION", async () => {
+    const { REVIEW_PROFILES_VERSION } = await import("../../ai/review-profiles");
+    mockRunReview.mockResolvedValue(reviewResult());
+
+    const run = await runBenchmark([makeCase()], { repeats: 1 });
+
+    expect(run.caseResults[0].profileId).toBe("electrical");
+    expect(run.caseResults[0].profileVersion).toBe(REVIEW_PROFILES_VERSION);
+  });
+});
+
 describe("runBenchmark — case selection", () => {
   it("runs only the matching case when options.caseId is provided", async () => {
     mockRunReview.mockResolvedValue(reviewResult());

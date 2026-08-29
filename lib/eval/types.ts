@@ -70,6 +70,8 @@ export type RepeatOutcome =
 export type CaseResult = {
   caseId: string;
   profileId: string;
+  /** REVIEW_PROFILES_VERSION (lib/ai/review-profiles.ts) at the time this case was run — see runner.ts's runCase(). */
+  profileVersion: string;
   requiredDocuments: string[];
   repeats: RepeatOutcome[];
 };

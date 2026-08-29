@@ -22,6 +22,14 @@ export type PersistReviewResultParams = {
   submissionId: string;
   submission: ReviewSubmissionSnapshot;
   result: ReviewResult;
+  // The `id`/`version` of the ReviewProfile actually selected and used for
+  // THIS review execution (see lib/ai/review-profiles.ts) — passed through
+  // as data from the caller's own selectProfile() call (the same profile
+  // object used to build the ReviewInput passed to runReview()). Never
+  // re-derived here by re-selecting a profile from current Submission state
+  // — persistReviewCore() below must persist exactly what was passed in.
+  reviewProfileId: string;
+  reviewProfileVersion: string;
 };
 
 const MAX_SERIALIZABLE_ATTEMPTS = 3;
@@ -52,7 +60,7 @@ async function persistReviewCore(
   params: PersistReviewResultParams,
   onCommit?: (tx: Prisma.TransactionClient) => Promise<void>
 ): Promise<void> {
-  const { workspaceId, submissionId, submission, result } = params;
+  const { workspaceId, submissionId, submission, result, reviewProfileId, reviewProfileVersion } = params;
 
   const hasCritical = result.issues.some((i) => i.severity === "CRITICAL");
   const newStatus: SubmissionStatus = hasCritical ? "NEEDS_REVISION" : "REVIEWED";
@@ -88,6 +96,8 @@ async function persistReviewCore(
               ),
               modelVersion: REVIEW_MODEL,
               promptVersion: PROMPT_VERSION,
+              reviewProfileId,
+              reviewProfileVersion,
               rawPayload: result.rawPayload,
               verdict: result.verdict,
               summary: result.summary,
