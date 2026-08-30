@@ -1,13 +1,53 @@
 import { db } from "@/lib/db";
 import { APIError } from "@anthropic-ai/sdk";
-import type { ReviewJob } from "@prisma/client";
+import type { ArtifactExtraction, ReviewJob } from "@prisma/client";
 import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer";
+// Type-only import — erased at compile time, no runtime dependency (see the
+// same note on this import in lib/ai/reviewer.ts).
+import type { ExtractedChunk, ExtractedPage } from "@/lib/documents/extract-pdf";
 import { selectProfile, REVIEW_PROFILES_VERSION } from "@/lib/ai/review-profiles";
 import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
 import { failReviewJob } from "@/lib/jobs/review-jobs";
 import { ensureArtifactExtraction } from "@/lib/documents/ensure-artifact-extraction";
 
 type ErrorClassification = { retryable: boolean; message: string };
+
+// Structural validator for a cached ArtifactExtraction row's persisted
+// `pages` Json column — confirms it actually matches ExtractedPage[]'s shape
+// (lib/documents/extract-pdf.ts) before it is trusted as reviewer-facing
+// evidence-catalog input. ensureArtifactExtraction() always returns a row
+// whose parserName/parserVersion already match the CURRENT parser constants
+// (see that module: a stale-version row is re-extracted/replaced before it's
+// ever returned), so no separate parser-version check is needed here — only
+// status and JSON shape. Returns undefined (never throws) for anything that
+// doesn't structurally match, or for a non-SUCCEEDED row; callers treat
+// undefined the same as "no extraction available" for evidence-catalog
+// purposes. Exported for testability only (see the export-site comment
+// convention in lib/ai/reviewer.ts) — never logs the actual pages content.
+export function extractedPagesFromRow(
+  row: Pick<ArtifactExtraction, "status" | "pages"> | null | undefined
+): ExtractedPage[] | undefined {
+  if (!row || row.status !== "SUCCEEDED" || row.pages == null || !Array.isArray(row.pages)) {
+    return undefined;
+  }
+
+  const pages: ExtractedPage[] = [];
+  for (const rawPage of row.pages) {
+    if (!rawPage || typeof rawPage !== "object") return undefined;
+    const p = rawPage as Record<string, unknown>;
+    if (typeof p.pageNumber !== "number" || !Array.isArray(p.chunks)) return undefined;
+
+    const chunks: ExtractedChunk[] = [];
+    for (const rawChunk of p.chunks) {
+      if (!rawChunk || typeof rawChunk !== "object") return undefined;
+      const c = rawChunk as Record<string, unknown>;
+      if (typeof c.index !== "number" || typeof c.text !== "string") return undefined;
+      chunks.push({ index: c.index, text: c.text });
+    }
+    pages.push({ pageNumber: p.pageNumber, chunks });
+  }
+  return pages;
+}
 
 // Classifies an error surfaced from runReview() (the Anthropic call plus
 // response parsing/validation) or from persistReviewResultAndCompleteJob()
@@ -84,14 +124,21 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
     // persisted as UNAVAILABLE without throwing; only a genuinely
     // unexpected error (e.g. a storage download failure) reaches this catch.
     //
-    // This commit does NOT pass any extracted content into
-    // buildReviewInput()/runReview() below — the evidence catalog built
-    // there remains the existing metadata-only catalog, completely
-    // unchanged. Extraction is made available/cached here for a future
-    // commit to consume.
+    // Commit 2: a successful (status SUCCEEDED, structurally valid) cached
+    // extraction is captured here and threaded onto that artifact's
+    // ArtifactMeta.extractedPages below, so the reviewer's evidence catalog
+    // (lib/ai/reviewer.ts) can build DOCUMENT_EXCERPT evidence from it. An
+    // UNAVAILABLE row, or any row that doesn't structurally validate,
+    // contributes nothing here — that artifact still gets its existing
+    // ARTIFACT metadata evidence, just no excerpts.
+    const extractedPagesByArtifactId = new Map<string, ExtractedPage[]>();
     for (const artifact of submission.artifacts) {
       try {
-        await ensureArtifactExtraction(artifact);
+        const extraction = await ensureArtifactExtraction(artifact);
+        const pages = extractedPagesFromRow(extraction);
+        if (pages) {
+          extractedPagesByArtifactId.set(artifact.id, pages);
+        }
       } catch {
         console.error(
           `[process-review-job] artifact extraction failed unexpectedly, continuing without it: artifactId=${artifact.id}`
@@ -101,7 +148,9 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
 
     // Map the real Artifact.id onto ArtifactMeta.artifactId so the evidence
     // catalog (lib/ai/reviewer.ts) can build genuinely stable, DB-backed
-    // `artifact:<id>` evidence IDs instead of falling back to positional ones.
+    // `artifact:<id>` evidence IDs instead of falling back to positional
+    // ones, and thread each artifact's cached extraction (if any) onto
+    // ArtifactMeta.extractedPages.
     const submissionForReview = {
       ...submission,
       artifacts: submission.artifacts.map((a) => ({
@@ -110,6 +159,7 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
         mimeType: a.mimeType,
         sizeBytes: a.sizeBytes,
         documentLabel: a.documentLabel,
+        extractedPages: extractedPagesByArtifactId.get(a.id),
       })),
     };
     const input = buildReviewInput(submissionForReview, profile);

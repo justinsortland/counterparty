@@ -2,6 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { IssueSeverity, PermitType, ProjectType, ReviewVerdict } from "@prisma/client";
 import type { ReviewProfile } from "./review-profiles";
 import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
+// Type-only import — erased at compile time, no runtime dependency on
+// pdfjs-dist or any extraction logic. reviewer.ts only ever CONSUMES
+// Commit 1's already-extracted/cached ExtractedPage[] shape (threaded
+// through via ArtifactMeta.extractedPages below); it never extracts,
+// downloads, or queries Supabase Storage itself.
+import type { ExtractedPage } from "../documents/extract-pdf";
 
 // ---------------------------------------------------------------------------
 // Provenance constants — bump PROMPT_VERSION whenever the prompt changes
@@ -22,7 +28,7 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";
-export const PROMPT_VERSION = "v7r-evidence";
+export const PROMPT_VERSION = "v7r-evidence-docs";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -41,6 +47,22 @@ export type ArtifactMeta = {
   // BenchmarkCase fixtures) never have one — buildEvidenceCatalog() falls
   // back to a positional ID in that case (see there for details).
   artifactId?: string;
+  // Cached, server-extracted page/chunk text for this artifact (Commit 1's
+  // ExtractedPdf.pages shape — lib/documents/extract-pdf.ts), threaded
+  // through by the worker (process-review-job.ts) ONLY when this artifact's
+  // cached ArtifactExtraction (lib/documents/ensure-artifact-extraction.ts)
+  // has status SUCCEEDED and structurally valid pages. Absent/undefined
+  // for: UNAVAILABLE extraction (unsupported MIME type, encrypted, no text
+  // layer, parse failure), extraction that hasn't run, and every caller
+  // with no real backing Artifact row (e.g. the eval harness's synthetic
+  // BenchmarkCase fixtures — see lib/eval/types.ts). Also requires
+  // `artifactId` to be set (DOCUMENT_EXCERPT evidence IDs are keyed on the
+  // real Artifact.id — see buildEvidenceCatalog() below); a caller that
+  // somehow set extractedPages without artifactId would simply not get
+  // excerpt evidence for that artifact. buildEvidenceCatalog() only ever
+  // READS this field to build DOCUMENT_EXCERPT evidence — it never
+  // extracts, re-derives, or fetches it.
+  extractedPages?: ExtractedPage[];
 };
 
 export type ReviewInput = {
@@ -81,16 +103,22 @@ export type ParsedIssue = {
 // ---------------------------------------------------------------------------
 // Evidence catalog
 //
-// Phase-1 evidence grounding: catalog entries are built ONLY from structured
+// Phase-1 evidence grounding: catalog entries are built from structured
 // facts already present on a given call's ReviewInput — Submission fields,
 // Artifact metadata/labels, and deterministic document-coverage/requirement
-// facts from computeCoverage()/requiredDocuments. No document text
-// extraction, OCR, or jurisdiction-code citations are involved.
+// facts from computeCoverage()/requiredDocuments.
+//
+// Phase-2 evidence grounding (this commit): catalog entries can also include
+// DOCUMENT_EXCERPT items built from cached, server-extracted document text
+// already threaded through on ArtifactMeta.extractedPages (see
+// buildDocumentExcerptItems() below) — never fetched, extracted, or OCR'd
+// here. No jurisdiction-code citations are involved either way; codeReference
+// remains unverified free-form model text (see ParsedIssue above).
 // ---------------------------------------------------------------------------
 
 export type EvidenceItem = {
   id: string;
-  type: "SCOPE_FACT" | "ARTIFACT" | "DOCUMENT_REQUIREMENT";
+  type: "SCOPE_FACT" | "ARTIFACT" | "DOCUMENT_REQUIREMENT" | "DOCUMENT_EXCERPT";
   label: string;
   value?: string;
 };
@@ -197,6 +225,99 @@ function slugifyRequirement(requirement: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+// Human-readable label for a document, preferring the applicant-facing
+// documentLabel (e.g. "Site plan showing property lines") when set over the
+// raw uploaded fileName — a better name for a plan checker to read. Falls
+// back to fileName when documentLabel is absent/empty. Used for
+// DOCUMENT_EXCERPT labels only; the existing ARTIFACT evidence type
+// deliberately keeps its own established label/value arrangement (fileName
+// as label, documentLabel as value) unchanged above — no prior helper in
+// this file implements the "prefer documentLabel, fall back to fileName"
+// direction, so this is new, not a reuse of an existing one.
+function artifactDisplayLabel(artifact: ArtifactMeta): string {
+  return artifact.documentLabel && artifact.documentLabel.trim() ? artifact.documentLabel : artifact.fileName;
+}
+
+// ---------------------------------------------------------------------------
+// DOCUMENT_EXCERPT evidence — Phase 2 evidence grounding, Commit 2.
+//
+// Deterministic global character budget for DOCUMENT_EXCERPT `value` text
+// across ONE buildEvidenceCatalog() call. Applies only to excerpt text, not
+// the rest of the catalog/prompt. 12,000 characters was chosen because: (1)
+// at extract-pdf.ts's CHUNK_TARGET_CHARS (~800 chars/chunk), it covers
+// roughly 15 chunks — several full pages of real plan-check text — per
+// review, comfortably inside Claude's context window alongside the rest of
+// the (typically well under 2,000-character) scope/artifact/requirement
+// catalog; (2) nothing observed in this codebase's existing prompt/catalog
+// size (see buildSystemPrompt()'s own measured ~5,000-char output) suggested
+// a smaller number was needed to stay within any practical bound. No
+// concrete measurement argued for a smaller budget, so the ticket's default
+// is kept as-is.
+const DOCUMENT_EXCERPT_CHAR_BUDGET = 12_000;
+
+// Deterministically selects which cached extracted chunks become
+// DOCUMENT_EXCERPT evidence for ONE buildEvidenceCatalog() call, under
+// DOCUMENT_EXCERPT_CHAR_BUDGET.
+//
+// Selection order is stable and content-independent: (1) input.artifacts's
+// own existing order, (2) each artifact's pages by pageNumber ascending, (3)
+// each page's chunks by chunk index ascending. No embeddings, no vector
+// search, no LLM-driven retrieval, no random sampling, no model-selected
+// chunks — purely mechanical, so the same ReviewInput always produces the
+// same excerpt set.
+//
+// Budget rule: only ever include WHOLE chunks. Chunks are accumulated in the
+// order above until the next candidate chunk's text would exceed the
+// remaining budget — at that point selection stops entirely (no further
+// chunks, from any subsequent page or artifact, are considered), rather than
+// skipping ahead to a smaller chunk that might still fit or truncating the
+// chunk into a synthetic partial excerpt. This is the simplest deterministic
+// rule that satisfies "never invent a partial excerpt to fill remaining
+// budget space."
+//
+// Only artifacts with BOTH a real artifactId and cached extractedPages
+// contribute excerpts — an artifact with extractedPages but no artifactId
+// (should not occur given how process-review-job.ts threads these through
+// together) is skipped rather than given an ID that omits artifact identity.
+function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
+  const items: EvidenceItem[] = [];
+  let budgetRemaining = DOCUMENT_EXCERPT_CHAR_BUDGET;
+
+  for (const artifact of input.artifacts) {
+    if (!artifact.artifactId || !artifact.extractedPages || artifact.extractedPages.length === 0) {
+      continue;
+    }
+
+    const label = artifactDisplayLabel(artifact);
+    const sortedPages = [...artifact.extractedPages].sort((a, b) => a.pageNumber - b.pageNumber);
+
+    for (const page of sortedPages) {
+      const sortedChunks = [...page.chunks].sort((a, b) => a.index - b.index);
+
+      for (const chunk of sortedChunks) {
+        if (chunk.text.length > budgetRemaining) {
+          // Next whole chunk doesn't fit — stop including further chunks
+          // entirely (see rule above). Deliberately not `continue`: a later,
+          // shorter chunk fitting in the leftover space would make selection
+          // depend on chunk-size ordering rather than the fixed
+          // artifact/page/chunk order, breaking determinism/predictability.
+          return items;
+        }
+
+        items.push({
+          id: `excerpt:${artifact.artifactId}:p${page.pageNumber}:c${chunk.index}`,
+          type: "DOCUMENT_EXCERPT",
+          label: `${label} · Page ${page.pageNumber}`,
+          value: chunk.text,
+        });
+        budgetRemaining -= chunk.text.length;
+      }
+    }
+  }
+
+  return items;
+}
+
 // Builds the evidence catalog for ONE runReview() call, deterministically,
 // from that call's ReviewInput alone — no persistence, no cross-call state,
 // no memoization. The returned array (and any ID set derived from it) must
@@ -204,7 +325,12 @@ function slugifyRequirement(requirement: string): string {
 //
 // Ordering is fixed and deterministic: scope facts (fixed field order) →
 // artifacts (existing stable query order, as given in input.artifacts) →
-// document requirements (profile.requiredDocuments's existing array order).
+// document requirements (profile.requiredDocuments's existing array order)
+// → document excerpts (see buildDocumentExcerptItems() — appended last,
+// preserving the three pre-existing families' relative order unchanged;
+// excerpts are the newest/most granular family, so placing them last keeps
+// the higher-level scope/artifact/requirement facts first without
+// reordering anything that existed before this commit).
 export function buildEvidenceCatalog(input: ReviewInput): EvidenceItem[] {
   const catalog: EvidenceItem[] = [];
 
@@ -277,6 +403,8 @@ export function buildEvidenceCatalog(input: ReviewInput): EvidenceItem[] {
     });
   }
 
+  catalog.push(...buildDocumentExcerptItems(input));
+
   return catalog;
 }
 
@@ -332,9 +460,11 @@ Respond with a single JSON object only. No markdown. No code fences. No commenta
 
 Evidence grounding (applies to every issue):
 - Every issue must include "evidenceRefs": a non-empty array of IDs copied verbatim from the EVIDENCE CATALOG supplied in the user message.
-- Only use IDs that appear in that catalog. Never invent, guess, or reuse an ID that is not listed there.
+- Only use IDs that appear in that catalog. Never invent, guess, or reuse an ID that is not listed there — including a page number, an excerpt, or any other evidence ID that merely looks plausible.
 - Do not raise an issue that cannot be supported by at least one evidence catalog item.
 - evidenceRefs are citations supporting the issue, not free-form reasoning text.
+- DOCUMENT_EXCERPT catalog items contain text Counterparty extracted directly from an uploaded document. When a finding depends on what an uploaded document actually contains, cite the relevant DOCUMENT_EXCERPT id(s) — do not infer a document's contents from an ARTIFACT item alone (a filename or label describes what a document is, not what it says).
+- If the supplied DOCUMENT_EXCERPT text does not support a claim, do not make the claim. For a document that is missing entirely, keep using DOCUMENT_REQUIREMENT evidence — never cite or imply an excerpt for a document that was not attached.
 
 Severity definitions:
 - CRITICAL: causes automatic rejection; must be resolved before any approval

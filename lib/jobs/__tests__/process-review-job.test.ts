@@ -342,7 +342,7 @@ describe("processReviewJob — Phase 2 document extraction integration", () => {
     consoleErrorSpy.mockRestore();
   });
 
-  it("does not alter runReview's input — the evidence catalog remains metadata-only regardless of extraction outcome", async () => {
+  it("a SUCCEEDED row with no persisted pages contributes no extractedPages (structurally incomplete — treated as no extraction)", async () => {
     const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
     mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
     mockEnsureArtifactExtraction.mockResolvedValue({ status: "SUCCEEDED" });
@@ -350,7 +350,8 @@ describe("processReviewJob — Phase 2 document extraction integration", () => {
     await processReviewJob(job as never);
 
     // buildReviewInput() is called with exactly the same submissionForReview
-    // shape as the no-extraction case — no extracted content, no new field.
+    // shape as the no-extraction case — no extracted content threaded
+    // through, since the mocked row has no `pages` at all.
     expect(mockBuildReviewInput).toHaveBeenCalledWith(
       {
         ...SUBMISSION_WITH_ARTIFACTS,
@@ -365,5 +366,150 @@ describe("processReviewJob — Phase 2 document extraction integration", () => {
       PROFILE
     );
     expect(mockRunReview).toHaveBeenCalledWith(INPUT);
+  });
+
+  it("Commit 2: threads a successful cached extraction's pages onto that artifact's ArtifactMeta.extractedPages", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
+
+    const SUCCEEDED_PAGES = [{ pageNumber: 1, chunks: [{ index: 0, text: "Extracted text." }] }];
+    mockEnsureArtifactExtraction.mockImplementation(async (a: { id: string }) => {
+      if (a.id === "artifact-1") {
+        return { status: "SUCCEEDED", pages: SUCCEEDED_PAGES };
+      }
+      // artifact-2 (notes.txt) is a non-PDF — UNAVAILABLE, no pages.
+      return { status: "UNAVAILABLE", pages: null };
+    });
+
+    await processReviewJob(job as never);
+
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(
+      {
+        ...SUBMISSION_WITH_ARTIFACTS,
+        artifacts: [
+          {
+            artifactId: "artifact-1",
+            fileName: "site-plan.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 1000,
+            documentLabel: "Site plan",
+            extractedPages: SUCCEEDED_PAGES,
+          },
+          {
+            artifactId: "artifact-2",
+            fileName: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 10,
+            documentLabel: null,
+            extractedPages: undefined,
+          },
+        ],
+      },
+      PROFILE
+    );
+  });
+
+  it("Commit 2: an UNAVAILABLE extraction contributes zero extractedPages for that artifact, but the artifact is still present (ARTIFACT metadata evidence unaffected)", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
+    mockEnsureArtifactExtraction.mockResolvedValue({
+      status: "UNAVAILABLE",
+      pages: null,
+      unavailableReason: "NO_TEXT_LAYER",
+    });
+
+    await processReviewJob(job as never);
+
+    const call = mockBuildReviewInput.mock.calls[0][0];
+    expect(call.artifacts).toHaveLength(2);
+    for (const artifact of call.artifacts) {
+      expect(artifact.extractedPages).toBeUndefined();
+    }
+  });
+
+  it("Commit 2: extraction failure (unexpected throw) still doesn't fail the whole ReviewJob and contributes no extractedPages (regression on Commit 1 behavior)", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_WITH_ARTIFACTS);
+    mockEnsureArtifactExtraction.mockRejectedValue(new Error("storage download failed"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await processReviewJob(job as never);
+
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalled();
+    const call = mockBuildReviewInput.mock.calls[0][0];
+    for (const artifact of call.artifacts) {
+      expect(artifact.extractedPages).toBeUndefined();
+    }
+
+    vi.restoreAllMocks();
+  });
+
+  it("Commit 2: metadata-only review behavior (no artifacts at all) remains fully valid", async () => {
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+    mockFindUnique.mockResolvedValue(SUBMISSION_ROW); // artifacts: []
+
+    await processReviewJob(job as never);
+
+    expect(mockEnsureArtifactExtraction).not.toHaveBeenCalled();
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(SUBMISSION_ROW, PROFILE);
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// extractedPagesFromRow() — structural validator for a cached
+// ArtifactExtraction row's persisted `pages` Json column. Exported for
+// testability only (production code only reaches it via processReviewJob()
+// above).
+// ---------------------------------------------------------------------------
+describe("extractedPagesFromRow", () => {
+  it("returns the pages array unchanged for a structurally valid SUCCEEDED row", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    const pages = [{ pageNumber: 1, chunks: [{ index: 0, text: "hello" }] }];
+    expect(extractedPagesFromRow({ status: "SUCCEEDED", pages } as never)).toEqual(pages);
+  });
+
+  it("returns undefined for a non-SUCCEEDED (UNAVAILABLE) row", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    expect(
+      extractedPagesFromRow({
+        status: "UNAVAILABLE",
+        pages: [{ pageNumber: 1, chunks: [] }],
+      } as never)
+    ).toBeUndefined();
+  });
+
+  it("returns undefined when pages is null", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    expect(extractedPagesFromRow({ status: "SUCCEEDED", pages: null } as never)).toBeUndefined();
+  });
+
+  it("returns undefined when pages is not an array", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    expect(extractedPagesFromRow({ status: "SUCCEEDED", pages: { not: "an array" } } as never)).toBeUndefined();
+  });
+
+  it("returns undefined when a page is missing pageNumber or chunks", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    expect(
+      extractedPagesFromRow({ status: "SUCCEEDED", pages: [{ chunks: [] }] } as never)
+    ).toBeUndefined();
+  });
+
+  it("returns undefined when a chunk is missing index or text", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    expect(
+      extractedPagesFromRow({
+        status: "SUCCEEDED",
+        pages: [{ pageNumber: 1, chunks: [{ index: 0 }] }],
+      } as never)
+    ).toBeUndefined();
+  });
+
+  it("returns undefined for a null/undefined row", async () => {
+    const { extractedPagesFromRow } = await import("../process-review-job");
+    expect(extractedPagesFromRow(null)).toBeUndefined();
+    expect(extractedPagesFromRow(undefined)).toBeUndefined();
   });
 });
