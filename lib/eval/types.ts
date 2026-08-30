@@ -48,14 +48,36 @@ export type ExpectedMissingDoc = {
 };
 
 // ---------------------------------------------------------------------------
-// Evidence-grounding labels (Commit 3)
+// Evidence-grounding labels (Commit 3; evidence field split in the
+// follow-up "Refine human evidence labels" commit)
 //
 // For a single expected issue, records which evidence IDs (EvidenceItem['id']
 // — lib/ai/reviewer.ts, e.g. "scope:scopeOfWork", "doc:electrical-single-
 // line-diagram", "excerpt:<artifactId>:p<pageNumber>:c<chunkIndex>") count as
-// acceptable support. This is purely additive alongside the existing
-// verdict/missing-doc expected-label structure above — it does not change
-// either.
+// required vs. acceptable support. This is purely additive alongside the
+// existing verdict/missing-doc expected-label structure above — it does not
+// change either.
+//
+// Two separate reference sets, not one, because "evidence needed to
+// substantiate this issue" and "evidence that is legitimate extra support but
+// not strictly necessary" are different things and were previously conflated
+// under a single `evidenceRefs` field:
+//   - `requiredEvidenceIds` — evidence the human reviewer considers NECESSARY
+//     to substantiate this expected issue. Used as recall's reference set
+//     (lib/eval/metrics.ts computeEvidenceLabelScore()) — a repeat that omits
+//     a required ID is penalized on recall even if it cites other,
+//     legitimately-relevant-but-non-essential evidence.
+//   - `acceptableEvidenceIds` — every ID that counts as valid support for
+//     this issue, i.e. `requiredEvidenceIds` PLUS any additional/optional IDs
+//     that would genuinely help substantiate the claim without being
+//     strictly necessary. Used as precision's reference set — a repeat is
+//     never penalized on precision for citing a legitimate optional ID on
+//     top of the required ones.
+// Invariant: `requiredEvidenceIds` must be a subset of `acceptableEvidenceIds`
+// (every required ID is, by definition, also acceptable). NOT enforced at
+// runtime (see the header comment above computeEvidenceLabelScore() in
+// lib/eval/metrics.ts for why) — covered instead by a fixture-level
+// regression test in lib/eval/__tests__/metrics.test.ts.
 //
 // `severity`/`category`/`description`/`codeReference` together form a
 // DeltaIssue-shaped stub (lib/ai/review-delta.ts) used ONLY to locate the
@@ -63,10 +85,11 @@ export type ExpectedMissingDoc = {
 // matchIssuePairs()/computeDelta()-based matcher already shared by
 // issue-level consistency, evidence consistency, and matched-issue overlap
 // (lib/eval/metrics.ts) — no new matching logic. The stub is never scored or
-// persisted as ground truth on its own; only `evidenceRefs` is. `severity`
-// is required only to satisfy the matcher's DeltaIssue shape — it is not
-// read by the matcher (see review-delta.ts's issueHasMatchIn(), which only
-// looks at category/description/codeReference) and is not itself a label.
+// persisted as ground truth on its own; only the two evidence-id fields are.
+// `severity` is required only to satisfy the matcher's DeltaIssue shape — it
+// is not read by the matcher (see review-delta.ts's issueHasMatchIn(), which
+// only looks at category/description/codeReference) and is not itself a
+// label.
 //
 // `labelStatus` reuses the SAME LabelStatus used for verdict/missing-doc
 // labels above, rather than a separate enum: PROVISIONAL_NOT_HUMAN_REVIEWED
@@ -85,8 +108,10 @@ export type ExpectedIssueEvidenceLabel = {
   category: string;
   description: string;
   codeReference: string | null;
-  /** Evidence IDs considered acceptable support for this expected issue, given this case's scope/artifacts/(optional synthetic) extractedPages. Small and human-reviewable — not an exhaustive list. */
-  evidenceRefs: string[];
+  /** Evidence IDs the human reviewer considers NECESSARY to substantiate this expected issue — recall's reference set. Must be a subset of acceptableEvidenceIds. */
+  requiredEvidenceIds: string[];
+  /** Evidence IDs considered acceptable support for this expected issue (requiredEvidenceIds plus any legitimate optional/additional IDs) — precision's reference set. Small and human-reviewable — not an exhaustive list. */
+  acceptableEvidenceIds: string[];
   labelStatus: LabelStatus;
   note?: string;
 };

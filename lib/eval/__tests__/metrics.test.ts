@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { ReviewVerdict } from "@prisma/client";
 import {
   aggregateEvidenceCoverage,
@@ -991,7 +993,9 @@ describe("aggregateGroundingValidationFailureRate", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Human-reviewed evidence-label precision/recall/F1 (Commit 3)
+// Human-reviewed evidence-label precision/recall/F1 (Commit 3; required vs.
+// acceptable evidence split in the follow-up "Refine human evidence labels"
+// commit)
 // ---------------------------------------------------------------------------
 
 function evidenceLabel(overrides: Partial<EvidenceLabelIssueStub> = {}): EvidenceLabelIssueStub {
@@ -1000,69 +1004,149 @@ function evidenceLabel(overrides: Partial<EvidenceLabelIssueStub> = {}): Evidenc
     category: "Structural",
     description: "No structural calculations provided for load-bearing elements affecting the addition.",
     codeReference: null,
-    evidenceRefs: ["ref-1", "ref-2"],
+    requiredEvidenceIds: ["ref-1", "ref-2"],
+    acceptableEvidenceIds: ["ref-1", "ref-2"],
     labelStatus: "HUMAN_REVIEWED",
     ...overrides,
   };
 }
 
+/** Local test-only helper — no runtime subset validation exists in production code (see the header comment above computeEvidenceLabelScore() in lib/eval/metrics.ts); this is the "at minimum a test fixture-level assertion" the ticket calls for. */
+function isSubset(subset: string[], superset: string[]): boolean {
+  const supersetSet = new Set(superset);
+  return subset.every((id) => supersetSet.has(id));
+}
+
 describe("computeEvidenceLabelScore", () => {
   it("scores an exact set match as precision=recall=F1=1", () => {
-    const r = computeEvidenceLabelScore(["ref-1", "ref-2"], ["ref-1", "ref-2"]);
+    const r = computeEvidenceLabelScore(["ref-1", "ref-2"], ["ref-1", "ref-2"], ["ref-1", "ref-2"]);
     expect(r).toEqual({ precision: 1, recall: 1, f1: 1 });
   });
 
   it("an extra predicted ref (beyond the acceptable set) lowers precision but leaves recall unaffected", () => {
-    // predicted = {ref-1, ref-2, ref-3}, acceptable = {ref-1, ref-2}
-    // intersection = 2 -> precision = 2/3, recall = 2/2 = 1
-    const r = computeEvidenceLabelScore(["ref-1", "ref-2", "ref-3"], ["ref-1", "ref-2"]);
+    // predicted = {ref-1, ref-2, ref-3}, required = acceptable = {ref-1, ref-2}
+    // precision intersection = 2 -> precision = 2/3, recall intersection = 2 -> recall = 2/2 = 1
+    const r = computeEvidenceLabelScore(["ref-1", "ref-2", "ref-3"], ["ref-1", "ref-2"], ["ref-1", "ref-2"]);
     expect(r.precision).toBeCloseTo(2 / 3);
     expect(r.recall).toBe(1);
   });
 
-  it("a missing expected ref (not predicted) lowers recall but leaves precision unaffected", () => {
-    // predicted = {ref-1}, acceptable = {ref-1, ref-2}
-    // intersection = 1 -> precision = 1/1 = 1, recall = 1/2
-    const r = computeEvidenceLabelScore(["ref-1"], ["ref-1", "ref-2"]);
+  it("a missing required ref (not predicted) lowers recall but leaves precision unaffected", () => {
+    // predicted = {ref-1}, required = acceptable = {ref-1, ref-2}
+    // precision intersection = 1 -> precision = 1/1 = 1, recall intersection = 1 -> recall = 1/2
+    const r = computeEvidenceLabelScore(["ref-1"], ["ref-1", "ref-2"], ["ref-1", "ref-2"]);
     expect(r.precision).toBe(1);
     expect(r.recall).toBeCloseTo(0.5);
   });
 
   it("computes correct proportional values for partial overlap (hand-verified)", () => {
-    // predicted = {ref-1, ref-2, ref-3}, acceptable = {ref-2, ref-3, ref-4}
+    // predicted = {ref-1, ref-2, ref-3}, required = acceptable = {ref-2, ref-3, ref-4}
     // intersection = 2 -> precision = 2/3, recall = 2/3, f1 = 2*(2/3*2/3)/(2/3+2/3) = 2/3
-    const r = computeEvidenceLabelScore(["ref-1", "ref-2", "ref-3"], ["ref-2", "ref-3", "ref-4"]);
+    const r = computeEvidenceLabelScore(
+      ["ref-1", "ref-2", "ref-3"],
+      ["ref-2", "ref-3", "ref-4"],
+      ["ref-2", "ref-3", "ref-4"]
+    );
     expect(r.precision).toBeCloseTo(2 / 3);
     expect(r.recall).toBeCloseTo(2 / 3);
     expect(r.f1).toBeCloseTo(2 / 3);
   });
 
   it("scores no overlap at all as precision=0, recall=0", () => {
-    const r = computeEvidenceLabelScore(["ref-1"], ["ref-2"]);
+    const r = computeEvidenceLabelScore(["ref-1"], ["ref-2"], ["ref-2"]);
     expect(r.precision).toBe(0);
     expect(r.recall).toBe(0);
     expect(r.f1).toBe(0);
   });
 
   it("dedupes duplicate refs in the predicted array before scoring — does not distort the score", () => {
-    const withDupes = computeEvidenceLabelScore(["ref-1", "ref-1", "ref-1", "ref-2"], ["ref-1", "ref-2"]);
-    const withoutDupes = computeEvidenceLabelScore(["ref-1", "ref-2"], ["ref-1", "ref-2"]);
+    const withDupes = computeEvidenceLabelScore(
+      ["ref-1", "ref-1", "ref-1", "ref-2"],
+      ["ref-1", "ref-2"],
+      ["ref-1", "ref-2"]
+    );
+    const withoutDupes = computeEvidenceLabelScore(["ref-1", "ref-2"], ["ref-1", "ref-2"], ["ref-1", "ref-2"]);
     expect(withDupes).toEqual(withoutDupes);
     expect(withDupes).toEqual({ precision: 1, recall: 1, f1: 1 });
   });
 
   it("returns null precision (not 0 or 1) when nothing was predicted — deliberately NOT the vacuous-truth convention computeMissingDocMetrics uses", () => {
-    const r = computeEvidenceLabelScore([], ["ref-1"]);
+    const r = computeEvidenceLabelScore([], ["ref-1"], ["ref-1"]);
     expect(r.precision).toBeNull();
     expect(r.recall).toBe(0);
     expect(r.f1).toBeNull();
   });
 
-  it("returns null recall (not 0 or 1) when the label's acceptable set is empty (malformed label)", () => {
-    const r = computeEvidenceLabelScore(["ref-1"], []);
+  it("returns null recall (not 0 or 1) when the label's required set is empty (malformed label) — even when acceptable is non-empty", () => {
+    const r = computeEvidenceLabelScore(["ref-1"], [], ["ref-1"]);
     expect(r.recall).toBeNull();
-    expect(r.precision).toBe(0);
+    expect(r.precision).toBe(1);
     expect(r.f1).toBeNull();
+  });
+
+  it("scores precision 0 (not null) when the label's acceptable set is empty but something was predicted — precision's null case is gated on the PREDICTED denominator, not the acceptable set", () => {
+    const r = computeEvidenceLabelScore(["ref-1"], ["ref-1"], []);
+    expect(r.precision).toBe(0);
+    expect(r.recall).toBe(1);
+    expect(r.f1).toBe(0);
+  });
+
+  // -------------------------------------------------------------------------
+  // The key semantic fix: precision is scored against acceptableEvidenceIds,
+  // recall against requiredEvidenceIds — two different reference sets.
+  // -------------------------------------------------------------------------
+
+  it("citing the required id plus a legitimate optional-acceptable id keeps precision AND recall at 1 (the 'ideal' case)", () => {
+    const r = computeEvidenceLabelScore(
+      ["ref-1", "ref-optional"],
+      ["ref-1"],
+      ["ref-1", "ref-optional"]
+    );
+    expect(r.precision).toBe(1);
+    expect(r.recall).toBe(1);
+    expect(r.f1).toBe(1);
+  });
+
+  it("citing only optional-acceptable evidence while omitting the required id yields recall 0 despite full precision", () => {
+    const r = computeEvidenceLabelScore(["ref-optional"], ["ref-1"], ["ref-1", "ref-optional"]);
+    expect(r.precision).toBe(1);
+    expect(r.recall).toBe(0);
+  });
+
+  it("citing a ref that is not in acceptableEvidenceIds at all lowers precision, even if the required id was also cited", () => {
+    const r = computeEvidenceLabelScore(["ref-1", "wrong-ref"], ["ref-1"], ["ref-1"]);
+    expect(r.precision).toBeCloseTo(0.5);
+    expect(r.recall).toBe(1);
+  });
+
+  it("omitting one of several required ids lowers recall proportionally, independent of precision", () => {
+    const r = computeEvidenceLabelScore(["ref-1"], ["ref-1", "ref-2"], ["ref-1", "ref-2", "ref-3"]);
+    expect(r.precision).toBe(1);
+    expect(r.recall).toBeCloseTo(0.5);
+  });
+});
+
+describe("ExpectedIssueEvidenceLabel / EvidenceLabelIssueStub subset invariant (requiredEvidenceIds ⊆ acceptableEvidenceIds)", () => {
+  it("the default test fixture satisfies the invariant", () => {
+    const label = evidenceLabel();
+    expect(isSubset(label.requiredEvidenceIds, label.acceptableEvidenceIds)).toBe(true);
+  });
+
+  it("the 3 candidate case fixtures' issueEvidence labels all satisfy the invariant (regression against real repo fixtures, not just synthetic test data)", () => {
+    const casesDir = path.resolve(process.cwd(), "evals/cases");
+    const files = [
+      "grading-retaining-wall-major-gaps.json",
+      "adu-missing-two-docs.json",
+      "electrical-panel-upgrade-complete.json",
+    ];
+    for (const file of files) {
+      const raw = JSON.parse(readFileSync(path.join(casesDir, file), "utf8"));
+      const labels = raw.expected.issueEvidence as EvidenceLabelIssueStub[];
+      expect(labels.length).toBeGreaterThan(0);
+      for (const label of labels) {
+        expect(isSubset(label.requiredEvidenceIds, label.acceptableEvidenceIds)).toBe(true);
+      }
+    }
   });
 });
 
@@ -1088,12 +1172,13 @@ describe("computeEvidenceLabelGrounding", () => {
 
   it("excludes PROVISIONAL_NOT_HUMAN_REVIEWED labels entirely even when mixed with an approved label — not counted as zero, structurally absent", () => {
     const labels = [
-      evidenceLabel({ labelStatus: "HUMAN_REVIEWED", evidenceRefs: ["ref-1"] }),
+      evidenceLabel({ labelStatus: "HUMAN_REVIEWED", requiredEvidenceIds: ["ref-1"], acceptableEvidenceIds: ["ref-1"] }),
       evidenceLabel({
         labelStatus: "PROVISIONAL_NOT_HUMAN_REVIEWED",
         category: "Energy Compliance",
         description: "Title 24 forms not referenced anywhere in the submittal package for this remodel.",
-        evidenceRefs: ["ref-should-never-be-scored"],
+        requiredEvidenceIds: ["ref-should-never-be-scored"],
+        acceptableEvidenceIds: ["ref-should-never-be-scored"],
       }),
     ];
     const repeats = [
@@ -1122,7 +1207,8 @@ describe("computeEvidenceLabelGrounding", () => {
     const label = evidenceLabel({
       category: "Structural Documentation",
       description: "No structural calculations provided for load-bearing elements affecting the addition.",
-      evidenceRefs: ["ref-1"],
+      requiredEvidenceIds: ["ref-1"],
+      acceptableEvidenceIds: ["ref-1"],
     });
     const repeats = [
       {
@@ -1155,7 +1241,7 @@ describe("computeEvidenceLabelGrounding", () => {
   });
 
   it("never compares an unmatched, unrelated issue against the expected label — only the matched issue's evidenceRefs are used", () => {
-    const label = evidenceLabel({ evidenceRefs: ["ref-1"] });
+    const label = evidenceLabel({ requiredEvidenceIds: ["ref-1"], acceptableEvidenceIds: ["ref-1"] });
     const repeats = [
       {
         issues: [
@@ -1176,7 +1262,10 @@ describe("computeEvidenceLabelGrounding", () => {
   });
 
   it("aggregates multiple matched repeats for one label into multiple instances", () => {
-    const label = evidenceLabel({ evidenceRefs: ["ref-1", "ref-2"] });
+    const label = evidenceLabel({
+      requiredEvidenceIds: ["ref-1", "ref-2"],
+      acceptableEvidenceIds: ["ref-1", "ref-2"],
+    });
     const repeats = [
       { issues: [evidenceIssue({}, ["ref-1", "ref-2"])] }, // perfect
       { issues: [evidenceIssue({}, ["ref-1"])] }, // partial: precision 1, recall 0.5
@@ -1186,6 +1275,30 @@ describe("computeEvidenceLabelGrounding", () => {
     expect(r.labeledIssuesEvaluated).toBe(1);
     expect(r.meanPrecision).toBe(1);
     expect(r.meanRecall).toBeCloseTo((1 + 0.5) / 2);
+  });
+
+  it("end-to-end: a repeat citing the required id plus a legitimate optional-acceptable id scores 100% precision AND 100% recall", () => {
+    const label = evidenceLabel({
+      requiredEvidenceIds: ["ref-1"],
+      acceptableEvidenceIds: ["ref-1", "ref-optional"],
+    });
+    const repeats = [{ issues: [evidenceIssue({}, ["ref-1", "ref-optional"])] }];
+    const r = computeEvidenceLabelGrounding([label], repeats);
+    expect(r.instances).toBe(1);
+    expect(r.meanPrecision).toBe(1);
+    expect(r.meanRecall).toBe(1);
+  });
+
+  it("end-to-end: a repeat citing only optional-acceptable evidence (missing the required id) scores full precision but zero recall", () => {
+    const label = evidenceLabel({
+      requiredEvidenceIds: ["ref-1"],
+      acceptableEvidenceIds: ["ref-1", "ref-optional"],
+    });
+    const repeats = [{ issues: [evidenceIssue({}, ["ref-optional"])] }];
+    const r = computeEvidenceLabelGrounding([label], repeats);
+    expect(r.instances).toBe(1);
+    expect(r.meanPrecision).toBe(1);
+    expect(r.meanRecall).toBe(0);
   });
 });
 
@@ -1207,12 +1320,12 @@ describe("aggregateEvidenceLabelGrounding", () => {
   it("pools multiple approved-and-matched cases' instances into one correct run-level mean (not a mean of case means)", () => {
     // Case A: 1 instance, precision 1
     const caseA = computeEvidenceLabelGrounding(
-      [evidenceLabel({ evidenceRefs: ["ref-1"] })],
+      [evidenceLabel({ requiredEvidenceIds: ["ref-1"], acceptableEvidenceIds: ["ref-1"] })],
       [{ issues: [evidenceIssue({}, ["ref-1"])] }]
     );
     // Case B: 1 instance, precision 0 (no overlap)
     const caseB = computeEvidenceLabelGrounding(
-      [evidenceLabel({ evidenceRefs: ["ref-a"] })],
+      [evidenceLabel({ requiredEvidenceIds: ["ref-a"], acceptableEvidenceIds: ["ref-a"] })],
       [{ issues: [evidenceIssue({}, ["ref-b"])] }]
     );
     const agg = aggregateEvidenceLabelGrounding([caseA, caseB]);

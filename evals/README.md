@@ -635,11 +635,14 @@ per expected issue a case author wants to label:
   category: string;             // }
   description: string;          // } a DeltaIssue-shaped stub used SOLELY to locate the matching actual issue
   codeReference: string | null; // }
-  evidenceRefs: string[];       // evidence IDs considered acceptable support for this expected issue
+  requiredEvidenceIds: string[];   // evidence IDs the human reviewer considers NECESSARY to substantiate this issue — recall's reference set
+  acceptableEvidenceIds: string[]; // evidence IDs considered acceptable support (requiredEvidenceIds plus any legitimate optional/additional IDs) — precision's reference set
   labelStatus: LabelStatus;     // gates whether this label is ever scored — see below
   note?: string;
 }
 ```
+
+`requiredEvidenceIds` must be a subset of `acceptableEvidenceIds` (every required ID is, by definition, also acceptable) — not enforced at runtime, covered by a fixture-level regression test in `lib/eval/__tests__/metrics.test.ts` instead. Two separate reference sets exist because "evidence needed to substantiate this issue" and "evidence that is legitimate extra support but not strictly necessary" are different things — see "Formulas" below.
 
 This reuses the SAME `LabelStatus` type used for verdict/missing-doc labels
 elsewhere in a `BenchmarkCase` (`PROVISIONAL_NOT_HUMAN_REVIEWED` /
@@ -665,13 +668,24 @@ compared against a label it didn't match.
 ### Formulas
 
 For each (label × matched repeat) instance: `predicted` = the matched
-issue's `evidenceRefs` (deduped via `Set`); `acceptable` = the label's
-`evidenceRefs` (deduped via `Set`); `intersection` = `|predicted ∩
-acceptable|`.
+issue's `evidenceRefs` (deduped via `Set`); `required` = the label's
+`requiredEvidenceIds` (deduped via `Set`); `acceptable` = the label's
+`acceptableEvidenceIds` (deduped via `Set`).
 
-- **Precision** = `intersection / |predicted|`
-- **Recall** = `intersection / |acceptable|`
+- **Precision** = `|predicted ∩ acceptable| / |predicted|` — of what the
+  model cited, how much was valid support? Citing a legitimate optional ID
+  (acceptable but not required) never lowers this.
+- **Recall** = `|predicted ∩ required| / |required|` — did the model recover
+  the evidence considered NECESSARY for this issue? Citing only optional
+  evidence, without any required ID, scores 0 here even if precision is high.
 - **F1** = standard harmonic mean of precision and recall
+
+Precision and recall are deliberately scored against two DIFFERENT reference
+sets (`acceptable` vs. `required`) — this is the key semantic property of
+this metric, not an oversight. A repeat that cites the required ID plus a
+legitimately-relevant optional-acceptable ID scores 100% on both; a repeat
+that cites only optional evidence and misses the required ID scores full
+precision but 0% recall.
 
 **Zero-denominator convention — deliberately DIFFERENT from
 `computeMissingDocMetrics()`'s vacuous-truth convention** (which defaults
@@ -683,9 +697,9 @@ predicted" should not occur for real repeat data. If it somehow did (e.g.
 malformed synthetic input), defaulting precision to `1` would misleadingly
 read as "correctly cited nothing" when the model should have cited
 something specific — so that single instance's precision (or recall, if the
-label's own acceptable set is empty — a malformed label) is instead left
-`null` and excluded from the mean, per-instance, rather than defaulted to `1`
-or `0` for the whole run. See `lib/eval/metrics.ts` →
+label's own `requiredEvidenceIds` is empty — a malformed label) is instead
+left `null` and excluded from the mean, per-instance, rather than defaulted
+to `1` or `0` for the whole run. See `lib/eval/metrics.ts` →
 `computeEvidenceLabelScore()`.
 
 ### Gating — the most important property of this metric
@@ -717,25 +731,33 @@ means). See `lib/eval/metrics.ts` → `computeEvidenceLabelGrounding()` /
 3 of the 12 cases carry candidate (provisional) `expected.issueEvidence`
 labels, chosen to cover 3 different grounding patterns:
 
-- **`grading-retaining-wall-major-gaps`** — one label whose acceptable
-  evidence is a single `DOCUMENT_EXCERPT` id. This case's `grading-plan.pdf`
-  artifact was given a small, hand-authored, clearly-synthetic
-  `extractedPages` fixture (matching `ExtractedPage`/`ExtractedChunk`'s real
-  shape from `lib/documents/extract-pdf.ts` exactly — 1-based page, 0-based
-  chunk) containing an invented plan note about the retaining wall's 1-foot
-  setback from the rear property line — a fact that exists ONLY in that
-  synthetic excerpt, not in the case's scope of work, so a model correctly
-  grounding a finding about it could only cite the `DOCUMENT_EXCERPT`.
-- **`adu-missing-two-docs`** — one label whose acceptable evidence is two
-  `DOCUMENT_REQUIREMENT` ids (for the two genuinely-missing documents). No
-  `extractedPages` involved — nothing was uploaded, so no excerpt could
+- **`grading-retaining-wall-major-gaps`** — one label whose required evidence
+  is a single `DOCUMENT_EXCERPT` id, plus one additional optional-acceptable
+  `SCOPE_FACT` id. This case's `grading-plan.pdf` artifact was given a small,
+  hand-authored, clearly-synthetic `extractedPages` fixture (matching
+  `ExtractedPage`/`ExtractedChunk`'s real shape from
+  `lib/documents/extract-pdf.ts` exactly — 1-based page, 0-based chunk)
+  containing an invented plan note about the retaining wall's 1-foot setback
+  from the rear property line — a fact that exists ONLY in that synthetic
+  excerpt, not in the case's scope of work, so a model correctly grounding a
+  finding about it could only cite the `DOCUMENT_EXCERPT` (required); the
+  scope-of-work `SCOPE_FACT` stating the wall's 8-foot height is legitimate
+  additional context (acceptable, not required).
+- **`adu-missing-two-docs`** — one label whose required evidence is two
+  `DOCUMENT_REQUIREMENT` ids (for the two genuinely-missing documents), plus
+  the scope-of-work `SCOPE_FACT` as additional optional-acceptable evidence.
+  No `extractedPages` involved — nothing was uploaded, so no excerpt could
   exist; demonstrates the missing-document grounding pattern staying
   `DOCUMENT_REQUIREMENT`-only even with `DOCUMENT_EXCERPT` support present.
 - **`electrical-panel-upgrade-complete`** — a clean/control case (no missing
-  docs). One label whose acceptable evidence is a single `ARTIFACT` id, for
-  the standard "confirmed-attached document, sufficiency unverifiable" MINOR
-  issue pattern (`buildSystemPrompt()`'s severity-calibration rule) —
-  demonstrates a third, non-document-content grounding pattern.
+  docs). One label whose required evidence is a single `ARTIFACT` id, plus
+  the parallel `DOCUMENT_REQUIREMENT` id as additional optional-acceptable
+  evidence, for the standard "confirmed-attached document, sufficiency
+  unverifiable" MINOR issue pattern (`buildSystemPrompt()`'s
+  severity-calibration rule) — demonstrates a third, non-document-content
+  grounding pattern. Flagged concern: this expected issue's description is
+  closer to a generic prompt-behavior prediction than a fact uniquely
+  derivable from this fixture's own data — see the case file's `note`.
 
 These candidate labels were derived only from each case's own structured
 inputs (scope text, artifacts, synthetic `extractedPages`) — never by

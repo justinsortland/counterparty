@@ -909,6 +909,19 @@ export function aggregateGroundingValidationFailureRate(
 // for every case and for the whole run. See the empty-instances branch below
 // and its accompanying test.
 //
+// Two reference sets, not one (follow-up "Refine human evidence labels"
+// commit): a label's acceptable-evidence set previously did double duty as
+// both precision's AND recall's reference set, which conflated "evidence
+// REQUIRED to substantiate this issue" with "evidence that is legitimate
+// ADDITIONAL/optional support but not strictly necessary". Precision now
+// measures against `acceptableEvidenceIds` (required ∪ optional — citing a
+// legitimate optional ID never hurts precision) while recall measures
+// against `requiredEvidenceIds` only (missing a required ID always hurts
+// recall, even if optional-but-valid evidence was cited instead). See
+// computeEvidenceLabelScore() below and ExpectedIssueEvidenceLabel in
+// lib/eval/types.ts for the full invariant (requiredEvidenceIds must be a
+// subset of acceptableEvidenceIds).
+//
 // Zero-denominator convention — deliberately DIFFERENT from
 // computeMissingDocMetrics()'s vacuous-truth convention above (which
 // defaults precision/recall to 1 when nothing was predicted/expected):
@@ -919,14 +932,21 @@ export function aggregateGroundingValidationFailureRate(
 // If it somehow did (e.g. malformed synthetic test input), defaulting
 // precision to 1 would misleadingly read as "correctly cited nothing" when
 // the model should have cited something specific — so this instance's
-// precision (or recall, if the label's own acceptable set is empty — a
-// malformed label) is instead left `null` and excluded from the mean,
-// per-instance, rather than defaulted to 1 or 0 for the whole run.
+// precision (or recall, if the label's own required/acceptable set is empty
+// — a malformed label) is instead left `null` and excluded from the mean,
+// per-instance, rather than defaulted to 1 or 0 for the whole run. A
+// HUMAN_REVIEWED label with a genuinely empty requiredEvidenceIds is treated
+// as malformed under this convention — every approved label produced by this
+// commit has at least one required ID (see evals/README.md); no case was
+// found where zero required evidence would be a defensible label rather than
+// an authoring mistake.
 // ---------------------------------------------------------------------------
 
 export type EvidenceLabelIssueStub = DeltaIssue & {
-  /** Evidence IDs considered acceptable support for this expected issue. */
-  evidenceRefs: string[];
+  /** Evidence IDs the human reviewer considers NECESSARY to substantiate this expected issue — recall's reference set. Must be a subset of acceptableEvidenceIds. */
+  requiredEvidenceIds: string[];
+  /** Evidence IDs considered acceptable support for this expected issue (requiredEvidenceIds plus any legitimate optional/additional IDs) — precision's reference set. */
+  acceptableEvidenceIds: string[];
   /**
    * Gates inclusion — only the exact string "HUMAN_REVIEWED" is ever scored.
    * Typed as plain `string` (not the `LabelStatus` union from
@@ -938,21 +958,40 @@ export type EvidenceLabelIssueStub = DeltaIssue & {
   labelStatus: string;
 };
 
-/** Deduped-set precision/recall/F1 for one (predicted, acceptable) evidenceRefs pair. Exported for direct unit testing of the formula in isolation from matching/gating — see the header comment above for the zero-denominator convention. */
+/**
+ * Deduped-set precision/recall/F1 for one (predicted, required, acceptable)
+ * evidence-id triple. Exported for direct unit testing of the formula in
+ * isolation from matching/gating — see the header comment above for the
+ * zero-denominator convention.
+ *
+ * - precision = |predicted ∩ acceptable| / |predicted| — "of what the model
+ *   cited, how much was valid support?" Citing a legitimate optional ID
+ *   (acceptable but not required) never lowers this.
+ * - recall = |predicted ∩ required| / |required| — "did the model recover
+ *   the evidence considered NECESSARY for this issue?" Citing only optional
+ *   evidence, without any required ID, scores 0 here even if precision is
+ *   high.
+ */
 export function computeEvidenceLabelScore(
   predicted: string[],
+  required: string[],
   acceptable: string[]
 ): { precision: number | null; recall: number | null; f1: number | null } {
   const predictedSet = dedupedSet(predicted);
+  const requiredSet = dedupedSet(required);
   const acceptableSet = dedupedSet(acceptable);
 
-  let intersection = 0;
+  let acceptableIntersection = 0;
   for (const v of predictedSet) {
-    if (acceptableSet.has(v)) intersection++;
+    if (acceptableSet.has(v)) acceptableIntersection++;
+  }
+  let requiredIntersection = 0;
+  for (const v of predictedSet) {
+    if (requiredSet.has(v)) requiredIntersection++;
   }
 
-  const precision = predictedSet.size === 0 ? null : intersection / predictedSet.size;
-  const recall = acceptableSet.size === 0 ? null : intersection / acceptableSet.size;
+  const precision = predictedSet.size === 0 ? null : acceptableIntersection / predictedSet.size;
+  const recall = requiredSet.size === 0 ? null : requiredIntersection / requiredSet.size;
   const f1 =
     precision === null || recall === null
       ? null
@@ -1011,12 +1050,32 @@ export function computeEvidenceLabelGrounding(
 
   for (const label of approvedLabels) {
     let matchedAtLeastOnce = false;
+    // matchIssuePairs() is a single-type-param generic (T extends DeltaIssue,
+    // matched against itself) — reused here UNCHANGED, not modified. `label`
+    // (EvidenceLabelIssueStub) no longer structurally matches a repeat
+    // issue's `DeltaIssue & { evidenceRefs: string[] }` shape now that the
+    // evidence fields are named requiredEvidenceIds/acceptableEvidenceIds
+    // instead of evidenceRefs, so a same-shaped matching stub (evidenceRefs
+    // value is never read by the matcher — see review-delta.ts's
+    // issueHasMatchIn()) is built here to keep both sides of the call the
+    // same type, rather than touching matchIssuePairs()'s signature.
+    const labelStub: DeltaIssue & { evidenceRefs: string[] } = {
+      severity: label.severity,
+      category: label.category,
+      description: label.description,
+      codeReference: label.codeReference,
+      evidenceRefs: [],
+    };
     for (const repeat of repeats) {
-      const pairs = matchIssuePairs([label], repeat.issues);
+      const pairs = matchIssuePairs([labelStub], repeat.issues);
       if (pairs.length === 0) continue;
       matchedAtLeastOnce = true;
       instances++;
-      const score = computeEvidenceLabelScore(pairs[0].b.evidenceRefs, label.evidenceRefs);
+      const score = computeEvidenceLabelScore(
+        pairs[0].b.evidenceRefs,
+        label.requiredEvidenceIds,
+        label.acceptableEvidenceIds
+      );
       if (score.precision !== null) precisionScores.push(score.precision);
       if (score.recall !== null) recallScores.push(score.recall);
       if (score.f1 !== null) f1Scores.push(score.f1);

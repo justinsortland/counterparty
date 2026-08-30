@@ -56,9 +56,10 @@
         "category": "Retaining Wall Setback",
         "description": "The grading plan shows the proposed retaining wall set back only 1 foot from the rear property line; confirm this satisfies the jurisdiction's structure setback requirements for a retaining wall of this height.",
         "codeReference": null,
-        "evidenceRefs": ["excerpt:eval-fixture-grading-plan:p1:c0"],
+        "requiredEvidenceIds": ["excerpt:eval-fixture-grading-plan:p1:c0"],
+        "acceptableEvidenceIds": ["excerpt:eval-fixture-grading-plan:p1:c0", "scope:scopeOfWork"],
         "labelStatus": "PROVISIONAL_NOT_HUMAN_REVIEWED",
-        "note": "CANDIDATE — not yet human-reviewed (Commit 3). Grounded in the synthetic extractedPages text added to grading-plan.pdf above, which is the ONLY source in this fixture for the 1-foot rear-property-line setback figure (the scope of work never states a wall-to-property-line distance) — a real model finding this specific setback concern could only cite the DOCUMENT_EXCERPT, not a SCOPE_FACT or ARTIFACT item."
+        "note": "CANDIDATE — not yet human-reviewed. Grounded in the synthetic extractedPages text added to grading-plan.pdf above, which is the ONLY source in this fixture for the 1-foot rear-property-line setback figure (the scope of work never states a wall-to-property-line distance) — a real model finding this specific setback concern could only cite the DOCUMENT_EXCERPT, not a SCOPE_FACT or ARTIFACT item, so that excerpt is required. scope:scopeOfWork is additionally acceptable (not required): it states the wall is 8 feet tall and exceeds the jurisdiction's 4-foot structural-review exemption threshold, context this issue's own description references directly ('for a retaining wall of this height'), but it does not itself establish the 1-foot setback figure. Considered and rejected as forced-in acceptable evidence: the ARTIFACT id for grading-plan.pdf and the DOCUMENT_REQUIREMENT id for the grading-plan document category — both only confirm a grading plan is attached/required, adding no genuine corroboration of the specific setback distance beyond what the excerpt and scope already provide."
       }
     ]
   }
