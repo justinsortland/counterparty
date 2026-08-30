@@ -1137,7 +1137,7 @@ describe("ExpectedIssueEvidenceLabel / EvidenceLabelIssueStub subset invariant (
     const files = [
       "grading-retaining-wall-major-gaps.json",
       "adu-missing-two-docs.json",
-      "electrical-panel-upgrade-complete.json",
+      "mechanical-furnace-ac-missing-combustion-air.json",
     ];
     for (const file of files) {
       const raw = JSON.parse(readFileSync(path.join(casesDir, file), "utf8"));

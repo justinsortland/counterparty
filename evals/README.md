@@ -749,15 +749,31 @@ labels, chosen to cover 3 different grounding patterns:
   No `extractedPages` involved — nothing was uploaded, so no excerpt could
   exist; demonstrates the missing-document grounding pattern staying
   `DOCUMENT_REQUIREMENT`-only even with `DOCUMENT_EXCERPT` support present.
-- **`electrical-panel-upgrade-complete`** — a clean/control case (no missing
-  docs). One label whose required evidence is a single `ARTIFACT` id, plus
+- **`mechanical-furnace-ac-missing-combustion-air`** — one label whose
+  required evidence is a single `SCOPE_FACT` id (`scope:scopeOfWork`), plus
   the parallel `DOCUMENT_REQUIREMENT` id as additional optional-acceptable
-  evidence, for the standard "confirmed-attached document, sufficiency
-  unverifiable" MINOR issue pattern (`buildSystemPrompt()`'s
-  severity-calibration rule) — demonstrates a third, non-document-content
-  grounding pattern. Flagged concern: this expected issue's description is
-  closer to a generic prompt-behavior prediction than a fact uniquely
-  derivable from this fixture's own data — see the case file's `note`.
+  evidence. This case's scope-of-work text states, in one sentence, both the
+  requirement-triggering fact (the replacement furnace is a natural-gas,
+  non-direct-vent appliance requiring combustion air per code) and the fact
+  that the calculation is missing ("still pending... not included in this
+  submittal"), so `scope:scopeOfWork` alone fully substantiates the expected
+  issue — demonstrating a third grounding pattern (`SCOPE_FACT`-only
+  required evidence) distinct from Case 1's `DOCUMENT_EXCERPT` and Case 2's
+  `DOCUMENT_REQUIREMENT`-only pattern. This label adapts the case's own
+  already-`HUMAN_REVIEWED` missing-doc call (see the case file's
+  `expected.missingDocs[0]`) into an evidence-label issue, the same way Case
+  2 did.
+
+  This replaces an earlier candidate that was tried on
+  `electrical-panel-upgrade-complete` (a clean/control case) and was
+  **rejected on human review**: that candidate's expected issue ("confirmed
+  attached but sufficiency cannot be verified from metadata alone") was found
+  to be too dependent on the reviewer prompt's generic clean-case behavior
+  (the standard MINOR "confirmed-attached, sufficiency-unverifiable" pattern
+  the prompt predictably produces for any clean case) rather than a fact
+  uniquely and independently compelled by that fixture's own deterministic
+  data. `electrical-panel-upgrade-complete` currently carries no
+  `expected.issueEvidence` labels as a result.
 
 These candidate labels were derived only from each case's own structured
 inputs (scope text, artifacts, synthetic `extractedPages`) — never by
