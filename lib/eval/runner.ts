@@ -4,6 +4,7 @@ import { runReview, REVIEW_MODEL, PROMPT_VERSION, MOCK_REVIEWER } from "../ai/re
 import { selectProfile, REVIEW_PROFILES_VERSION } from "../ai/review-profiles";
 import {
   aggregateEvidenceCoverage,
+  aggregateEvidenceLabelGrounding,
   aggregateEvidenceRefsPerIssue,
   aggregateGroundingValidationFailureRate,
   aggregateMatchedIssueOverlap,
@@ -12,6 +13,7 @@ import {
   aggregateVerdictSeverityConsistency,
   computeEvidenceConsistency,
   computeEvidenceCoverage,
+  computeEvidenceLabelGrounding,
   computeEvidenceRefsPerIssue,
   computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
@@ -24,6 +26,7 @@ import {
   computeVerdictSeverityConsistency,
   type EvidenceConsistencyResult,
   type EvidenceCoverageResult,
+  type EvidenceLabelGroundingResult,
   type EvidenceRefsPerIssueStats,
   type GroundingValidationFailureResult,
   type MatchedIssueOverlapResult,
@@ -51,6 +54,7 @@ type FreshCaseMetrics = CaseMetrics & {
   evidenceRefsPerIssue: EvidenceRefsPerIssueStats;
   evidenceConsistency: EvidenceConsistencyResult;
   groundingValidationFailureRate: GroundingValidationFailureResult;
+  evidenceLabelGrounding: EvidenceLabelGroundingResult;
 };
 
 const DEFAULT_REPEATS = 5;
@@ -185,6 +189,15 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Fre
   // failure is precisely a repeat that did NOT become a valid repeat.
   const groundingValidationFailureRate = computeGroundingValidationFailureRate(caseResult.repeats);
 
+  // Passes the case's FULL issueEvidence array (provisional labels
+  // included) — computeEvidenceLabelGrounding() itself filters to
+  // HUMAN_REVIEWED only. See lib/eval/types.ts's ExpectedIssueEvidenceLabel
+  // for why labelStatus is structurally compatible without an import here.
+  const evidenceLabelGrounding = computeEvidenceLabelGrounding(
+    benchCase.expected.issueEvidence ?? [],
+    validRepeats.map((r) => ({ issues: r.result.issues }))
+  );
+
   return {
     caseId: benchCase.id,
     validationSuccessRate: computeValidationSuccessRate(caseResult.repeats),
@@ -200,6 +213,7 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Fre
     evidenceRefsPerIssue,
     evidenceConsistency,
     groundingValidationFailureRate,
+    evidenceLabelGrounding,
   };
 }
 
@@ -311,6 +325,9 @@ export async function runBenchmark(
   const overallGroundingValidationFailureRate = aggregateGroundingValidationFailureRate(
     perCase.map((c) => c.groundingValidationFailureRate)
   );
+  const overallEvidenceLabelGrounding = aggregateEvidenceLabelGrounding(
+    perCase.map((c) => c.evidenceLabelGrounding)
+  );
 
   const metrics: EvalMetrics = {
     overallValidationSuccessRate: computeValidationSuccessRate(allValidationResults),
@@ -325,6 +342,7 @@ export async function runBenchmark(
     overallEvidenceRefsPerIssue,
     meanEvidenceConsistencyScore,
     overallGroundingValidationFailureRate,
+    overallEvidenceLabelGrounding,
     perCase,
   };
 

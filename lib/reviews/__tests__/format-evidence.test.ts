@@ -63,6 +63,76 @@ describe("formatEvidenceForDisplay", () => {
     // Source array itself is untouched (still length 2) — dedup is display-only.
     expect(evidence).toHaveLength(2);
   });
+
+  // ---------------------------------------------------------------------------
+  // DOCUMENT_EXCERPT (Commit 3)
+  // ---------------------------------------------------------------------------
+
+  it("formats a DOCUMENT_EXCERPT item with `text` = source/page label and `excerpt` = the excerpt text, separately (not concatenated as 'label: value')", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "excerpt:artifact-1:p3:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Site plan · Page 3",
+        value: "Rear yard setback shown as 12'-0\" from the property line to the proposed structure.",
+      },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([
+      {
+        text: "Site plan · Page 3",
+        excerpt: "Rear yard setback shown as 12'-0\" from the property line to the proposed structure.",
+      },
+    ]);
+  });
+
+  it("never renders the internal excerpt: evidence id anywhere in the formatted output", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "excerpt:abc123:p1:c2",
+        type: "DOCUMENT_EXCERPT",
+        label: "Grading plan · Page 1",
+        value: "Cut and fill volume totals 640 cubic yards.",
+      },
+    ];
+    const [result] = formatEvidenceForDisplay(evidence);
+    expect(result.text).not.toContain("excerpt:");
+    expect(result.excerpt).not.toContain("excerpt:");
+    expect(JSON.stringify(result)).not.toContain("abc123");
+  });
+
+  it("handles a DOCUMENT_EXCERPT item with a missing value safely — degrades to label-only, no crash", () => {
+    const evidence: EvidenceItem[] = [
+      { id: "excerpt:artifact-1:p1:c0", type: "DOCUMENT_EXCERPT", label: "Site plan · Page 1" },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([{ text: "Site plan · Page 1" }]);
+  });
+
+  it("dedupes identical DOCUMENT_EXCERPT entries the same way as the other three types", () => {
+    const evidence: EvidenceItem[] = [
+      { id: "excerpt:a:p1:c0", type: "DOCUMENT_EXCERPT", label: "Site plan · Page 1", value: "Same text." },
+      { id: "excerpt:b:p1:c0", type: "DOCUMENT_EXCERPT", label: "Site plan · Page 1", value: "Same text." },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([{ text: "Site plan · Page 1", excerpt: "Same text." }]);
+  });
+
+  it("REGRESSION: the three original evidence types render identically to before DOCUMENT_EXCERPT support — no `excerpt` field present", () => {
+    const evidence: EvidenceItem[] = [
+      { id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: "New ADU" },
+      { id: "artifact:1", type: "ARTIFACT", label: "site-plan.pdf", value: "Site plan" },
+      { id: "doc:floor-plan", type: "DOCUMENT_REQUIREMENT", label: "Floor plan", value: "not yet confirmed" },
+      { id: "artifact:2", type: "ARTIFACT", label: "unlabeled-upload.pdf" },
+    ];
+    const result = formatEvidenceForDisplay(evidence);
+    expect(result).toEqual([
+      { text: "Project title: New ADU" },
+      { text: "site-plan.pdf: Site plan" },
+      { text: "Floor plan: not yet confirmed" },
+      { text: "unlabeled-upload.pdf" },
+    ]);
+    for (const item of result) {
+      expect(item).not.toHaveProperty("excerpt");
+    }
+  });
 });
 
 describe("parseEvidenceItems", () => {
@@ -101,5 +171,31 @@ describe("parseEvidenceItems", () => {
   it("drops an entry whose value is present but not a string", () => {
     const raw = [{ id: "scope:x", type: "SCOPE_FACT", label: "X", value: 42 }];
     expect(parseEvidenceItems(raw)).toEqual([]);
+  });
+
+  it("recognizes DOCUMENT_EXCERPT as a valid evidence type (Commit 3)", () => {
+    const raw = [
+      {
+        id: "excerpt:artifact-1:p3:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Site plan · Page 3",
+        value: "Rear yard setback shown as 12'-0\" from the property line.",
+      },
+    ];
+    expect(parseEvidenceItems(raw)).toEqual(raw);
+  });
+
+  it("still drops malformed/unknown-type entries when DOCUMENT_EXCERPT items are mixed in (fails soft, no crash)", () => {
+    const raw = [
+      { id: "excerpt:a:p1:c0", type: "DOCUMENT_EXCERPT", label: "Site plan · Page 1", value: "Text." },
+      { id: "excerpt:b:p1:c1", type: "NOT_A_REAL_TYPE", label: "Bad type", value: "Text." },
+      { type: "DOCUMENT_EXCERPT", label: "Missing id" },
+      "not even an object",
+      null,
+    ];
+    expect(() => parseEvidenceItems(raw)).not.toThrow();
+    expect(parseEvidenceItems(raw)).toEqual([
+      { id: "excerpt:a:p1:c0", type: "DOCUMENT_EXCERPT", label: "Site plan · Page 1", value: "Text." },
+    ]);
   });
 });

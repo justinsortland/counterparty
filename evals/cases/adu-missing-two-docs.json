@@ -54,6 +54,17 @@
         "labelStatus": "DERIVED_FROM_PROFILE_RULES",
         "note": "Not attached; required by the ADU profile's requiredDocuments list; no BUNDLE_IMPLIES entry covers it for this profile."
       }
+    ],
+    "issueEvidence": [
+      {
+        "severity": "MAJOR",
+        "category": "Electrical / Utility Capacity",
+        "description": "Cannot confirm the new ADU subpanel has adequate electrical service capacity or verify panel/circuit routing without the single-line diagram and utility service capacity documentation; the applicant states these are not yet available from the electrician.",
+        "codeReference": null,
+        "evidenceRefs": ["doc:electrical-single-line-diagram", "doc:utility-service-capacity-documentation"],
+        "labelStatus": "PROVISIONAL_NOT_HUMAN_REVIEWED",
+        "note": "CANDIDATE — not yet human-reviewed (Commit 3). Both refs are DOCUMENT_REQUIREMENT catalog IDs (lib/ai/reviewer.ts's slugifyRequirement() applied verbatim to this profile's exact requiredDocuments strings 'Electrical single-line diagram' and 'Utility service capacity documentation'), NOT DOCUMENT_EXCERPT ids — no document was ever uploaded for either, so no excerpt could exist. Demonstrates the missing-document grounding pattern stays DOCUMENT_REQUIREMENT-only even with DOCUMENT_EXCERPT support present."
+      }
     ]
   }
 }

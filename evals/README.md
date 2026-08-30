@@ -41,19 +41,34 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
 
   See the repeated-observations caveat below before reading N repeats as N
   independent samples.
-- **Evidence grounding metrics** (Commit 3): evidence coverage, evidence
-  refs per issue, and evidence-reference consistency, measuring the
-  evidence-grounding contract `lib/ai/reviewer.ts` enforces (Commit 1) and
-  persists (Commit 2). See "Evidence grounding metrics" below.
+- **Evidence grounding metrics**: evidence coverage, evidence refs per issue,
+  and evidence-reference consistency, measuring the evidence-grounding
+  contract `lib/ai/reviewer.ts` enforces and persists. See "Evidence
+  grounding metrics" below.
+- **Evidence-label grounding (human-reviewed)**: precision/recall/F1 of a
+  repeat's actual `evidenceRefs` against a human-reviewed expected
+  acceptable-evidence set for a specific expected issue — including the
+  `DOCUMENT_EXCERPT` evidence type added on top of `SCOPE_FACT`/`ARTIFACT`/
+  `DOCUMENT_REQUIREMENT`. Currently returns "not measured" for every case and
+  the whole run — see "Evidence-label grounding (human-reviewed)" below for
+  why.
 
 ## What this benchmark does NOT measure
 
-- **Document understanding / OCR.** `runReview()` never receives file bytes or
-  document content — it only ever receives `ArtifactMeta` (`fileName`,
-  `mimeType`, `sizeBytes`, `documentLabel`). There is no OCR or vision call
-  anywhere in this codebase. This harness fabricates only that metadata for
-  its fixtures; it says nothing about how well the model would read an actual
-  site plan or structural calc PDF, because production never gives it one.
+- **Document understanding / OCR.** `runReview()` never receives file bytes,
+  images, or performs any vision call — there is no OCR anywhere in this
+  codebase. In production it can receive server-extracted PDF TEXT
+  (`ArtifactMeta.extractedPages`, cached text-layer extraction from
+  `lib/documents/extract-pdf.ts`) alongside `fileName`/`mimeType`/
+  `sizeBytes`/`documentLabel`, which feeds `DOCUMENT_EXCERPT` evidence. This
+  harness's 12 fixtures fabricate only `ArtifactMeta` metadata by default (no
+  `extractedPages`, so zero `DOCUMENT_EXCERPT` items for those cases) — 3 of
+  the 12 additionally carry a small, hand-authored, clearly-synthetic
+  `extractedPages` fixture (matching the real `ExtractedPage`/`ExtractedChunk`
+  shape exactly) to support candidate evidence labels; see "Evidence-label
+  grounding (human-reviewed)" below. This still says nothing about how well
+  the model reads an actual real-world site plan or structural calc PDF —
+  the synthetic fixtures are invented sentences, not real extracted content.
 - **Real-world code-citation accuracy.** `codeReference` values are not
   checked against any authoritative code database.
 - **Category-level issue detection** (e.g. "did it correctly flag a Setback
@@ -64,13 +79,15 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   See "What missing-doc precision/recall/F1 actually measures" below.
 - **Raw structured-output reliability of the model's JSON.** See "What
   production-validation success rate actually measures" below.
-- **Evidence precision/recall against ground truth.** Measuring whether a
-  cited evidence ref is a GOOD (relevant, sufficient) citation for its issue
-  — as opposed to merely a valid one — would require explicit human-labeled
-  expected-evidence-per-issue data. The current 12 `HUMAN_REVIEWED` cases
-  label expected verdict and missing-docs, not expected evidence IDs per
-  issue. This is deferred pending that labeling work, not implemented as a
-  placeholder or stubbed metric. See "Evidence grounding metrics" below.
+- **Evidence precision/recall against APPROVED ground truth.** The metric
+  itself now exists (`computeEvidenceLabelGrounding()` — see "Evidence-label
+  grounding (human-reviewed)" below) and 3 of the 12 cases carry hand-authored
+  candidate `expected.issueEvidence` labels, but every one of them is
+  `labelStatus: "PROVISIONAL_NOT_HUMAN_REVIEWED"` — none has been reviewed
+  and approved by a human yet. The metric structurally excludes anything that
+  isn't `HUMAN_REVIEWED`, so it currently reports "not measured" for every
+  case and the whole run. This is not a placeholder or stubbed formula; it is
+  a real, tested metric with zero approved inputs.
 
 ## What missing-doc precision/recall/F1 actually measures
 
@@ -178,6 +195,18 @@ corrected the label accordingly. **This is not professional plan-checker
 certification and it is not third-party or externally validated ground
 truth** — it's one reviewer's judgment call, against this project's own
 documented rules, applied to fabricated fixtures.
+
+**Evidence labels are a separate, NEWER label set and are NOT yet reviewed.**
+`expected.issueEvidence` (an optional array on 3 of the 12 cases, added
+alongside the fixtures above) is a distinct concept from the verdict/
+missing-doc labels this section otherwise describes: it identifies which
+evidence IDs are acceptable support for a specific expected issue. Every
+`expected.issueEvidence` entry currently in the repo is
+`labelStatus: "PROVISIONAL_NOT_HUMAN_REVIEWED"` — candidate labels a human
+has not yet reviewed and approved — so this label set's status is the
+OPPOSITE of the verdict/missing-doc labels above (all `HUMAN_REVIEWED`, zero
+`PROVISIONAL_NOT_HUMAN_REVIEWED`) as of this writing. See "Evidence-label
+grounding (human-reviewed)" below.
 
 The current case set is 12 hand-written examples spanning ADU, new
 construction, remodel, electrical, plumbing, zoning, grading, mechanical, and
@@ -585,6 +614,135 @@ never as a misleading `0%`/`NaN`. This is a simple optional-field/defensive-
 access approach, not a versioned-migration system; there is no tooling in
 this commit to backfill these metrics onto old persisted runs.
 
+## Evidence-label grounding (human-reviewed)
+
+Distinct from every metric above: those measure the evidence-grounding
+CONTRACT's observed behavior (is `evidenceRefs` present, does it stay
+consistent across repeats). This metric measures whether the model's cited
+evidence is actually GOOD evidence, by comparing it against a human-reviewed
+expected acceptable-evidence set — real ground truth, not merely internal
+consistency.
+
+### Evidence-label schema
+
+`BenchmarkCase.expected.issueEvidence` (optional; see
+`ExpectedIssueEvidenceLabel` in `lib/eval/types.ts`) is an array, one entry
+per expected issue a case author wants to label:
+
+```ts
+{
+  severity: IssueSeverity;      // required only to satisfy the shared issue-matcher's input shape — not itself a label, not read by the matcher
+  category: string;             // }
+  description: string;          // } a DeltaIssue-shaped stub used SOLELY to locate the matching actual issue
+  codeReference: string | null; // }
+  evidenceRefs: string[];       // evidence IDs considered acceptable support for this expected issue
+  labelStatus: LabelStatus;     // gates whether this label is ever scored — see below
+  note?: string;
+}
+```
+
+This reuses the SAME `LabelStatus` type used for verdict/missing-doc labels
+elsewhere in a `BenchmarkCase` (`PROVISIONAL_NOT_HUMAN_REVIEWED` /
+`DERIVED_FROM_PROFILE_RULES` / `HUMAN_REVIEWED`) rather than a separate
+evidence-specific enum — `PROVISIONAL_NOT_HUMAN_REVIEWED` and
+`HUMAN_REVIEWED` both apply to an evidence label exactly the way they apply
+to a verdict/missing-doc label. `DERIVED_FROM_PROFILE_RULES` is not expected
+to ever apply to an evidence label (it names a missing-doc-specific
+mechanical-diff concept with no evidence-label analog), but the type is
+shared rather than adding a near-duplicate two-value enum for one field.
+
+### Matching: the shared issue-matcher, reused as-is
+
+The label's `severity`/`category`/`description`/`codeReference` stub is
+matched against a repeat's actual `ReviewResult.issues` using the EXACT SAME
+`matchIssuePairs()`/`computeDelta()`-based matcher issue-level consistency,
+evidence-reference consistency, and matched-issue overlap already use above
+— no new matching logic. A label with no matching issue in a given repeat
+contributes NOTHING to the metric for that repeat (not scored as `0` — there
+was simply nothing to compare). An unmatched/unrelated actual issue is never
+compared against a label it didn't match.
+
+### Formulas
+
+For each (label × matched repeat) instance: `predicted` = the matched
+issue's `evidenceRefs` (deduped via `Set`); `acceptable` = the label's
+`evidenceRefs` (deduped via `Set`); `intersection` = `|predicted ∩
+acceptable|`.
+
+- **Precision** = `intersection / |predicted|`
+- **Recall** = `intersection / |acceptable|`
+- **F1** = standard harmonic mean of precision and recall
+
+**Zero-denominator convention — deliberately DIFFERENT from
+`computeMissingDocMetrics()`'s vacuous-truth convention** (which defaults
+precision/recall to `1` when nothing was predicted/expected): a
+successfully-validated issue's `evidenceRefs` can never actually be empty
+(`validateEvidenceRefs()` in `lib/ai/reviewer.ts` enforces a non-empty array
+as a precondition of the review surviving validation at all), so "nothing
+predicted" should not occur for real repeat data. If it somehow did (e.g.
+malformed synthetic input), defaulting precision to `1` would misleadingly
+read as "correctly cited nothing" when the model should have cited
+something specific — so that single instance's precision (or recall, if the
+label's own acceptable set is empty — a malformed label) is instead left
+`null` and excluded from the mean, per-instance, rather than defaulted to `1`
+or `0` for the whole run. See `lib/eval/metrics.ts` →
+`computeEvidenceLabelScore()`.
+
+### Gating — the most important property of this metric
+
+Only labels with `labelStatus === "HUMAN_REVIEWED"` are ever scored.
+`PROVISIONAL_NOT_HUMAN_REVIEWED` labels are excluded entirely — structurally
+absent from every sum/denominator, never counted as `0`. **As of this
+writing, every `expected.issueEvidence` label in the repo is
+`PROVISIONAL_NOT_HUMAN_REVIEWED`** (see "Case labeling status" above), so
+`computeEvidenceLabelGrounding()`/`aggregateEvidenceLabelGrounding()` return
+the null/"not measured" shape (`instances: 0`, `meanPrecision`/`meanRecall`/
+`meanF1: null`) for every case and for the whole run — never `0%`, never
+`100%`. `lib/eval/format.ts` renders this as "Not measured" with an
+explanatory note, and deliberately does NOT list the provisional candidate
+labels as if they were a model-quality result — they are eval-authoring
+metadata pending human review, not a metric.
+
+Field names: `CaseMetrics.evidenceLabelGrounding` (`{
+labeledIssuesEvaluated, instances, precisionScores, recallScores, f1Scores,
+meanPrecision, meanRecall, meanF1 }`, per case), `EvalMetrics.
+overallEvidenceLabelGrounding` (adds `casesContributing`, run-level — pools
+every case's raw per-instance scores into ONE flat list before averaging,
+same convention as `aggregateMatchedIssueOverlap()`, NOT a mean of per-case
+means). See `lib/eval/metrics.ts` → `computeEvidenceLabelGrounding()` /
+`aggregateEvidenceLabelGrounding()`.
+
+### Candidate labels currently in the repo
+
+3 of the 12 cases carry candidate (provisional) `expected.issueEvidence`
+labels, chosen to cover 3 different grounding patterns:
+
+- **`grading-retaining-wall-major-gaps`** — one label whose acceptable
+  evidence is a single `DOCUMENT_EXCERPT` id. This case's `grading-plan.pdf`
+  artifact was given a small, hand-authored, clearly-synthetic
+  `extractedPages` fixture (matching `ExtractedPage`/`ExtractedChunk`'s real
+  shape from `lib/documents/extract-pdf.ts` exactly — 1-based page, 0-based
+  chunk) containing an invented plan note about the retaining wall's 1-foot
+  setback from the rear property line — a fact that exists ONLY in that
+  synthetic excerpt, not in the case's scope of work, so a model correctly
+  grounding a finding about it could only cite the `DOCUMENT_EXCERPT`.
+- **`adu-missing-two-docs`** — one label whose acceptable evidence is two
+  `DOCUMENT_REQUIREMENT` ids (for the two genuinely-missing documents). No
+  `extractedPages` involved — nothing was uploaded, so no excerpt could
+  exist; demonstrates the missing-document grounding pattern staying
+  `DOCUMENT_REQUIREMENT`-only even with `DOCUMENT_EXCERPT` support present.
+- **`electrical-panel-upgrade-complete`** — a clean/control case (no missing
+  docs). One label whose acceptable evidence is a single `ARTIFACT` id, for
+  the standard "confirmed-attached document, sufficiency unverifiable" MINOR
+  issue pattern (`buildSystemPrompt()`'s severity-calibration rule) —
+  demonstrates a third, non-document-content grounding pattern.
+
+These candidate labels were derived only from each case's own structured
+inputs (scope text, artifacts, synthetic `extractedPages`) — never by
+running the reviewer and copying its output, which would be circular rather
+than ground truth. They require human review before they can be promoted to
+`HUMAN_REVIEWED` and start contributing to the metric.
+
 ## Reusing this harness for a future baseline comparison
 
 Every run's metadata (`RunMetadata` in `lib/eval/types.ts`) captures: model id
@@ -642,6 +800,9 @@ comparison support.
   `computeDelta()` matcher — two repeats citing the same real-world defect in
   different words, below the matcher's token-overlap threshold, are treated
   as unmatched issues and their evidence is never compared.
-- Evidence precision/recall against ground truth is not measured — no
-  human-labeled expected-evidence-per-issue data exists yet. See "What this
-  benchmark does NOT measure" above.
+- Evidence precision/recall against ground truth is not measured yet — the
+  metric exists and 3 cases carry candidate `expected.issueEvidence` labels,
+  but all are `PROVISIONAL_NOT_HUMAN_REVIEWED`; zero are `HUMAN_REVIEWED`, so
+  the metric reports "not measured" everywhere until a human reviews and
+  approves at least one label. See "Evidence-label grounding (human-reviewed)"
+  above.

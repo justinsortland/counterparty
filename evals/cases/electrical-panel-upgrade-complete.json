@@ -32,6 +32,17 @@
     "verdict": "LIKELY_APPROVE",
     "verdictLabelStatus": "HUMAN_REVIEWED",
     "missingDocs": [
+    ],
+    "issueEvidence": [
+      {
+        "severity": "MINOR",
+        "category": "Load Calculation Verification",
+        "description": "Panel schedule and load calculation are confirmed attached but their sufficiency cannot be verified from metadata alone; confirm at plan check that the load calculation supports the full 200A upgrade including the two new circuits.",
+        "codeReference": null,
+        "evidenceRefs": ["artifact:1"],
+        "labelStatus": "PROVISIONAL_NOT_HUMAN_REVIEWED",
+        "note": "CANDIDATE — not yet human-reviewed (Commit 3). 'artifact:1' is panel-schedule.pdf's positional ARTIFACT evidence id (2nd artifact, 0-based index 1 — this fixture has no artifactId set on any artifact, so buildEvidenceCatalog() falls back to positional ids per lib/ai/reviewer.ts; NOTE this id is only stable as long as the artifacts array above is not reordered). Control/clean case: no missing docs, no document-content-derived issue — the only honestly-derivable expected issue here is the standard 'confirmed-attached document, sufficiency unverifiable' MINOR pattern (buildSystemPrompt()'s severity-calibration rule), grounded in ARTIFACT metadata alone, not a DOCUMENT_EXCERPT or DOCUMENT_REQUIREMENT."
+      }
     ]
   }
 }

@@ -177,6 +177,38 @@ export function toMarkdownSummary(run: BenchmarkRun): string {
   );
   lines.push("");
 
+  // -------------------------------------------------------------------------
+  // Human-reviewed evidence-label grounding (Commit 3) — see evals/README.md
+  // "Evidence-label grounding (human-reviewed)". Distinct from the evidence
+  // grounding metrics section above (which has no external ground truth).
+  // Only labels with labelStatus === "HUMAN_REVIEWED" ever contribute; as of
+  // Commit 3 that is zero everywhere, so this section renders "Not measured"
+  // with an explanatory note rather than a misleading 0%/100%. Provisional
+  // candidate labels (if any exist on the loaded cases) are DELIBERATELY not
+  // listed here — they are eval-authoring metadata pending human review, not
+  // a model-quality result.
+  // -------------------------------------------------------------------------
+
+  lines.push(`## Evidence-label grounding (human-reviewed)`);
+  lines.push("");
+  const labelGrounding = metrics.overallEvidenceLabelGrounding;
+  if (!labelGrounding || labelGrounding.instances === 0) {
+    lines.push(
+      `Not measured — no HUMAN_REVIEWED expected-evidence labels currently exist (or none matched an actual issue in this run). Candidate/provisional labels may exist on some cases but are excluded from this metric until a human reviews and approves them (labelStatus: "HUMAN_REVIEWED").`
+    );
+  } else {
+    lines.push(`| Metric | Value |`);
+    lines.push(`|---|---|`);
+    lines.push(`| Evidence-label precision | ${pctOrNA(labelGrounding.meanPrecision)} |`);
+    lines.push(`| Evidence-label recall | ${pctOrNA(labelGrounding.meanRecall)} |`);
+    lines.push(`| Evidence-label F1 | ${pctOrNA(labelGrounding.meanF1)} |`);
+    lines.push(
+      `| Labeled expected issues evaluated | ${labelGrounding.labeledIssuesEvaluated} (across ${labelGrounding.casesContributing} case(s)) |`
+    );
+    lines.push(`| Scored instances (label × matched valid repeat) | ${labelGrounding.instances} |`);
+  }
+  lines.push("");
+
   lines.push(`## Per-case results`);
   lines.push("");
   lines.push(

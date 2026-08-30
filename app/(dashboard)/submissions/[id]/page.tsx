@@ -258,6 +258,15 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
 // ReviewIssue). Renders nothing at all when there's no evidence — historical
 // pre-migration rows default to an empty array, so this is also how those
 // render: no "Evidence" heading, no empty-state message.
+//
+// DOCUMENT_EXCERPT items additionally carry `excerpt` (the server-extracted
+// document text formatEvidenceForDisplay() split out — see
+// lib/reviews/format-evidence.ts), rendered in a quote-style block below the
+// source/page label so it's visibly distinct from the model-written issue
+// `description` prose above it. This is verified, server-supplied text (not
+// a model claim), so it deliberately does NOT get the "Unverified" styling
+// IssueCodeReference uses — see that component's comment for the boundary
+// between the two.
 function IssueEvidence({ evidence }: { evidence: unknown }) {
   const items = formatEvidenceForDisplay(parseEvidenceItems(evidence));
   if (items.length === 0) return null;
@@ -270,10 +279,15 @@ function IssueEvidence({ evidence }: { evidence: unknown }) {
           ›
         </span>
       </summary>
-      <ul className="mt-1 space-y-0.5 pl-3">
+      <ul className="mt-1 space-y-1 pl-3">
         {items.map((item, i) => (
           <li key={i} className="text-xs text-zinc-500">
             {item.text}
+            {item.excerpt && (
+              <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-500">
+                {item.excerpt}
+              </blockquote>
+            )}
           </li>
         ))}
       </ul>

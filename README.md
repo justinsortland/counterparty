@@ -190,7 +190,7 @@ Click "New Submission" from the dashboard or submissions list. Select a template
 
 - Counterparty is a permit review workflow prototype and is not connected to any real permitting authority or filing system.
 - AI review findings and code citations are intended as review assistance. They should be verified against the applicable code before use in a real permit submission. Code references are best-effort and should be verified against current local requirements before use in a real submission.
-- Document uploads attach file metadata to the submission and provide document labels to the AI reviewer. They do not perform OCR or extract content from the uploaded files.
+- Document uploads attach file metadata to the submission and provide document labels to the AI reviewer. PDF uploads additionally get their text layer extracted (no OCR) and cached, and the reviewer can cite short excerpts of that text as evidence; a scanned/image-only PDF with no text layer, or a non-PDF upload, contributes metadata only.
 - Jurisdiction rules and local code requirements are not backed by a maintained municipal code database. The AI reasons from training knowledge about the stated jurisdiction.
 - The app is scoped to a single user per workspace in its current form. Multi-user and team workspace features are planned for a future version.
 
@@ -198,7 +198,7 @@ Click "New Submission" from the dashboard or submissions list. Select a template
 
 Selected improvements planned for future versions:
 
-- OCR and full-text extraction from uploaded documents so the AI can review actual plan content
+- OCR support for scanned/image-only PDFs (text-layer extraction for real PDFs already exists)
 - Jurisdiction database with pre-loaded local requirements by city and county
 - Code book references linked to actual published code sections
 - Multi-user workspace access for permit expediters and small teams

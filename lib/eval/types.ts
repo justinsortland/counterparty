@@ -1,8 +1,10 @@
-import type { PermitType, ProjectType, ReviewVerdict } from "@prisma/client";
+import type { IssueSeverity, PermitType, ProjectType, ReviewVerdict } from "@prisma/client";
 import type { ArtifactMeta, ReviewResult } from "../ai/reviewer";
 import type {
   EvidenceConsistencyResult,
   EvidenceCoverageResult,
+  EvidenceLabelGroundingAggregate,
+  EvidenceLabelGroundingResult,
   EvidenceRefsPerIssueStats,
   GroundingValidationFailureResult,
   IssueLevelConsistencyResult,
@@ -45,6 +47,50 @@ export type ExpectedMissingDoc = {
   note?: string;
 };
 
+// ---------------------------------------------------------------------------
+// Evidence-grounding labels (Commit 3)
+//
+// For a single expected issue, records which evidence IDs (EvidenceItem['id']
+// — lib/ai/reviewer.ts, e.g. "scope:scopeOfWork", "doc:electrical-single-
+// line-diagram", "excerpt:<artifactId>:p<pageNumber>:c<chunkIndex>") count as
+// acceptable support. This is purely additive alongside the existing
+// verdict/missing-doc expected-label structure above — it does not change
+// either.
+//
+// `severity`/`category`/`description`/`codeReference` together form a
+// DeltaIssue-shaped stub (lib/ai/review-delta.ts) used ONLY to locate the
+// corresponding actual issue in a repeat's ReviewResult, via the EXISTING
+// matchIssuePairs()/computeDelta()-based matcher already shared by
+// issue-level consistency, evidence consistency, and matched-issue overlap
+// (lib/eval/metrics.ts) — no new matching logic. The stub is never scored or
+// persisted as ground truth on its own; only `evidenceRefs` is. `severity`
+// is required only to satisfy the matcher's DeltaIssue shape — it is not
+// read by the matcher (see review-delta.ts's issueHasMatchIn(), which only
+// looks at category/description/codeReference) and is not itself a label.
+//
+// `labelStatus` reuses the SAME LabelStatus used for verdict/missing-doc
+// labels above, rather than a separate enum: PROVISIONAL_NOT_HUMAN_REVIEWED
+// and HUMAN_REVIEWED both apply directly to an evidence label the same way
+// they apply to a verdict/missing-doc label (a hand-authored judgment call
+// vs. one a human has reviewed and confirmed). DERIVED_FROM_PROFILE_RULES is
+// not expected to ever apply here — it's specific to a missing-doc label
+// that is a purely mechanical diff of requiredDocuments minus attached
+// labels, a concept that doesn't have an evidence-label analog — but the
+// type is shared rather than duplicating a near-identical two-value enum for
+// this one field.
+// ---------------------------------------------------------------------------
+
+export type ExpectedIssueEvidenceLabel = {
+  severity: IssueSeverity;
+  category: string;
+  description: string;
+  codeReference: string | null;
+  /** Evidence IDs considered acceptable support for this expected issue, given this case's scope/artifacts/(optional synthetic) extractedPages. Small and human-reviewable — not an exhaustive list. */
+  evidenceRefs: string[];
+  labelStatus: LabelStatus;
+  note?: string;
+};
+
 export type BenchmarkCase = {
   id: string;
   description: string;
@@ -60,6 +106,8 @@ export type BenchmarkCase = {
     verdict: ReviewVerdict;
     verdictLabelStatus: LabelStatus;
     missingDocs: ExpectedMissingDoc[];
+    /** Optional candidate/approved evidence-grounding labels (Commit 3) — see evals/README.md "Evidence-label grounding (human-reviewed)". Absent on cases with no evidence labels (the default for most of the 12 fixtures). */
+    issueEvidence?: ExpectedIssueEvidenceLabel[];
   };
 };
 
@@ -131,6 +179,18 @@ export type CaseMetrics = {
   /** A NEW, independent signal alongside issueLevelConsistency above — not a replacement for it and not guaranteed to agree with it. */
   evidenceConsistency?: EvidenceConsistencyResult;
   groundingValidationFailureRate?: GroundingValidationFailureResult;
+  /**
+   * Human-reviewed evidence-label precision/recall/F1 (Commit 3) — see
+   * evals/README.md "Evidence-label grounding (human-reviewed)". Distinct
+   * from evidenceConsistency above (which has no external ground truth and
+   * only compares repeats against each other). ONLY labels with
+   * labelStatus === "HUMAN_REVIEWED" on benchCase.expected.issueEvidence
+   * ever contribute — as of Commit 3 that is zero for every case, so this
+   * field is always the null/"not measured" shape on every CaseMetrics this
+   * commit produces. Optional for the same backward-compatibility reason as
+   * the other evidence-grounding fields above.
+   */
+  evidenceLabelGrounding?: EvidenceLabelGroundingResult;
 };
 
 export type EvalMetrics = {
@@ -171,6 +231,16 @@ export type EvalMetrics = {
   /** Mean of each case's evidenceConsistency.meanJaccardSimilarity, excluding cases with matchedPairs === 0 — the SAME aggregation style as meanIssueLevelConsistencyAgreementRate above, for direct side-by-side comparability. null when no case had a matched issue-pair to compare. */
   meanEvidenceConsistencyScore?: number | null;
   overallGroundingValidationFailureRate?: GroundingValidationFailureResult;
+  /**
+   * Run-level human-reviewed evidence-label precision/recall/F1 (Commit 3) —
+   * see evals/README.md "Evidence-label grounding (human-reviewed)". Pools
+   * every case's scored (label × matched valid repeat) instances into one
+   * flat list before averaging (same pooling convention as
+   * overallMatchedIssueOverlap above), rather than a mean of per-case means.
+   * Optional for the same backward-compatibility reason as the other
+   * evidence-grounding fields above; the CURRENT runner.ts always sets it.
+   */
+  overallEvidenceLabelGrounding?: EvidenceLabelGroundingAggregate;
   perCase: CaseMetrics[];
 };
 

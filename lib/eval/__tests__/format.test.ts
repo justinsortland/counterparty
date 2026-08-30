@@ -491,6 +491,93 @@ describe("toMarkdownSummary — evidence grounding metrics", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Evidence-label grounding (human-reviewed) (Commit 3) — Markdown formatting
+// for both the "not measured" (zero HUMAN_REVIEWED labels, the expected
+// state immediately after this commit) and "measured" states.
+// ---------------------------------------------------------------------------
+
+describe("toMarkdownSummary — evidence-label grounding (human-reviewed)", () => {
+  it("renders 'Not measured' with an explanatory note when overallEvidenceLabelGrounding is absent (buildRun()'s default — no case in this test file authors issueEvidence labels)", () => {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        profileVersion: "v1",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [{ repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() }],
+      },
+    ];
+    const run = buildRun(cases, caseResults);
+    const md = toMarkdownSummary(run);
+
+    expect(md).toContain("## Evidence-label grounding (human-reviewed)");
+    const section = md.split("## Evidence-label grounding (human-reviewed)")[1].split("## Per-case results")[0];
+    expect(section).toContain("Not measured");
+    expect(section).toContain("HUMAN_REVIEWED");
+    expect(section).not.toContain("NaN");
+  });
+
+  it("renders the measured state (percentages + counts) when overallEvidenceLabelGrounding has instances > 0", () => {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        profileVersion: "v1",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [{ repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() }],
+      },
+    ];
+    const run = buildRun(cases, caseResults);
+    const measuredRun: BenchmarkRun = {
+      ...run,
+      metrics: {
+        ...run.metrics,
+        overallEvidenceLabelGrounding: {
+          instances: 4,
+          labeledIssuesEvaluated: 2,
+          casesContributing: 1,
+          meanPrecision: 1,
+          meanRecall: 0.75,
+          meanF1: 0.857,
+        },
+      },
+    };
+    const md = toMarkdownSummary(measuredRun);
+    const section = md
+      .split("## Evidence-label grounding (human-reviewed)")[1]
+      .split("## Per-case results")[0];
+
+    expect(section).not.toContain("Not measured");
+    expect(section).toContain("100%"); // meanPrecision
+    expect(section).toContain("75%"); // meanRecall
+    expect(section).toContain("2 (across 1 case(s))"); // labeledIssuesEvaluated / casesContributing
+    expect(section).toContain("4"); // instances
+  });
+
+  it("does not crash when overallEvidenceLabelGrounding is entirely absent (old/pre-Commit-3 run shape)", () => {
+    const cases = [makeCase()];
+    const caseResults: CaseResult[] = [
+      {
+        caseId: "fixture-case",
+        profileId: "building-remodel-addition",
+        profileVersion: "v1",
+        requiredDocuments: REQUIRED_DOCS,
+        repeats: [{ repeatIndex: 0, validationSucceeded: true, latencyMs: 10, result: reviewResult() }],
+      },
+    ];
+    const run = buildRun(cases, caseResults);
+    const oldShapedRun: BenchmarkRun = {
+      ...run,
+      metrics: { ...run.metrics, overallEvidenceLabelGrounding: undefined },
+    };
+    expect(() => toMarkdownSummary(oldShapedRun)).not.toThrow();
+    expect(() => formatFailures(oldShapedRun)).not.toThrow();
+  });
+});
+
 describe("formatFailures", () => {
   it("reports no failures when every repeat matches expected verdict and docs", () => {
     const cases = [makeCase()];

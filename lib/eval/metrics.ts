@@ -878,3 +878,196 @@ export function aggregateGroundingValidationFailureRate(
     groundingValidationFailureRate: total === 0 ? null : groundingFailureCount / total,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Human-reviewed evidence-label precision/recall/F1 (Commit 3)
+//
+// Distinct from computeEvidenceConsistency() above, which has NO external
+// ground truth — it only compares one repeat's evidenceRefs against another
+// repeat of the SAME case. This metric instead compares a repeat's ACTUAL
+// evidenceRefs against a human-authored, human-REVIEWED acceptable-evidence
+// set for a specific expected issue (ExpectedIssueEvidenceLabel — see
+// lib/eval/types.ts). It measures whether the model's citations are GOOD
+// (ground-truth-supported) citations, not merely present/consistent ones.
+//
+// Matching: the expected-issue label is a DeltaIssue-shaped stub
+// (severity/category/description/codeReference) used SOLELY to find its
+// counterpart in a repeat's actual issues, via the SAME matchIssuePairs()/
+// computeDelta()-based matcher this file already uses for issue-level
+// consistency, evidence consistency, and matched-issue overlap above — no
+// new matching logic. A label with no matching issue in a given repeat
+// contributes NOTHING for that repeat (not scored as 0 — there was nothing
+// to compare).
+//
+// Gating (the most important property of this metric): ONLY labels with
+// labelStatus === "HUMAN_REVIEWED" are ever scored.
+// PROVISIONAL_NOT_HUMAN_REVIEWED (or any other non-approved status) labels
+// are excluded entirely — structurally absent from every sum/denominator
+// below, never counted as zero. As of Commit 3, zero labels anywhere carry
+// HUMAN_REVIEWED (candidate labels added this commit are all provisional —
+// see evals/README.md), so this metric returns the null/"not measured" shape
+// for every case and for the whole run. See the empty-instances branch below
+// and its accompanying test.
+//
+// Zero-denominator convention — deliberately DIFFERENT from
+// computeMissingDocMetrics()'s vacuous-truth convention above (which
+// defaults precision/recall to 1 when nothing was predicted/expected):
+// a successfully-validated issue's evidenceRefs can never actually be empty
+// (validateEvidenceRefs() in lib/ai/reviewer.ts enforces a non-empty array
+// as a precondition of the review surviving validation at all — see that
+// function), so "nothing predicted" should not occur for real repeat data.
+// If it somehow did (e.g. malformed synthetic test input), defaulting
+// precision to 1 would misleadingly read as "correctly cited nothing" when
+// the model should have cited something specific — so this instance's
+// precision (or recall, if the label's own acceptable set is empty — a
+// malformed label) is instead left `null` and excluded from the mean,
+// per-instance, rather than defaulted to 1 or 0 for the whole run.
+// ---------------------------------------------------------------------------
+
+export type EvidenceLabelIssueStub = DeltaIssue & {
+  /** Evidence IDs considered acceptable support for this expected issue. */
+  evidenceRefs: string[];
+  /**
+   * Gates inclusion — only the exact string "HUMAN_REVIEWED" is ever scored.
+   * Typed as plain `string` (not the `LabelStatus` union from
+   * lib/eval/types.ts) so this leaf file's dependency direction stays
+   * unchanged: lib/eval/types.ts imports result types FROM this file, not
+   * the reverse. `LabelStatus` is a subtype of `string`, so an actual
+   * ExpectedIssueEvidenceLabel is passed here without any conversion.
+   */
+  labelStatus: string;
+};
+
+/** Deduped-set precision/recall/F1 for one (predicted, acceptable) evidenceRefs pair. Exported for direct unit testing of the formula in isolation from matching/gating — see the header comment above for the zero-denominator convention. */
+export function computeEvidenceLabelScore(
+  predicted: string[],
+  acceptable: string[]
+): { precision: number | null; recall: number | null; f1: number | null } {
+  const predictedSet = dedupedSet(predicted);
+  const acceptableSet = dedupedSet(acceptable);
+
+  let intersection = 0;
+  for (const v of predictedSet) {
+    if (acceptableSet.has(v)) intersection++;
+  }
+
+  const precision = predictedSet.size === 0 ? null : intersection / predictedSet.size;
+  const recall = acceptableSet.size === 0 ? null : intersection / acceptableSet.size;
+  const f1 =
+    precision === null || recall === null
+      ? null
+      : precision + recall === 0
+        ? 0
+        : (2 * precision * recall) / (precision + recall);
+
+  return { precision, recall, f1 };
+}
+
+export type EvidenceLabelGroundingResult = {
+  /** Count of DISTINCT HUMAN_REVIEWED labels that found >= 1 matched actual issue across the evaluated repeats — i.e. contributed at least one instance. Provisional labels, and approved labels with no matched repeat, are never counted here. */
+  labeledIssuesEvaluated: number;
+  /** Total scored (label × matched valid repeat) instances. */
+  instances: number;
+  /** Non-null per-instance precision scores — retained (not just the mean) so a run-level aggregator can pool every case's raw scores into one flat list, same as MatchedIssueOverlapResult's f1Scores/jaccardScores above. */
+  precisionScores: number[];
+  recallScores: number[];
+  f1Scores: number[];
+  /** Mean of precisionScores; null when instances === 0 — nothing was measured (NOT the same as a perfect or zero score). */
+  meanPrecision: number | null;
+  meanRecall: number | null;
+  meanF1: number | null;
+};
+
+const EMPTY_EVIDENCE_LABEL_GROUNDING_RESULT: EvidenceLabelGroundingResult = {
+  labeledIssuesEvaluated: 0,
+  instances: 0,
+  precisionScores: [],
+  recallScores: [],
+  f1Scores: [],
+  meanPrecision: null,
+  meanRecall: null,
+  meanF1: null,
+};
+
+/**
+ * Computes human-reviewed evidence-label precision/recall/F1 for one case.
+ * `labels` is that case's full `expected.issueEvidence` array (including any
+ * provisional ones — filtering happens inside this function, not by the
+ * caller) and `repeats` is that case's valid (production-validation-
+ * successful) repeats. See the header comment above for gating, matching,
+ * and the zero-denominator convention.
+ */
+export function computeEvidenceLabelGrounding(
+  labels: EvidenceLabelIssueStub[],
+  repeats: { issues: (DeltaIssue & { evidenceRefs: string[] })[] }[]
+): EvidenceLabelGroundingResult {
+  const approvedLabels = labels.filter((l) => l.labelStatus === "HUMAN_REVIEWED");
+
+  let instances = 0;
+  let labeledIssuesEvaluated = 0;
+  const precisionScores: number[] = [];
+  const recallScores: number[] = [];
+  const f1Scores: number[] = [];
+
+  for (const label of approvedLabels) {
+    let matchedAtLeastOnce = false;
+    for (const repeat of repeats) {
+      const pairs = matchIssuePairs([label], repeat.issues);
+      if (pairs.length === 0) continue;
+      matchedAtLeastOnce = true;
+      instances++;
+      const score = computeEvidenceLabelScore(pairs[0].b.evidenceRefs, label.evidenceRefs);
+      if (score.precision !== null) precisionScores.push(score.precision);
+      if (score.recall !== null) recallScores.push(score.recall);
+      if (score.f1 !== null) f1Scores.push(score.f1);
+    }
+    if (matchedAtLeastOnce) labeledIssuesEvaluated++;
+  }
+
+  if (instances === 0) {
+    return { ...EMPTY_EVIDENCE_LABEL_GROUNDING_RESULT };
+  }
+
+  return {
+    labeledIssuesEvaluated,
+    instances,
+    precisionScores,
+    recallScores,
+    f1Scores,
+    meanPrecision:
+      precisionScores.length === 0 ? null : precisionScores.reduce((a, b) => a + b, 0) / precisionScores.length,
+    meanRecall: recallScores.length === 0 ? null : recallScores.reduce((a, b) => a + b, 0) / recallScores.length,
+    meanF1: f1Scores.length === 0 ? null : f1Scores.reduce((a, b) => a + b, 0) / f1Scores.length,
+  };
+}
+
+export type EvidenceLabelGroundingAggregate = {
+  instances: number;
+  labeledIssuesEvaluated: number;
+  /** Number of cases that contributed >= 1 scored instance to this aggregate. */
+  casesContributing: number;
+  meanPrecision: number | null;
+  meanRecall: number | null;
+  meanF1: number | null;
+};
+
+/** Pools every case's raw precisionScores/recallScores/f1Scores into ONE flat list across the whole run and takes a single mean over each — same pooling convention as aggregateMatchedIssueOverlap() above, NOT a mean of per-case means. */
+export function aggregateEvidenceLabelGrounding(
+  results: EvidenceLabelGroundingResult[]
+): EvidenceLabelGroundingAggregate {
+  const casesContributing = results.filter((r) => r.instances > 0).length;
+  const instances = results.reduce((sum, r) => sum + r.instances, 0);
+  const labeledIssuesEvaluated = results.reduce((sum, r) => sum + r.labeledIssuesEvaluated, 0);
+  const allPrecision = results.flatMap((r) => r.precisionScores);
+  const allRecall = results.flatMap((r) => r.recallScores);
+  const allF1 = results.flatMap((r) => r.f1Scores);
+
+  return {
+    instances,
+    labeledIssuesEvaluated,
+    casesContributing,
+    meanPrecision: allPrecision.length === 0 ? null : allPrecision.reduce((a, b) => a + b, 0) / allPrecision.length,
+    meanRecall: allRecall.length === 0 ? null : allRecall.reduce((a, b) => a + b, 0) / allRecall.length,
+    meanF1: allF1.length === 0 ? null : allF1.reduce((a, b) => a + b, 0) / allF1.length,
+  };
+}

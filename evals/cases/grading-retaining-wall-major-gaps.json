@@ -13,7 +13,19 @@
       "fileName": "grading-plan.pdf",
       "mimeType": "application/pdf",
       "sizeBytes": 275000,
-      "documentLabel": "Grading plan with existing and proposed contours"
+      "documentLabel": "Grading plan with existing and proposed contours",
+      "artifactId": "eval-fixture-grading-plan",
+      "extractedPages": [
+        {
+          "pageNumber": 1,
+          "chunks": [
+            {
+              "index": 0,
+              "text": "Plan Note 4: Proposed retaining wall is set back 1 foot from the rear property line, with a top-of-wall elevation of 412.5 feet above the site benchmark."
+            }
+          ]
+        }
+      ]
     },
     {
       "fileName": "drainage-plan.pdf",
@@ -36,6 +48,17 @@
         "label": "Geotechnical or soils report (if required)",
         "labelStatus": "HUMAN_REVIEWED",
         "note": "The grading profile's requiredDocuments string for this item carries a literal conditional qualifier ('if required'), so determining applicability always requires reading the scope of work rather than a mechanical label diff, even though the scope explicitly states the cut/fill volume exceeds the jurisdiction's report-triggering threshold. Not attached; the scope states the report is still being prepared."
+      }
+    ],
+    "issueEvidence": [
+      {
+        "severity": "MAJOR",
+        "category": "Retaining Wall Setback",
+        "description": "The grading plan shows the proposed retaining wall set back only 1 foot from the rear property line; confirm this satisfies the jurisdiction's structure setback requirements for a retaining wall of this height.",
+        "codeReference": null,
+        "evidenceRefs": ["excerpt:eval-fixture-grading-plan:p1:c0"],
+        "labelStatus": "PROVISIONAL_NOT_HUMAN_REVIEWED",
+        "note": "CANDIDATE — not yet human-reviewed (Commit 3). Grounded in the synthetic extractedPages text added to grading-plan.pdf above, which is the ONLY source in this fixture for the 1-foot rear-property-line setback figure (the scope of work never states a wall-to-property-line distance) — a real model finding this specific setback concern could only cite the DOCUMENT_EXCERPT, not a SCOPE_FACT or ARTIFACT item."
       }
     ]
   }

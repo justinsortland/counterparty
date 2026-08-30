@@ -10,7 +10,12 @@ import type { EvidenceItem } from "@/lib/ai/reviewer";
 // historical/corrupt data, not a source of new evidence.
 // ---------------------------------------------------------------------------
 
-const VALID_EVIDENCE_TYPES = new Set(["SCOPE_FACT", "ARTIFACT", "DOCUMENT_REQUIREMENT"]);
+const VALID_EVIDENCE_TYPES = new Set([
+  "SCOPE_FACT",
+  "ARTIFACT",
+  "DOCUMENT_REQUIREMENT",
+  "DOCUMENT_EXCERPT",
+]);
 
 export function parseEvidenceItems(raw: unknown): EvidenceItem[] {
   if (!Array.isArray(raw)) return [];
@@ -29,23 +34,45 @@ export function parseEvidenceItems(raw: unknown): EvidenceItem[] {
 
 // ---------------------------------------------------------------------------
 // formatEvidenceForDisplay — pure formatting for the UI's "Evidence"
-// disclosure. Renders each EvidenceItem as "<label>: <value>" when a value is
-// present, or just "<label>" when it isn't. Never renders raw internal IDs
-// (scope:*/artifact:*/doc:*) or JSON. Applies visual-only dedup (identical
-// formatted text collapsed) — the persisted array itself is never touched.
+// disclosure. Renders each of the three original evidence types (SCOPE_FACT,
+// ARTIFACT, DOCUMENT_REQUIREMENT) as "<label>: <value>" when a value is
+// present, or just "<label>" when it isn't — UNCHANGED from before
+// DOCUMENT_EXCERPT support.
+//
+// DOCUMENT_EXCERPT is rendered differently: `text` carries only the source
+// label (e.g. "Site plan · Page 3" — the exact string buildDocumentExcerptItems()
+// in lib/ai/reviewer.ts already builds), and the excerpt's actual text goes
+// on a separate `excerpt` field so the UI can render it in a visually
+// distinct quote-style treatment rather than concatenated inline like
+// "label: value". A DOCUMENT_EXCERPT item with a missing/empty `value`
+// (should not occur in practice — buildDocumentExcerptItems() always sets
+// one — but parseEvidenceItems() only requires `value` to be a string when
+// present, not present at all) safely degrades to a label-only entry, same
+// as the other three types' missing-value case.
+//
+// Never renders raw internal IDs (scope:*/artifact:*/doc:*/excerpt:*) or
+// JSON. Applies visual-only dedup (identical formatted entries collapsed) —
+// the persisted array itself is never touched.
 // ---------------------------------------------------------------------------
 
-export type FormattedEvidence = { text: string };
+export type FormattedEvidence = { text: string; excerpt?: string };
 
 export function formatEvidenceForDisplay(evidence: EvidenceItem[]): FormattedEvidence[] {
   const seen = new Set<string>();
   const out: FormattedEvidence[] = [];
 
   for (const item of evidence) {
-    const text = item.value ? `${item.label}: ${item.value}` : item.label;
-    if (seen.has(text)) continue;
-    seen.add(text);
-    out.push({ text });
+    const formatted: FormattedEvidence =
+      item.type === "DOCUMENT_EXCERPT"
+        ? item.value
+          ? { text: item.label, excerpt: item.value }
+          : { text: item.label }
+        : { text: item.value ? `${item.label}: ${item.value}` : item.label };
+
+    const key = JSON.stringify(formatted);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(formatted);
   }
 
   return out;

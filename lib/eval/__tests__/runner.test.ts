@@ -133,6 +133,58 @@ describe("runBenchmark — insufficient-data consistency (not defaulted to 100%)
   });
 });
 
+describe("runBenchmark — evidence-label grounding wiring (Commit 3)", () => {
+  it("reports the null/'not measured' shape for a case with no expected.issueEvidence at all (old-fixture-shaped case, undefined not an empty array)", async () => {
+    mockRunReview.mockResolvedValue(reviewResult());
+    const run = await runBenchmark([makeCase()], { repeats: 1 });
+
+    const caseMetrics = run.metrics.perCase[0];
+    expect(caseMetrics.evidenceLabelGrounding?.instances).toBe(0);
+    expect(caseMetrics.evidenceLabelGrounding?.meanPrecision).toBeNull();
+    expect(run.metrics.overallEvidenceLabelGrounding?.instances).toBe(0);
+    expect(run.metrics.overallEvidenceLabelGrounding?.meanPrecision).toBeNull();
+  });
+
+  it("reports the null shape even when a case DOES carry issueEvidence labels, as long as none are HUMAN_REVIEWED", async () => {
+    mockRunReview.mockResolvedValue(
+      reviewResult({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Structural",
+            description: "No structural calculations provided for load-bearing elements affecting the addition.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+          },
+        ],
+      })
+    );
+    const benchCase = makeCase({
+      expected: {
+        verdict: "CONDITIONAL",
+        verdictLabelStatus: "PROVISIONAL_NOT_HUMAN_REVIEWED",
+        missingDocs: [],
+        issueEvidence: [
+          {
+            severity: "MAJOR",
+            category: "Structural",
+            description: "No structural calculations provided for load-bearing elements affecting the addition.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            labelStatus: "PROVISIONAL_NOT_HUMAN_REVIEWED",
+          },
+        ],
+      },
+    });
+
+    const run = await runBenchmark([benchCase], { repeats: 1 });
+
+    const caseMetrics = run.metrics.perCase[0];
+    expect(caseMetrics.evidenceLabelGrounding?.instances).toBe(0);
+    expect(caseMetrics.evidenceLabelGrounding?.meanPrecision).toBeNull();
+  });
+});
+
 describe("runBenchmark — aggregation edge cases", () => {
   it("aggregates over an empty case list without NaN or misleading defaults", async () => {
     const run = await runBenchmark([], {});
