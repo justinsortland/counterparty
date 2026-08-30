@@ -72,11 +72,15 @@ export function TemplatesTable({ templates, returnTo }: { templates: TemplateRow
   const isBulkDeleting = bulkDeletingIds.size > 0;
 
   // Clear selection and bulk-deleting state when the templates list changes
-  // (filter applied, or router.refresh() completes after bulk delete).
-  useEffect(() => {
+  // (filter applied, or router.refresh() completes after bulk delete). Adjusted
+  // during render (rather than in an effect) so React can apply it before the
+  // screen paints, avoiding an extra render pass.
+  const [prevTemplates, setPrevTemplates] = useState(templates);
+  if (prevTemplates !== templates) {
+    setPrevTemplates(templates);
     setSelectedIds(new Set());
     setBulkDeletingIds(new Set());
-  }, [templates]);
+  }
 
   // Drive the indeterminate state — cannot be set via JSX prop
   useEffect(() => {

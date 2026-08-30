@@ -93,11 +93,15 @@ export function SubmissionsTable({
   const someSelected = selectedIds.size > 0 && !allSelected;
 
   // Clear selection and bulk-deleting state when the submissions list changes
-  // (filter applied, or router.refresh() completes after bulk delete).
-  useEffect(() => {
+  // (filter applied, or router.refresh() completes after bulk delete). Adjusted
+  // during render (rather than in an effect) so React can apply it before the
+  // screen paints, avoiding an extra render pass.
+  const [prevSubmissions, setPrevSubmissions] = useState(submissions);
+  if (prevSubmissions !== submissions) {
+    setPrevSubmissions(submissions);
     setSelectedIds(new Set());
     setBulkDeletingIds(new Set());
-  }, [submissions]);
+  }
 
   // Drive the indeterminate state — cannot be set via JSX prop
   useEffect(() => {
