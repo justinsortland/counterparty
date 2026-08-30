@@ -1,5 +1,7 @@
 # Counterparty
 
+![CI](https://github.com/justinsortland/counterparty/actions/workflows/ci.yml/badge.svg)
+
 Permit review workflow simulator for residential construction and renovation.
 
 ## Demo Video
@@ -57,6 +59,8 @@ Each case is run 5 times at temperature 0 to measure output stability. Those 5 r
 This harness drove four rounds of controlled prompt calibration (`v5` → `v8`), documented in full in [`evals/EXPERIMENTS.md`](evals/EXPERIMENTS.md). Verdict accuracy rose from 56.7% at the `v5` baseline to 76.7% at the clean `v8` rerun, the experimental arc's final tested endpoint. Missing-document F1 held at 100% across every recorded run, and production-validation success held at 100% across the clean v5, v6, v7, and v8 reruns. The lone exception was the first v8 attempt, a separately tracked run confounded by response truncation. Production-validation success dropped to 82% on that run, which is not counted as part of the clean v8 result. Failure analysis across the arc identified severity over-escalation as the dominant residual failure mode: the model treated unconfirmed or hypothetical conditions as blocking findings, concentrated in a small set of "complete documentation" cases. Production has since moved to `v7r`, a reviewed reconstruction of the best-evidenced `v7`-lineage severity calibration. It was not independently re-run through this benchmark as a new formal round, so the 76.7% figure describes the `v8` experimental endpoint, not a current score for `v7r`.
 
 The original blended consistency metric looked close to 0% at first, which read as near-total model nondeterminism. Decomposing it into the four signals above showed verdict and missing-document outputs were actually 97-100% stable across repeats: the low blended number mostly reflected fine-grained issue-text and category wording churn between runs, not the model changing its underlying judgment.
+
+Real-model benchmark runs (`npm run eval` without `--mock`) call the live Anthropic API and remain a manual, separate step: they are paid, stochastic even at temperature 0 across model or infra changes, slower than the mocked path, and depend on an external service, so they are not part of the automated CI workflow. CI instead runs a mocked smoke test of the harness plumbing only — see [Testing and CI](#testing-and-ci) below.
 
 See [`evals/README.md`](evals/README.md) for full benchmark methodology and metric definitions, [`evals/EXPERIMENTS.md`](evals/EXPERIMENTS.md) for the complete frozen `v5`→`v8` experiment history, and [`docs/TECHNICAL_WRITEUP.md`](docs/TECHNICAL_WRITEUP.md) for how the eval harness fits into the current architecture.
 
@@ -131,6 +135,23 @@ npm run dev
 ```
 
 The app runs at `http://localhost:3000`. Sign up for an account and log in. The app will automatically create a workspace for your account on first login.
+
+## Testing and CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same deterministic checks below on every pull request and on every push to `main`:
+
+```bash
+npx prisma validate                  # schema validity, no DB connection
+npm run lint
+npx tsc --noEmit
+npm test                             # vitest run
+npm run eval -- --mock --repeat 1    # eval harness smoke test, mocked model
+npm run build
+```
+
+The eval harness step runs with `MOCK_REVIEWER=true` (via `--mock`). It is a plumbing/regression smoke test that checks fixture parsing, runner execution, metric calculation, and formatter output — it does not measure real model quality, since mock mode always returns one fixed hardcoded response. Real-model benchmark runs are a separate manual step (see [Evaluation & Reliability](#evaluation--reliability) above).
+
+CI uses no real application secrets, makes no paid Anthropic API calls, and makes no live Supabase calls. `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are set to fake, non-routable placeholder values in the workflow so Prisma client generation and the Next.js build can initialize without a real database or Supabase project.
 
 ## Demo Data
 

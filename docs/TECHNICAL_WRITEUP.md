@@ -485,6 +485,27 @@ production response. Current production behavior always reflects
 frozen experiment table above. No further prompt-version experimentation is
 planned.
 
+## Continuous Integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on
+every push to `main`, on Node `22.11.0`. After `npm ci` (which also runs
+`prisma generate` via `postinstall`), the job runs, in order: `npx prisma
+validate`, `npm run lint`, `npx tsc --noEmit`, `npm test` (`vitest run`),
+`npm run eval -- --mock --repeat 1`, and `npm run build`. The eval step runs
+under `MOCK_REVIEWER=true` and is a smoke test of the harness's fixture
+parsing, runner execution, metric calculation, and formatter output — it does
+not exercise or gate real model quality.
+
+The workflow sets `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
+and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` to fake, non-routable placeholder
+values so Prisma client generation and the Next.js build can initialize
+without a real database or Supabase project. No real secrets are used, and no
+live Anthropic or Supabase calls are made by the standard workflow.
+
+Real-model eval benchmarks (`npm run eval` without `--mock`) remain a manual,
+separate step — paid, stochastic, and dependent on the live Anthropic API —
+and are not run in CI.
+
 ## Compare and Delta Engine
 
 `lib/ai/review-delta.ts` exports `computeDelta(latest, previous)` which takes two review snapshots (issues and missingDocs) and returns a `ReviewDelta`:
