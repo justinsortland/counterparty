@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only by default — this workflow never needs to write to the repo,
+# publish packages, or touch deployments.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    # Fake, non-routable values only — never real secrets. These exist so
+    # Prisma client generation and the Next.js build can initialize modules
+    # that read these env vars at import time, without needing a real
+    # database or Supabase project. No network/DB access is attempted with
+    # these values (Prisma generate/validate don't connect; the app never
+    # calls Supabase or the DB during a static build).
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      DIRECT_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.11.0"
+          cache: "npm"
+
+      # Runs `prisma generate` via the postinstall script (see package.json).
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      # Smoke-tests the eval harness/fixtures/formatters with MOCK_REVIEWER
+      # (no Anthropic call, no network). Mock output is not a quality signal
+      # — it only catches runner/fixture/formatter regressions.
+      - name: Eval harness smoke test (mock)
+        run: npm run eval -- --mock --repeat 1
+
+      - name: Build
+        run: npm run build
