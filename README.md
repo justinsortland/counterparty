@@ -81,7 +81,7 @@ See [`evals/README.md`](evals/README.md) for full benchmark methodology and metr
 
 ### Prerequisites
 
-- Node.js 20 or later
+- Node.js 22.11.0 (matches CI; also compatible with Node 20.16+ per `pdfjs-dist`'s current `engines.node` requirement, `>=20.16.0 || >=22.3.0`)
 - A Supabase project (free tier works)
 - An Anthropic API key
 
