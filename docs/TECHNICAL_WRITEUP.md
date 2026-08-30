@@ -488,7 +488,7 @@ planned.
 ## Continuous Integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and on
-every push to `main`, on Node `22.11.0`. After `npm ci` (which also runs
+every push to `main`, on Node `22.13.0`. After `npm ci` (which also runs
 `prisma generate` via `postinstall`), the job runs, in order: `npx prisma
 validate`, `npm run lint`, `npx tsc --noEmit`, `npm test` (`vitest run`),
 `npm run eval -- --mock --repeat 1`, and `npm run build`. The eval step runs
