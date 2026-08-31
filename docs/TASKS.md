@@ -2,45 +2,50 @@
 
 ## Phase 0 — Migration from CRM shell
 
-- [ ] Delete CRM routes: `/counterparties/**`, `/deals/**`
-- [ ] Delete CRM components: `notes-section.tsx`
-- [ ] Delete CRM server actions: `lib/actions/notes.ts`
-- [ ] Update `components/nav-links.tsx`: replace CRM links with Submissions
-- [ ] Update Prisma schema: drop CRM models and enums, add new models
-- [ ] Run Prisma migration (destructive reset — dev only, no production data)
-- [ ] Rewrite dashboard page shell (remove CRM stat cards, placeholder for new stats)
+- [x] Delete CRM routes: `/counterparties/**`, `/deals/**` — verified absent from `app/`
+- [x] Delete CRM components: `notes-section.tsx` — verified absent from repo
+- [x] Delete CRM server actions: `lib/actions/notes.ts` — verified absent from repo
+- [x] Update `components/nav-links.tsx`: replace CRM links with Submissions — verified: only Dashboard/Submissions links present
+- [x] Update Prisma schema: drop CRM models and enums, add new models — verified: `prisma/schema.prisma` has Submission/Review/ReviewIssue/Artifact/SubmissionTemplate/ReviewJob models, no CRM models
+- [x] Run Prisma migration (destructive reset — dev only, no production data)
+- [x] Rewrite dashboard page shell (remove CRM stat cards, placeholder for new stats) — verified: `app/(dashboard)/dashboard/page.tsx` has permit-review stat cards, no CRM references
 
 ## Phase 1 — Submissions CRUD
 
-- [ ] Submission list page (`/submissions`): table with title, permit type, project type, status, latest verdict, date
-- [ ] New submission form (`/submissions/new`): title, address, jurisdiction, permit type, project type, scope of work
-- [ ] Create submission server action (`lib/actions/submissions.ts`)
-- [ ] Submission detail page (`/submissions/[id]`): scope of work display, status badge, review history section (placeholder)
-- [ ] Edit scope of work: inline edit or edit page for scope of work field
+- [x] Submission list page (`/submissions`): table with title, permit type, project type, status, latest verdict, date — verified `app/(dashboard)/submissions/page.tsx`
+- [x] New submission form (`/submissions/new`): title, address, jurisdiction, permit type, project type, scope of work — verified `app/(dashboard)/submissions/new/form.tsx` + `page.tsx`
+- [x] Create submission server action — verified `app/(dashboard)/submissions/new/actions.ts` (file location differs from the original `lib/actions/submissions.ts` plan; `lib/actions/submission.ts` also exists for delete/duplicate)
+- [x] Submission detail page (`/submissions/[id]`): scope of work display, status badge, review history section — verified `app/(dashboard)/submissions/[id]/page.tsx`
+- [x] Edit scope of work: inline edit or edit page for scope of work field — verified `app/(dashboard)/submissions/[id]/edit/page.tsx` + `form.tsx` + `actions.ts`
 
 ## Phase 2 — AI Review Engine
 
-- [ ] Install `@anthropic-ai/sdk`, add `ANTHROPIC_API_KEY` to env
-- [ ] Write `lib/ai/reviewer.ts`: build prompt, call Claude, parse structured JSON response
-- [ ] Write `lib/actions/review.ts` server action: validate submission, call reviewer, persist Review + ReviewIssues in transaction, update submission status
-- [ ] "Request Review" button on submission detail page
-- [ ] Display review result: verdict badge, summary text, issues grouped by severity (Critical → Major → Minor), missing docs list
-- [ ] Review history: all past reviews shown in reverse order with revision number and date
+- [x] Install `@anthropic-ai/sdk`, add `ANTHROPIC_API_KEY` to env
+- [x] Write `lib/ai/reviewer.ts`: build prompt, call Claude, parse structured JSON response — verified, 842 lines, current `PROMPT_VERSION` is `v7r-evidence-docs` (see Review Job Queue section below for the version history)
+- [x] Write `lib/actions/review.ts` server action: validate submission, call reviewer, persist Review + ReviewIssues, update submission status — verified, though the implementation evolved from the original synchronous-inline plan to enqueue-and-return via the async job queue (see "Review Job Queue" section); persistence itself happens in `lib/reviews/persist-review.ts`, invoked by the worker
+- [x] "Request Review" button on submission detail page — verified `app/(dashboard)/submissions/[id]/_components/request-review-button.tsx`
+- [x] Display review result: verdict badge, summary text, issues grouped by severity, missing docs list — verified in `app/(dashboard)/submissions/[id]/page.tsx`
+- [x] Review history: all past reviews shown in reverse order with revision number and date — verified
 
 ## Phase 3 — Dashboard
 
-- [ ] Stat cards: total submissions, submissions needing revision (NEEDS_REVISION), critical issues flagged across all active submissions
-- [ ] Recent submissions table: title, latest verdict, status, last updated
-- [ ] Empty state: prompt to create first submission
+- [x] Stat cards: active submissions, submissions needing revision (NEEDS_REVISION), open critical issues across active submissions — verified `app/(dashboard)/dashboard/page.tsx` (labeled "Active submissions" rather than "total submissions" per the original wording — active = DRAFT + NEEDS_REVISION)
+- [x] Recent submissions table: title, latest verdict, status, last updated — verified, plus a "Recent Reviews" table beyond the original plan
+- [x] Empty state: prompt to create first submission — verified ("No submissions yet" + "Create your first submission" link)
 
 ## Phase 4 — Polish
 
-- [ ] Loading states on review request (button disabled + spinner while AI call is in flight)
-- [ ] Error state if AI review fails (user-facing message, retry available)
-- [ ] Disclaimer on all review output: "AI-generated review — citations are approximate. Verify requirements with your local authority."
-- [ ] Empty states for all list views
-- [ ] Submission status transitions: auto-update status based on verdict (REVIEWED → NEEDS_REVISION if any CRITICAL issues)
-- [ ] Responsive layout
+- [x] Loading states on review request (button disabled while the enqueue action is pending, plus live QUEUED/RUNNING polling status text once queued) — verified `request-review-button.tsx` (`useFormStatus`, disabled + "Requesting…") and `review-job-status.tsx` (polls every 3s, shows status text until terminal). No spinner icon, text-based status only — original wording said "spinner," actual implementation is text.
+- [x] Error state if AI review fails (user-facing message, retry available) — verified: `requestReview()` redirects to `?review_error=1` on enqueue failure and the detail page surfaces it; job failures also surface via `review-job-status.tsx`'s failure message before the button re-enables
+- [ ] Disclaimer on all review output — see reworded item below; only a narrower per-issue "Suggested code reference · Unverified" label exists, not a general disclaimer banner
+- [x] Empty states for all list views — verified `/submissions` ("No submissions match your search/filters", "No submissions yet") and `/submissions/templates`
+- [x] Submission status transitions: auto-update status based on verdict (REVIEWED → NEEDS_REVISION if any CRITICAL issues) — verified `lib/reviews/persist-review.ts` line ~66 (`hasCritical ? "NEEDS_REVISION" : "REVIEWED"`)
+- [ ] Responsive layout — not implemented: no `sm:`/`md:`/`lg:` breakpoint classes exist anywhere in `app/`; the dashboard sidebar is a fixed `w-[220px]` with no mobile collapse. Only `print:` variants exist (for the report page), which is unrelated to responsive/mobile layout.
+
+### Phase 4 disclaimer, reworded
+
+- [x] Per-issue "Suggested code reference · Unverified" label — implemented (`formatCodeReferenceLabel()`, shown on both the submission detail page and the printable report page). This is narrow: it only qualifies the model-generated `codeReference` field, not the review output as a whole.
+- [ ] General disclaimer banner on review output ("AI-generated review — citations are approximate. Verify requirements with your local authority.") — not implemented. No blanket disclaimer text exists anywhere in `app/` (verified via grep for "AI-generated", "not connected", "Verify with", "disclaimer").
 
 ## Eval Harness
 
@@ -78,7 +83,7 @@
 - [x] Add document evidence evaluation: `DOCUMENT_EXCERPT` evidence now renders in the submission detail page's Evidence disclosure (`lib/reviews/format-evidence.ts`'s `VALID_EVIDENCE_TYPES`/`formatEvidenceForDisplay()`, `app/(dashboard)/submissions/[id]/page.tsx`'s `IssueEvidence`) — source/page label plus the excerpt text in a quote-style block, distinct from issue `description` prose and from the separate "Unverified" `codeReference` styling; the three original evidence types render unchanged. The printable report page does not render the Evidence disclosure at all today (only `codeReference`) — extending it stays future work, not done here. Added `expected.issueEvidence` (`ExpectedIssueEvidenceLabel[]`, `lib/eval/types.ts`) — an optional, additive evidence-label schema reusing the existing `LabelStatus` enum — plus `computeEvidenceLabelGrounding()`/`aggregateEvidenceLabelGrounding()` (`lib/eval/metrics.ts`) for human-reviewed evidence precision/recall/F1, wired into `lib/eval/runner.ts`/`lib/eval/format.ts`. 3 of the 12 eval cases got hand-authored candidate labels (one backed by a small synthetic `extractedPages` fixture) — all `PROVISIONAL_NOT_HUMAN_REVIEWED`; the metric structurally excludes non-approved labels, so it reports "not measured" everywhere until a human reviews and promotes at least one label. No reviewer/prompt/schema/worker changes. See `evals/README.md` "Evidence-label grounding (human-reviewed)".
 - [x] Human review and promotion of the 3 candidate `expected.issueEvidence` labels is complete (commits `5c22ddc`, `08043d5`, `b93661e`). The original `electrical-panel-upgrade-complete` candidate was found too dependent on generic reviewer-prompt behavior rather than fixture-specific facts and was replaced with a new candidate on `mechanical-furnace-ac-missing-combustion-air` ("Combustion Air Calculation") before final approval. All 3 labels (`grading-retaining-wall-major-gaps`, `adu-missing-two-docs`, `mechanical-furnace-ac-missing-combustion-air`) are now `HUMAN_REVIEWED`. A real-model labeled-subset run followed (3 cases × 3 repeats, 9 live Anthropic calls), producing this codebase's first real evidence precision/recall/F1 measurement: only 1 of the 3 labels matched an actual issue in any repeat, leaving a single scoreable instance (precision 25%, recall 0%, F1 0%) — too small a sample to support any broad conclusion about evidence-grounding quality. No further paid eval was pursued at that point, specifically to avoid overfitting conclusions to one tiny sample.
 
-**Next up:** the first unaddressed item after Evidence Grounding and CI in this file's own ordering is the top of the Backlog (V2+) list: "File and PDF uploads (plans, photos, specs) — AI reviews actual documents".
+**Next up:** the first genuinely unfinished item in this file's own ordering is the remaining Backlog (V2+) document-understanding gap: scanned-PDF OCR, photo/image understanding, and non-PDF document-content understanding (see the reworded Backlog item below — text-layer PDF extraction and grounded document excerpts are already implemented; OCR and image/photo understanding are not).
 
 ## CI
 
@@ -88,16 +93,22 @@
 
 ## Backlog (V2+)
 
-- [ ] File and PDF uploads (plans, photos, specs) — AI reviews actual documents
-- [ ] Jurisdiction-specific checklists (pre-load known local requirements)
+- [x] File and PDF uploads — implemented: artifact upload (`lib/actions/artifact.ts`), text-layer PDF extraction and caching (`lib/documents/extract-pdf.ts`, `ArtifactExtraction` model), document excerpts threaded into the review call (`buildDocumentExcerptItems()` in `lib/ai/reviewer.ts`), `DOCUMENT_EXCERPT` evidence grounding, and excerpt rendering in the submission detail page's issue Evidence disclosure (`format-evidence.ts`, `IssueEvidence`). See "Review Job Queue" above for the full history.
+  - [ ] Remaining: scanned-PDF OCR (not implemented — `pdfjs-dist` reads the text layer only, no OCR/vision library in `package.json`), photo/image content understanding (not implemented — no vision API call anywhere in `lib/ai/reviewer.ts`), non-PDF document-content understanding (not implemented — only PDFs get text extraction)
+  - [ ] Remaining: the printable report page (`app/(dashboard)/submissions/[id]/report/page.tsx`) does not render the Evidence disclosure/document excerpts, only `codeReference` — extending it is unstarted
+- [ ] Jurisdiction-specific rule grounding
+  - [x] Permit-type-level `ReviewProfile` system is implemented (`lib/ai/review-profiles.ts`, `selectProfile(permitType, projectType)`)
+  - [ ] Jurisdiction-specific requirements are not implemented: `jurisdiction` is a free-text `String` field on `Submission` and `SubmissionTemplate` in `prisma/schema.prisma`, with no jurisdiction rule database, no authoritative source ingestion, no verified jurisdiction-specific citations, and no jurisdiction/version provenance field anywhere
 - [ ] Export review summary as PDF
-- [ ] Team/workspace access for multiple users
-- [ ] Saved scope of work templates for common project types
+  - [x] Browser print/save-as-PDF exists on the report page (`PrintButton` component, `print:` CSS variants in `app/(dashboard)/submissions/[id]/report/page.tsx`)
+  - [ ] Server-generated PDF export is not implemented — no PDF-generation library in `package.json` (only `pdfjs-dist`, which reads PDFs, not writes them), no export endpoint
+- [ ] Team/workspace access for multiple users — partial/scaffolded: `WorkspaceMember` model and `WorkspaceRole` enum exist in `prisma/schema.prisma`, but there is no invite flow, no multi-user management UI, and no verified per-role access enforcement (verified: no invite-related action or route exists anywhere in `lib/actions/` or `app/`)
 - [ ] Hyperlinked code references
 - [ ] API access for permit expediters
 
 ## Done
 
+- [x] Saved scope of work templates for common project types — implemented: `SubmissionTemplate` model, `/submissions/templates` list + `/submissions/templates/[id]` routes, `lib/actions/template.ts`, seeded demo templates (`prisma/seed.ts`). Moved out of Backlog.
 - [x] Next.js 16 scaffold, Tailwind, shadcn/ui, Prisma, Supabase Auth
 - [x] Workspace + User + WorkspaceMember bootstrap on signup
 - [x] Dashboard shell with sidebar nav, sign-out
