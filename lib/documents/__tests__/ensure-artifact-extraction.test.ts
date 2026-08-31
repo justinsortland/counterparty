@@ -368,7 +368,7 @@ describe("ensureArtifactExtraction — existing row, current parser version", ()
     expect(mockUpsert).not.toHaveBeenCalled();
   });
 
-  it("reuses an existing UNAVAILABLE row without downloading or parsing again", async () => {
+  it("reuses an existing UNAVAILABLE row without downloading or parsing again (non-OCR-eligible reason under the plain text-layer identity)", async () => {
     const existing = {
       id: "row-1",
       artifactId: ARTIFACT_PDF.id,
@@ -376,7 +376,7 @@ describe("ensureArtifactExtraction — existing row, current parser version", ()
       parserName: PDF_PARSER_NAME,
       parserVersion: PDF_PARSER_VERSION,
       pages: null,
-      unavailableReason: "NO_TEXT_LAYER",
+      unavailableReason: "PARSE_FAILED",
       extractedAt: new Date(),
     };
     mockFindUnique.mockResolvedValue(existing);
@@ -387,6 +387,107 @@ describe("ensureArtifactExtraction — existing row, current parser version", ()
     expect(mockDownload).not.toHaveBeenCalled();
     expect(mockExtractPdf).not.toHaveBeenCalled();
     expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("ensureArtifactExtraction — historical pre-OCR NO_TEXT_LAYER row is stale", () => {
+  it("treats a NO_TEXT_LAYER row stored under the plain text-layer identity (pre-OCR-fallback era) as stale, and re-runs native extraction + the OCR fallback", async () => {
+    const existing = {
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "UNAVAILABLE",
+      parserName: PDF_PARSER_NAME,
+      parserVersion: PDF_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "NO_TEXT_LAYER",
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(existing);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdf).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdfWithOcr).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { artifactId: ARTIFACT_PDF.id },
+        update: expect.objectContaining({
+          status: "SUCCEEDED",
+          parserName: OCR_ENGINE_NAME,
+          parserVersion: OCR_PARSER_VERSION,
+          extractionMethod: "OCR",
+          pages: FAKE_OCR_EXTRACTED.pages,
+        }),
+      })
+    );
+  });
+
+  it("does NOT treat a NO_TEXT_LAYER row stored under the OCR-fallback identity as stale (only the plain text-layer identity is historical)", async () => {
+    const existing = {
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "UNAVAILABLE",
+      parserName: OCR_FALLBACK_PARSER_NAME,
+      parserVersion: OCR_FALLBACK_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "NO_TEXT_LAYER",
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(existing);
+
+    const result = await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(result).toBe(existing);
+    expect(mockDownload).not.toHaveBeenCalled();
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("ensureArtifactExtraction — OCR page limit exceeded", () => {
+  it("persists UNAVAILABLE/OCR_PAGE_LIMIT_EXCEEDED (never a truncated SUCCEEDED result) when the OCR fallback reports the page limit exceeded, and a later call reuses it without re-attempting", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+    mockExtractPdfWithOcr.mockRejectedValue(new OcrExtractionError("PAGE_LIMIT_EXCEEDED"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdfWithOcr).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "OCR_PAGE_LIMIT_EXCEEDED",
+          extractionMethod: null,
+          parserName: OCR_FALLBACK_PARSER_NAME,
+          parserVersion: OCR_FALLBACK_PARSER_VERSION,
+        }),
+      })
+    );
+    const persistedCreate = mockUpsert.mock.calls[0][0].create;
+    expect(persistedCreate.status).not.toBe("SUCCEEDED");
+    expect(JSON.stringify(persistedCreate)).not.toMatch(/OCR extraction unavailable/);
+
+    mockFindUnique.mockResolvedValue({
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "UNAVAILABLE",
+      parserName: OCR_FALLBACK_PARSER_NAME,
+      parserVersion: OCR_FALLBACK_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "OCR_PAGE_LIMIT_EXCEEDED",
+      extractedAt: new Date(),
+    });
+    mockExtractPdfWithOcr.mockClear();
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
   });
 });
 

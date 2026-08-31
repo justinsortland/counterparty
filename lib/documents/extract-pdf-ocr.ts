@@ -56,11 +56,15 @@ const RENDER_SCALE = 2;
 // page, 150 pages is ~5 minutes worst case — comfortably inside the 45-
 // minute stale-RUNNING-job recovery threshold (lib/jobs/review-jobs.ts) and
 // a generous bound for realistic scanned permit-set page counts, while still
-// bounding the worst case. Only the first MAX_OCR_PAGES pages are OCR'd;
-// pages beyond the cap are simply not processed (not silently faked as
-// empty/blank pages — they are absent from the result entirely). A simple
-// constant, not a scaling/queueing subsystem.
-const MAX_OCR_PAGES = 150;
+// bounding the worst case. A document whose page count exceeds this bound is
+// rejected outright (OcrExtractionError("PAGE_LIMIT_EXCEEDED"), checked via
+// the PDF document proxy's cheap numPages before any page is rasterized or
+// OCR'd) — never silently OCR'd for only its first MAX_OCR_PAGES pages and
+// presented as a complete result. A document with exactly MAX_OCR_PAGES
+// pages remains fully eligible for normal processing (only documents
+// strictly OVER the bound are rejected). A simple constant, not a scaling/
+// queueing subsystem.
+export const MAX_OCR_PAGES = 150;
 
 // Mirrors extract-pdf.ts's NO_TEXT_LAYER_CHAR_THRESHOLD rationale: small
 // enough that no realistic text-bearing page would fall under it, large
@@ -73,14 +77,18 @@ const OCR_NO_TEXT_CHAR_THRESHOLD = 10;
 // message, or any document/OCR content.
 //
 // NO_TEXT_RECOVERED is distinct from the other three: it means OCR ran to
-// completion without error but the recognized text across all (capped)
-// pages was negligible — mirrors extract-pdf.ts's own NO_TEXT_LAYER
-// threshold check, not a process failure.
+// completion without error but the recognized text across all pages was
+// negligible — mirrors extract-pdf.ts's own NO_TEXT_LAYER threshold check,
+// not a process failure. PAGE_LIMIT_EXCEEDED is distinct again: it means OCR
+// never ran at all — the document's page count (read cheaply from the PDF
+// document proxy, no rasterization/recognition involved) exceeded
+// MAX_OCR_PAGES, so the expensive per-page loop below was never entered.
 export type OcrExtractionFailureCategory =
   | "PARSE_FAILED"
   | "RASTERIZATION_FAILED"
   | "OCR_ENGINE_FAILED"
-  | "NO_TEXT_RECOVERED";
+  | "NO_TEXT_RECOVERED"
+  | "PAGE_LIMIT_EXCEEDED";
 
 export class OcrExtractionError extends Error {
   readonly category: OcrExtractionFailureCategory;
@@ -113,16 +121,18 @@ function englishLangPath(): string {
 type LoadedPdfDocument = Awaited<ReturnType<typeof getDocument>["promise"]>;
 type OcrWorker = Awaited<ReturnType<typeof Tesseract.createWorker>>;
 
-// Parses PDF bytes, rasterizes up to MAX_OCR_PAGES pages with pdfjs-dist +
-// @napi-rs/canvas, and OCRs each resulting bitmap with a local, English-only
-// tesseract.js worker (OEM.LSTM_ONLY — see Tesseract.OEM). Output shape
-// matches extract-pdf.ts's ExtractedPdf/ExtractedPage/ExtractedChunk exactly,
-// reusing its exported normalizePageText()/chunkPageText() rather than
-// reimplementing chunking. Throws OcrExtractionError("NO_TEXT_RECOVERED") if
-// the total recognized text across all processed pages is negligible.
-// Never throws a raw pdfjs-dist/tesseract.js exception — every failure path
-// maps to an OcrExtractionError carrying only a bounded category. Never logs
-// anything, including recognized text.
+// Parses PDF bytes, rejects outright (OcrExtractionError("PAGE_LIMIT_
+// EXCEEDED")) if the document's page count exceeds MAX_OCR_PAGES, and
+// otherwise rasterizes every page with pdfjs-dist + @napi-rs/canvas and OCRs
+// each resulting bitmap with a local, English-only tesseract.js worker
+// (OEM.LSTM_ONLY — see Tesseract.OEM). Output shape matches extract-pdf.ts's
+// ExtractedPdf/ExtractedPage/ExtractedChunk exactly, reusing its exported
+// normalizePageText()/chunkPageText() rather than reimplementing chunking.
+// Throws OcrExtractionError("NO_TEXT_RECOVERED") if the total recognized
+// text across all pages is negligible. Never throws a raw pdfjs-dist/
+// tesseract.js exception — every failure path maps to an OcrExtractionError
+// carrying only a bounded category. Never logs anything, including
+// recognized text.
 export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf> {
   let doc: LoadedPdfDocument | undefined;
   let worker: OcrWorker | undefined;
@@ -138,6 +148,16 @@ export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf
       throw new OcrExtractionError("PARSE_FAILED");
     }
 
+    // Cheap, rasterization/recognition-free check — doc.numPages is already
+    // known from parsing the PDF structure above. Checked BEFORE creating
+    // the (comparatively expensive to spin up) tesseract.js worker and
+    // before the per-page OCR loop, so an oversized document is rejected
+    // without doing any OCR work at all, not after processing the first
+    // MAX_OCR_PAGES pages and discarding that work.
+    if (doc.numPages > MAX_OCR_PAGES) {
+      throw new OcrExtractionError("PAGE_LIMIT_EXCEEDED");
+    }
+
     try {
       worker = await Tesseract.createWorker("eng", Tesseract.OEM.LSTM_ONLY, {
         langPath: englishLangPath(),
@@ -149,9 +169,8 @@ export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf
     }
 
     const pages: ExtractedPage[] = [];
-    const pageCount = Math.min(doc.numPages, MAX_OCR_PAGES);
 
-    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+    for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
       let png: Buffer;
       try {
         const page = await doc.getPage(pageNumber);

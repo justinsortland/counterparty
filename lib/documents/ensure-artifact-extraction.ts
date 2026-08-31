@@ -69,12 +69,41 @@ const OCR_FALLBACK_IDENTITY = {
 // depends on which path produced the row, but a straight membership check
 // against all three is sufficient and keeps this a single staleness-check
 // mechanism (no per-method branching) shared by every row type.
+//
+// One deliberate exception: a NO_TEXT_LAYER row stored under the plain
+// TEXT_LAYER_IDENTITY is treated as stale even though that identity string
+// itself is current. TEXT_LAYER_IDENTITY means "only native text-layer
+// extraction was attempted" — for every OTHER unavailableReason produced
+// under that identity (UNSUPPORTED_MIME_TYPE, ENCRYPTED_OR_PASSWORD_
+// PROTECTED, PARSE_FAILED) that's an accurate, still-current description of
+// what was tried. But since the OCR fallback shipped, NO_TEXT_LAYER can no
+// longer legitimately be produced under TEXT_LAYER_IDENTITY going forward —
+// ensureArtifactExtraction() below always follows a native NO_TEXT_LAYER
+// result with the OCR fallback, persisting either OCR_IDENTITY (success) or
+// OCR_FALLBACK_IDENTITY (still no text / OCR failure / page limit
+// exceeded). So a NO_TEXT_LAYER row under plain TEXT_LAYER_IDENTITY can only
+// be a historical row from before the OCR fallback existed — one that was
+// never actually attempted with OCR. Treating it as stale here (rather than
+// as a reusable, current negative result) is what makes such rows naturally
+// re-enter the current pipeline the next time a review is requested for
+// that artifact, with no separate backfill/migration/batch job.
 function isCurrentParserVersion(
-  row: Pick<ArtifactExtraction, "parserName" | "parserVersion">
+  row: Pick<ArtifactExtraction, "parserName" | "parserVersion" | "status" | "unavailableReason">
 ): boolean {
-  return [TEXT_LAYER_IDENTITY, OCR_IDENTITY, OCR_FALLBACK_IDENTITY].some(
+  const matchesKnownIdentity = [TEXT_LAYER_IDENTITY, OCR_IDENTITY, OCR_FALLBACK_IDENTITY].some(
     (identity) => row.parserName === identity.parserName && row.parserVersion === identity.parserVersion
   );
+  if (!matchesKnownIdentity) {
+    return false;
+  }
+
+  const isHistoricalPreOcrNoTextLayer =
+    row.status === "UNAVAILABLE" &&
+    row.unavailableReason === "NO_TEXT_LAYER" &&
+    row.parserName === TEXT_LAYER_IDENTITY.parserName &&
+    row.parserVersion === TEXT_LAYER_IDENTITY.parserVersion;
+
+  return !isHistoricalPreOcrNoTextLayer;
 }
 
 async function persistSucceeded(
@@ -148,7 +177,12 @@ async function persistUnavailable(
 // completing and finding nothing), so both map to the separately-added
 // OCR_FAILED reason — collapsing them into NO_TEXT_LAYER would hide a
 // systemic OCR-pipeline problem behind what looks like an ordinary
-// no-text-layer document.
+// no-text-layer document. PAGE_LIMIT_EXCEEDED is yet another distinct
+// situation — OCR was never attempted at all because the document's page
+// count exceeded MAX_OCR_PAGES — so it maps to its own OCR_PAGE_LIMIT_
+// EXCEEDED reason rather than being folded into OCR_FAILED (which would
+// misleadingly suggest the OCR pipeline itself broke) or NO_TEXT_LAYER
+// (which would misleadingly suggest OCR ran and found nothing).
 function mapOcrFailureToUnavailableReason(
   category: OcrExtractionFailureCategory
 ): ArtifactExtractionUnavailableReason {
@@ -160,6 +194,8 @@ function mapOcrFailureToUnavailableReason(
     case "RASTERIZATION_FAILED":
     case "OCR_ENGINE_FAILED":
       return "OCR_FAILED";
+    case "PAGE_LIMIT_EXCEEDED":
+      return "OCR_PAGE_LIMIT_EXCEEDED";
   }
 }
 
@@ -186,7 +222,12 @@ async function downloadArtifactBytes(storagePath: string): Promise<Uint8Array> {
 //   - Existing row whose parserName/parserVersion already match a CURRENT
 //     identity (see isCurrentParserVersion — text-layer-only, OCR-only, or
 //     OCR-fallback, regardless of whether the row is SUCCEEDED or
-//     UNAVAILABLE): reused as-is, no download/parse/OCR.
+//     UNAVAILABLE): reused as-is, no download/parse/OCR. The one exception
+//     is a NO_TEXT_LAYER row stored under the plain text-layer-only
+//     identity — see isCurrentParserVersion's own comment — which is always
+//     treated as stale, since the OCR fallback below means that combination
+//     can now only be produced by a pre-OCR-era row that was never actually
+//     attempted with OCR.
 //   - Existing row with a stale identity: re-attempted the same way as
 //     "no existing row" above (a non-PDF artifact's mimeType never changes,
 //     so this still short-circuits without downloading), and the result

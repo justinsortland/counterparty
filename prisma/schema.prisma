@@ -79,13 +79,18 @@ enum ArtifactExtractionStatus {
 // same regardless of which method attempted it. OCR_FAILED is a distinct,
 // separately-added category for when the OCR pipeline itself broke
 // (rasterization or engine failure) rather than completing and finding
-// nothing — see lib/documents/ensure-artifact-extraction.ts.
+// nothing. OCR_PAGE_LIMIT_EXCEEDED is a further distinct category for a
+// document whose page count exceeds extract-pdf-ocr.ts's MAX_OCR_PAGES
+// bound — determined cheaply from the PDF's page count before any OCR is
+// attempted, so it is never conflated with an actual OCR failure or a
+// genuine no-text-layer result — see lib/documents/ensure-artifact-extraction.ts.
 enum ArtifactExtractionUnavailableReason {
   UNSUPPORTED_MIME_TYPE
   ENCRYPTED_OR_PASSWORD_PROTECTED
   NO_TEXT_LAYER
   PARSE_FAILED
   OCR_FAILED
+  OCR_PAGE_LIMIT_EXCEEDED
 }
 
 // The extraction method that PRODUCED a given SUCCEEDED ArtifactExtraction
