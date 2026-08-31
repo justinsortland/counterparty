@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { buildTextPdf, buildMalformedPdf } from "./pdf-fixtures";
+import { buildScannedPdf, OCR_FIXTURE_LINES } from "./ocr-fixtures";
 import { extractPdf, chunkPageText, normalizePageText, PdfExtractionError } from "../extract-pdf";
 
 describe("extractPdf — multi-page text extraction", () => {
@@ -59,6 +60,19 @@ describe("extractPdf — multi-page text extraction", () => {
   it("rejects with PdfExtractionError(NO_TEXT_LAYER) for a PDF with no extractable text", async () => {
     await expect(extractPdf(buildTextPdf([""]))).rejects.toBeInstanceOf(PdfExtractionError);
     await expect(extractPdf(buildTextPdf([""]))).rejects.toMatchObject({ category: "NO_TEXT_LAYER" });
+  });
+
+  it("rejects with PdfExtractionError(NO_TEXT_LAYER) for the OCR spike's synthetic scanned-image fixture (proves it genuinely lacks a text layer)", async () => {
+    // Two independently built byte arrays, not one reused across both
+    // extractPdf() calls — see the determinism test above's comment on why
+    // pdfjs-dist's Node build detaches the input buffer per getDocument()
+    // call.
+    await expect(extractPdf(buildScannedPdf([OCR_FIXTURE_LINES]))).rejects.toBeInstanceOf(
+      PdfExtractionError
+    );
+    await expect(extractPdf(buildScannedPdf([OCR_FIXTURE_LINES]))).rejects.toMatchObject({
+      category: "NO_TEXT_LAYER",
+    });
   });
 
   it("rejects with PdfExtractionError(PARSE_FAILED) for a malformed/corrupt PDF, without crashing", async () => {
