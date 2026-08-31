@@ -18,6 +18,7 @@ const {
   mockFrom,
   mockCreateWorkerAdminClient,
   mockExtractPdf,
+  mockExtractPdfWithOcr,
 } = vi.hoisted(() => ({
   mockFindUnique: vi.fn(),
   mockUpsert: vi.fn(),
@@ -25,6 +26,7 @@ const {
   mockFrom: vi.fn(),
   mockCreateWorkerAdminClient: vi.fn(),
   mockExtractPdf: vi.fn(),
+  mockExtractPdfWithOcr: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -48,8 +50,25 @@ vi.mock("@/lib/documents/extract-pdf", async () => {
   };
 });
 
+// extractPdfWithOcr is mocked the same way extractPdf is above — real OCR
+// (tesseract.js) runs are already exercised thoroughly against a real
+// synthetic scanned-PDF fixture in extract-pdf-ocr.test.ts; this file's
+// concern is ensureArtifactExtraction()'s own orchestration/caching logic,
+// which is independent of OCR's actual recognition behavior.
+vi.mock("@/lib/documents/extract-pdf-ocr", async () => {
+  const actual = await vi.importActual<typeof import("../extract-pdf-ocr")>("../extract-pdf-ocr");
+  return {
+    ...actual,
+    extractPdfWithOcr: mockExtractPdfWithOcr,
+  };
+});
+
 const { ensureArtifactExtraction } = await import("../ensure-artifact-extraction");
 const { PDF_PARSER_NAME, PDF_PARSER_VERSION, PdfExtractionError } = await import("../extract-pdf");
+const { OCR_ENGINE_NAME, OCR_PARSER_VERSION, OcrExtractionError } = await import("../extract-pdf-ocr");
+
+const OCR_FALLBACK_PARSER_NAME = `${PDF_PARSER_NAME}+${OCR_ENGINE_NAME}`;
+const OCR_FALLBACK_PARSER_VERSION = `${PDF_PARSER_VERSION}+${OCR_PARSER_VERSION}`;
 
 const ARTIFACT_PDF = {
   id: "artifact-1",
@@ -64,6 +83,9 @@ const ARTIFACT_NON_PDF = {
 };
 
 const FAKE_EXTRACTED = { pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "hello" }] }] };
+const FAKE_OCR_EXTRACTED = {
+  pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "ocr recovered text" }] }],
+};
 
 beforeEach(() => {
   mockFindUnique.mockReset();
@@ -72,6 +94,7 @@ beforeEach(() => {
   mockFrom.mockReset();
   mockCreateWorkerAdminClient.mockReset();
   mockExtractPdf.mockReset();
+  mockExtractPdfWithOcr.mockReset();
 
   mockFrom.mockReturnValue({ download: mockDownload });
   mockCreateWorkerAdminClient.mockReturnValue({ storage: { from: mockFrom } });
@@ -84,10 +107,11 @@ beforeEach(() => {
     ...args.create,
   }));
   mockExtractPdf.mockResolvedValue(FAKE_EXTRACTED);
+  mockExtractPdfWithOcr.mockResolvedValue(FAKE_OCR_EXTRACTED);
 });
 
 describe("ensureArtifactExtraction — no existing row", () => {
-  it("downloads and extracts a PDF artifact, persisting SUCCEEDED", async () => {
+  it("downloads and extracts a PDF artifact, persisting SUCCEEDED with extractionMethod TEXT_LAYER, and never invokes OCR", async () => {
     mockFindUnique.mockResolvedValue(null);
 
     await ensureArtifactExtraction(ARTIFACT_PDF);
@@ -96,6 +120,7 @@ describe("ensureArtifactExtraction — no existing row", () => {
     expect(mockFrom).toHaveBeenCalledWith("artifacts");
     expect(mockDownload).toHaveBeenCalledWith(ARTIFACT_PDF.storagePath);
     expect(mockExtractPdf).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
     expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { artifactId: ARTIFACT_PDF.id },
@@ -104,6 +129,7 @@ describe("ensureArtifactExtraction — no existing row", () => {
           status: "SUCCEEDED",
           parserName: PDF_PARSER_NAME,
           parserVersion: PDF_PARSER_VERSION,
+          extractionMethod: "TEXT_LAYER",
           pages: FAKE_EXTRACTED.pages,
           unavailableReason: null,
         }),
@@ -130,22 +156,42 @@ describe("ensureArtifactExtraction — no existing row", () => {
     );
   });
 
-  it("persists UNAVAILABLE with only the extraction error's bounded category — never a raw message", async () => {
+  it("persists UNAVAILABLE with only the extraction error's bounded category — never a raw message — for a non-OCR-eligible category", async () => {
     mockFindUnique.mockResolvedValue(null);
-    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("PARSE_FAILED"));
 
     await ensureArtifactExtraction(ARTIFACT_PDF);
 
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
     expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
           status: "UNAVAILABLE",
-          unavailableReason: "NO_TEXT_LAYER",
+          unavailableReason: "PARSE_FAILED",
         }),
       })
     );
     const persistedCreate = mockUpsert.mock.calls[0][0].create;
     expect(JSON.stringify(persistedCreate)).not.toMatch(/PDF extraction unavailable/);
+    expect(JSON.stringify(persistedCreate)).not.toMatch(/OCR extraction unavailable/);
+  });
+
+  it("does not invoke OCR for ENCRYPTED_OR_PASSWORD_PROTECTED", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("ENCRYPTED_OR_PASSWORD_PROTECTED"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "ENCRYPTED_OR_PASSWORD_PROTECTED",
+          extractionMethod: null,
+        }),
+      })
+    );
   });
 
   it("propagates an unexpected (non-PdfExtractionError) failure without persisting anything", async () => {
@@ -155,6 +201,146 @@ describe("ensureArtifactExtraction — no existing row", () => {
     await expect(ensureArtifactExtraction(ARTIFACT_PDF)).rejects.toThrow();
 
     expect(mockExtractPdf).not.toHaveBeenCalled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("ensureArtifactExtraction — OCR fallback on NO_TEXT_LAYER", () => {
+  it("falls back to OCR on the same downloaded bytes (no second download), persisting SUCCEEDED/OCR", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdf).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdfWithOcr).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { artifactId: ARTIFACT_PDF.id },
+        create: expect.objectContaining({
+          status: "SUCCEEDED",
+          parserName: OCR_ENGINE_NAME,
+          parserVersion: OCR_PARSER_VERSION,
+          extractionMethod: "OCR",
+          pages: FAKE_OCR_EXTRACTED.pages,
+          unavailableReason: null,
+        }),
+      })
+    );
+  });
+
+  it("a second call reuses the cached OCR-succeeded row and does not re-run OCR", async () => {
+    const ocrRow = {
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "SUCCEEDED",
+      parserName: OCR_ENGINE_NAME,
+      parserVersion: OCR_PARSER_VERSION,
+      extractionMethod: "OCR",
+      pages: FAKE_OCR_EXTRACTED.pages,
+      unavailableReason: null,
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(ocrRow);
+
+    const result = await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(result).toBe(ocrRow);
+    expect(mockDownload).not.toHaveBeenCalled();
+    expect(mockExtractPdf).not.toHaveBeenCalled();
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+
+  it("persists UNAVAILABLE/NO_TEXT_LAYER when OCR runs but recovers no usable text, and does not re-attempt OCR on a later call", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+    mockExtractPdfWithOcr.mockRejectedValue(new OcrExtractionError("NO_TEXT_RECOVERED"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdfWithOcr).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "NO_TEXT_LAYER",
+          extractionMethod: null,
+          parserName: OCR_FALLBACK_PARSER_NAME,
+          parserVersion: OCR_FALLBACK_PARSER_VERSION,
+        }),
+      })
+    );
+    const persistedCreate = mockUpsert.mock.calls[0][0].create;
+    expect(JSON.stringify(persistedCreate)).not.toMatch(/OCR extraction unavailable/);
+
+    // Second call for the same artifact: the row persisted above now has a
+    // current combined identity, so it is reused without re-attempting OCR.
+    mockFindUnique.mockResolvedValue({
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "UNAVAILABLE",
+      parserName: OCR_FALLBACK_PARSER_NAME,
+      parserVersion: OCR_FALLBACK_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "NO_TEXT_LAYER",
+      extractedAt: new Date(),
+    });
+    mockExtractPdfWithOcr.mockClear();
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+  });
+
+  it("persists UNAVAILABLE/OCR_FAILED (not raw error) when the OCR pipeline itself fails, and terminates cleanly on a later call rather than retrying", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+    mockExtractPdfWithOcr.mockRejectedValue(new OcrExtractionError("OCR_ENGINE_FAILED"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "OCR_FAILED",
+          extractionMethod: null,
+          parserName: OCR_FALLBACK_PARSER_NAME,
+          parserVersion: OCR_FALLBACK_PARSER_VERSION,
+        }),
+      })
+    );
+    const persistedCreate = mockUpsert.mock.calls[0][0].create;
+    expect(JSON.stringify(persistedCreate)).not.toMatch(/OCR extraction unavailable/);
+
+    mockFindUnique.mockResolvedValue({
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "UNAVAILABLE",
+      parserName: OCR_FALLBACK_PARSER_NAME,
+      parserVersion: OCR_FALLBACK_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "OCR_FAILED",
+      extractedAt: new Date(),
+    });
+    mockExtractPdfWithOcr.mockClear();
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+  });
+
+  it("propagates a non-OcrExtractionError OCR failure without persisting anything", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+    mockExtractPdfWithOcr.mockRejectedValue(new Error("unexpected"));
+
+    await expect(ensureArtifactExtraction(ARTIFACT_PDF)).rejects.toThrow("unexpected");
+
     expect(mockUpsert).not.toHaveBeenCalled();
   });
 });
@@ -258,6 +444,71 @@ describe("ensureArtifactExtraction — existing row, stale parser version", () =
           status: "UNAVAILABLE",
           unavailableReason: "UNSUPPORTED_MIME_TYPE",
           parserVersion: PDF_PARSER_VERSION,
+        }),
+      })
+    );
+  });
+
+  it("re-runs native extraction AND OCR when a cached OCR-succeeded row's OCR parserVersion is stale", async () => {
+    const existing = {
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "SUCCEEDED",
+      parserName: OCR_ENGINE_NAME,
+      parserVersion: "old-ocr-version",
+      extractionMethod: "OCR",
+      pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "old ocr text" }] }],
+      unavailableReason: null,
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(existing);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdf).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdfWithOcr).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { artifactId: ARTIFACT_PDF.id },
+        update: expect.objectContaining({
+          status: "SUCCEEDED",
+          parserName: OCR_ENGINE_NAME,
+          parserVersion: OCR_PARSER_VERSION,
+          extractionMethod: "OCR",
+          pages: FAKE_OCR_EXTRACTED.pages,
+        }),
+      })
+    );
+  });
+
+  it("re-triggers the OCR fallback when a cached fallback-failure row's combined identity is stale", async () => {
+    const existing = {
+      id: "row-1",
+      artifactId: ARTIFACT_PDF.id,
+      status: "UNAVAILABLE",
+      parserName: OCR_FALLBACK_PARSER_NAME,
+      parserVersion: "pdfjs-dist+old-ocr-version",
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "NO_TEXT_LAYER",
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(existing);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractPdf).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdfWithOcr).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({
+          status: "SUCCEEDED",
+          parserName: OCR_ENGINE_NAME,
+          parserVersion: OCR_PARSER_VERSION,
+          extractionMethod: "OCR",
         }),
       })
     );

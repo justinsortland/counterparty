@@ -1,10 +1,9 @@
-// Standalone OCR extraction spike (compatibility spike — see approved
-// ticket). NOT wired into ensure-artifact-extraction.ts, the worker, or any
-// production path in this commit. Pure module: takes PDF bytes in, returns
-// structured pages out. No Prisma, no Supabase, no Artifact/ReviewJob types,
-// no Anthropic. Never logs anything, including OCR'd text — mirrors
-// extract-pdf.ts's logging/error-shape conventions so this module can be
-// wired in later with a consistent contract.
+// OCR extraction fallback, invoked by ensure-artifact-extraction.ts when
+// native text-layer extraction (extract-pdf.ts) reports NO_TEXT_LAYER. Pure
+// module: takes PDF bytes in, returns structured pages out. No Prisma, no
+// Supabase, no Artifact/ReviewJob types, no Anthropic. Never logs anything,
+// including OCR'd text — mirrors extract-pdf.ts's logging/error-shape
+// conventions for a consistent contract.
 //
 // No "server-only" import, for the same reason as extract-pdf.ts: this must
 // stay loadable from the plain `tsx`-executed worker process.
@@ -22,14 +21,23 @@ import {
 
 // ---------------------------------------------------------------------------
 // Engine identity — mirrors PDF_PARSER_NAME/PDF_PARSER_VERSION's shape in
-// extract-pdf.ts, for when this is later persisted as an
-// ArtifactExtraction.parserName/parserVersion pair. Not read/written by any
-// production code in this commit.
+// extract-pdf.ts, persisted as ArtifactExtraction.parserName/parserVersion
+// by ensure-artifact-extraction.ts for OCR-produced rows. The name and
+// version are compound (rasterizer + OCR engine) because this module uses
+// BOTH pdfjs-dist (rasterization, via getDocument/page.render below) and
+// tesseract.js (recognition) — either one changing in a way that would
+// materially change previously-persisted output should invalidate cached
+// OCR rows via the same parserName/parserVersion equality check
+// ensure-artifact-extraction.ts already uses for text-layer extraction.
+// Bump OCR_ALGORITHM_VERSION whenever chunking/threshold/render-scale/page-
+// cap logic below changes materially; keep PDFJS_DIST_VERSION and
+// TESSERACT_JS_VERSION in sync with the installed dependency versions.
 // ---------------------------------------------------------------------------
-export const OCR_ENGINE_NAME = "tesseract.js";
+export const OCR_ENGINE_NAME = "pdfjs-dist+tesseract.js";
+const PDFJS_DIST_VERSION = "5.4.624";
 const TESSERACT_JS_VERSION = "7.0.0";
-const OCR_ALGORITHM_VERSION = 1;
-export const OCR_PARSER_VERSION = `${TESSERACT_JS_VERSION}+ocr${OCR_ALGORITHM_VERSION}`;
+const OCR_ALGORITHM_VERSION = 2;
+export const OCR_PARSER_VERSION = `${PDFJS_DIST_VERSION}+${TESSERACT_JS_VERSION}+ocr${OCR_ALGORITHM_VERSION}`;
 
 // Fixed pdfjs-dist viewport scale (output pixels per PDF point, i.e.
 // multiples of the PDF's native 72 DPI) applied to every page before OCR.
@@ -39,13 +47,40 @@ export const OCR_PARSER_VERSION = `${TESSERACT_JS_VERSION}+ocr${OCR_ALGORITHM_VE
 // no adaptive per-document resolution.
 const RENDER_SCALE = 2;
 
+// Resource bound: the single-concurrency review worker (lib/jobs/review-
+// worker.ts) awaits one processReviewJob() call — and therefore one
+// ensureArtifactExtraction() call — to completion before claiming the next
+// job, so an unbounded OCR run on a very large scanned PDF (e.g. 200+ pages)
+// could tie up the worker for an unreasonable duration. Commit 1 measured
+// roughly 1-2s/page OCR runtime in a Linux container; at a conservative 2s/
+// page, 150 pages is ~5 minutes worst case — comfortably inside the 45-
+// minute stale-RUNNING-job recovery threshold (lib/jobs/review-jobs.ts) and
+// a generous bound for realistic scanned permit-set page counts, while still
+// bounding the worst case. Only the first MAX_OCR_PAGES pages are OCR'd;
+// pages beyond the cap are simply not processed (not silently faked as
+// empty/blank pages — they are absent from the result entirely). A simple
+// constant, not a scaling/queueing subsystem.
+const MAX_OCR_PAGES = 150;
+
+// Mirrors extract-pdf.ts's NO_TEXT_LAYER_CHAR_THRESHOLD rationale: small
+// enough that no realistic text-bearing page would fall under it, large
+// enough to absorb rare stray/noise characters tesseract.js may recognize
+// from an otherwise blank or non-text scanned page.
+const OCR_NO_TEXT_CHAR_THRESHOLD = 10;
+
 // Bounded, non-content failure categories — mirrors PdfExtractionError's
 // shape in extract-pdf.ts. Never carries the triggering exception, its
 // message, or any document/OCR content.
+//
+// NO_TEXT_RECOVERED is distinct from the other three: it means OCR ran to
+// completion without error but the recognized text across all (capped)
+// pages was negligible — mirrors extract-pdf.ts's own NO_TEXT_LAYER
+// threshold check, not a process failure.
 export type OcrExtractionFailureCategory =
   | "PARSE_FAILED"
   | "RASTERIZATION_FAILED"
-  | "OCR_ENGINE_FAILED";
+  | "OCR_ENGINE_FAILED"
+  | "NO_TEXT_RECOVERED";
 
 export class OcrExtractionError extends Error {
   readonly category: OcrExtractionFailureCategory;
@@ -78,14 +113,16 @@ function englishLangPath(): string {
 type LoadedPdfDocument = Awaited<ReturnType<typeof getDocument>["promise"]>;
 type OcrWorker = Awaited<ReturnType<typeof Tesseract.createWorker>>;
 
-// Parses PDF bytes, rasterizes each page with pdfjs-dist + @napi-rs/canvas,
-// and OCRs the resulting bitmap with a local, English-only tesseract.js
-// worker (OEM.LSTM_ONLY — see Tesseract.OEM). Output shape matches
-// extract-pdf.ts's ExtractedPdf/ExtractedPage/ExtractedChunk exactly, reusing
-// its exported normalizePageText()/chunkPageText() rather than reimplementing
-// chunking. Never throws a raw pdfjs-dist/tesseract.js exception — every
-// failure path maps to an OcrExtractionError carrying only a bounded
-// category. Never logs anything, including recognized text.
+// Parses PDF bytes, rasterizes up to MAX_OCR_PAGES pages with pdfjs-dist +
+// @napi-rs/canvas, and OCRs each resulting bitmap with a local, English-only
+// tesseract.js worker (OEM.LSTM_ONLY — see Tesseract.OEM). Output shape
+// matches extract-pdf.ts's ExtractedPdf/ExtractedPage/ExtractedChunk exactly,
+// reusing its exported normalizePageText()/chunkPageText() rather than
+// reimplementing chunking. Throws OcrExtractionError("NO_TEXT_RECOVERED") if
+// the total recognized text across all processed pages is negligible.
+// Never throws a raw pdfjs-dist/tesseract.js exception — every failure path
+// maps to an OcrExtractionError carrying only a bounded category. Never logs
+// anything, including recognized text.
 export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf> {
   let doc: LoadedPdfDocument | undefined;
   let worker: OcrWorker | undefined;
@@ -112,8 +149,9 @@ export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf
     }
 
     const pages: ExtractedPage[] = [];
+    const pageCount = Math.min(doc.numPages, MAX_OCR_PAGES);
 
-    for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
       let png: Buffer;
       try {
         const page = await doc.getPage(pageNumber);
@@ -139,6 +177,14 @@ export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf
       }
 
       pages.push({ pageNumber, chunks: chunkPageText(normalizePageText(text)) });
+    }
+
+    const totalChars = pages.reduce(
+      (sum, page) => sum + page.chunks.reduce((pageSum, chunk) => pageSum + chunk.text.length, 0),
+      0
+    );
+    if (totalChars <= OCR_NO_TEXT_CHAR_THRESHOLD) {
+      throw new OcrExtractionError("NO_TEXT_RECOVERED");
     }
 
     return { pages };

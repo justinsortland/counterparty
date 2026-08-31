@@ -72,11 +72,27 @@ enum ArtifactExtractionStatus {
 
 // Bounded, non-content failure categories only — never a raw parser message.
 // See lib/documents/extract-pdf.ts for how each is determined.
+//
+// NO_TEXT_LAYER is also reused for "OCR ran (as a fallback from a native
+// NO_TEXT_LAYER result) but recovered no usable text" — the end-user-facing
+// meaning ("no usable text could be extracted from this document") is the
+// same regardless of which method attempted it. OCR_FAILED is a distinct,
+// separately-added category for when the OCR pipeline itself broke
+// (rasterization or engine failure) rather than completing and finding
+// nothing — see lib/documents/ensure-artifact-extraction.ts.
 enum ArtifactExtractionUnavailableReason {
   UNSUPPORTED_MIME_TYPE
   ENCRYPTED_OR_PASSWORD_PROTECTED
   NO_TEXT_LAYER
   PARSE_FAILED
+  OCR_FAILED
+}
+
+// The extraction method that PRODUCED a given SUCCEEDED ArtifactExtraction
+// row. See ArtifactExtraction.extractionMethod for nullability rationale.
+enum ExtractionMethod {
+  TEXT_LAYER
+  OCR
 }
 
 // ---------------------------------------------------------------------------
@@ -234,6 +250,16 @@ model ArtifactExtraction {
   status            ArtifactExtractionStatus
   parserName        String
   parserVersion     String
+  // The method that produced a SUCCEEDED extraction — present only when
+  // status = SUCCEEDED (mirrors `pages` below's existing SUCCEEDED-only
+  // convention). Null for UNAVAILABLE rows, including historical ones: no
+  // method actually succeeded in producing extracted content for those, so
+  // there is no honest value to record here. This is deliberately NOT "the
+  // last method attempted" (parserName/parserVersion already track attempted
+  // -parser identity for every row, including failures — see
+  // lib/documents/ensure-artifact-extraction.ts); this field answers a
+  // narrower question.
+  extractionMethod  ExtractionMethod?
   // Present only when status = SUCCEEDED — page-aware chunked text, shape
   // documented on ExtractedPdf in lib/documents/extract-pdf.ts. Never a
   // single raw document string.
