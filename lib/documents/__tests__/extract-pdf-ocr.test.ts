@@ -1,7 +1,29 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { buildScannedPdf, OCR_FIXTURE_LINES } from "./ocr-fixtures";
-import { extractPdfWithOcr } from "../extract-pdf-ocr";
 import { extractPdf } from "../extract-pdf";
+
+// A controllable hook used ONLY by the "unexpected failure inside the OCR
+// pipeline" test below (see that test for why). Defaults to a no-op
+// passthrough to the real implementation, so every other test in this file
+// exercises the real, unmocked normalizePageText().
+const { unexpectedPipelineFailure } = vi.hoisted(() => ({
+  unexpectedPipelineFailure: { armed: false },
+}));
+
+vi.mock("../extract-pdf", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../extract-pdf")>();
+  return {
+    ...actual,
+    normalizePageText: (raw: string) => {
+      if (unexpectedPipelineFailure.armed) {
+        throw new Error("simulated unexpected OCR-pipeline failure");
+      }
+      return actual.normalizePageText(raw);
+    },
+  };
+});
+
+const { extractPdfWithOcr } = await import("../extract-pdf-ocr");
 
 // OCR engine output can vary slightly across tesseract.js/platform versions,
 // so assertions intentionally avoid exact whole-page string equality —
@@ -97,6 +119,22 @@ describe("extractPdfWithOcr — bounded failure categories", () => {
       );
     }
   });
+
+  it("maps an unexpected/unclassified failure elsewhere in the OCR pipeline (after getDocument() already succeeded) to OCR_ENGINE_FAILED, not PARSE_FAILED", async () => {
+    const { OcrExtractionError } = await import("../extract-pdf-ocr");
+    const bytes = buildScannedPdf([OCR_FIXTURE_LINES]);
+
+    unexpectedPipelineFailure.armed = true;
+    try {
+      await extractPdfWithOcr(bytes);
+      expect.unreachable("extractPdfWithOcr should have thrown");
+    } catch (error) {
+      expect(error).toBeInstanceOf(OcrExtractionError);
+      expect((error as InstanceType<typeof OcrExtractionError>).category).toBe("OCR_ENGINE_FAILED");
+    } finally {
+      unexpectedPipelineFailure.armed = false;
+    }
+  }, 30000);
 });
 
 // Sanity check only — not a real precision/timing benchmark. Confirms the

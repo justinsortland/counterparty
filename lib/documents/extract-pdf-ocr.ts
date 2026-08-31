@@ -211,7 +211,19 @@ export async function extractPdfWithOcr(bytes: Uint8Array): Promise<ExtractedPdf
     if (error instanceof OcrExtractionError) {
       throw error;
     }
-    throw new OcrExtractionError("PARSE_FAILED");
+    // Reachable only for a genuinely unexpected/unclassified failure that
+    // escaped every narrower try/catch above (each of which already maps
+    // its own failure to a specific OcrExtractionError category, including
+    // getDocument() itself — the only place a structurally-broken PDF can
+    // legitimately produce PARSE_FAILED). By the time execution reaches
+    // here, native extraction already established NO_TEXT_LAYER and this
+    // module's own getDocument() call already succeeded, so the PDF itself
+    // parsed fine — PARSE_FAILED would misleadingly suggest otherwise.
+    // OCR_ENGINE_FAILED (mapped to the OCR_FAILED unavailable-reason by
+    // ensure-artifact-extraction.ts) honestly represents "something broke
+    // inside the OCR pipeline" without guessing at a false level of
+    // precision.
+    throw new OcrExtractionError("OCR_ENGINE_FAILED");
   } finally {
     await worker?.terminate().catch(() => {});
     await doc?.destroy().catch(() => {});

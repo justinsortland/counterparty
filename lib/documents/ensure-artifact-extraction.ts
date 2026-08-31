@@ -242,6 +242,17 @@ async function downloadArtifactBytes(storagePath: string): Promise<Uint8Array> {
 // native extraction never invokes OCR at all — no import-time or call-time
 // OCR cost for ordinary text-layer PDFs.
 //
+// Byte-ownership note: pdfjs-dist's getDocument() detaches/transfers its
+// input ArrayBuffer as a side effect of parsing — a real pdfjs-dist
+// constraint, not something this module works around by copying eagerly.
+// Each real getDocument() call below must therefore receive its own,
+// never-before-parsed buffer. `bytes` (the original downloaded buffer) is
+// reserved untouched for the possible OCR fallback below; extractPdf() is
+// given a fresh in-memory copy (`bytes.slice()`) instead, since it always
+// runs first and would otherwise detach the only buffer OCR needs. No second
+// Storage download — this is a pure in-memory copy of already-downloaded
+// bytes.
+//
 // Only PDF-content-extraction failures (extract-pdf.ts's PdfExtractionError,
 // and — solely within the NO_TEXT_LAYER fallback above — extract-pdf-ocr.ts's
 // OcrExtractionError) are handled internally and persisted as UNAVAILABLE.
@@ -275,7 +286,11 @@ export async function ensureArtifactExtraction(
   const bytes = await downloadArtifactBytes(artifact.storagePath);
 
   try {
-    const extracted = await extractPdf(bytes);
+    // A copy, not `bytes` itself — see the byte-ownership note above.
+    // extractPdf() (via pdfjs-dist's getDocument()) detaches this buffer as
+    // a side effect, so `bytes` itself must stay untouched for the OCR
+    // fallback below.
+    const extracted = await extractPdf(bytes.slice());
     return persistSucceeded(artifact.id, extracted, "TEXT_LAYER", PDF_PARSER_NAME, PDF_PARSER_VERSION);
   } catch (error) {
     if (!(error instanceof PdfExtractionError)) {
@@ -287,6 +302,9 @@ export async function ensureArtifactExtraction(
     }
 
     try {
+      // The original, still-untouched `bytes` — never previously passed to
+      // pdfjs-dist's getDocument(), since extractPdf() above was given a
+      // copy instead. See the byte-ownership note above.
       const ocrExtracted = await extractPdfWithOcr(bytes);
       return persistSucceeded(artifact.id, ocrExtracted, "OCR", OCR_ENGINE_NAME, OCR_PARSER_VERSION);
     } catch (ocrError) {
