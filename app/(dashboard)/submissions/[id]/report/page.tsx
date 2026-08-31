@@ -10,6 +10,7 @@ import { computeCoverage } from "@/lib/ai/document-coverage";
 import type { ArtifactForCoverage } from "@/lib/ai/document-coverage";
 import type { PermitType, ProjectType, ReviewVerdict, IssueSeverity } from "@prisma/client";
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
+import { parseEvidenceItems, formatEvidenceForDisplay } from "@/lib/reviews/format-evidence";
 import { PrintButton } from "./_components/print-button";
 
 // ---------------------------------------------------------------------------
@@ -81,6 +82,37 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
   );
 }
 
+// Print-friendly disclosure of an issue's resolved evidence (see
+// lib/reviews/format-evidence.ts). Unlike the main submission detail page's
+// interactive <details>-based IssueEvidence, this is always visible with no
+// expansion required — a browser's print output can't include the result of
+// a click a reader never made. Renders nothing at all when there's no
+// evidence, matching the detail page's null-handling — historical
+// pre-migration rows default to an empty array, so this is also how those
+// render on the report: no "Evidence" heading, no empty-state message.
+function ReportIssueEvidence({ evidence }: { evidence: unknown }) {
+  const items = formatEvidenceForDisplay(parseEvidenceItems(evidence));
+  if (items.length === 0) return null;
+
+  return (
+    <div className="mt-1.5">
+      <p className="text-xs font-medium text-zinc-400">Evidence</p>
+      <ul className="mt-0.5 space-y-1 pl-3">
+        {items.map((item, i) => (
+          <li key={i} className="text-xs text-zinc-500">
+            {item.text}
+            {item.excerpt && (
+              <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-500">
+                {item.excerpt}
+              </blockquote>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function formatDate(date: Date): string {
   return new Intl.DateTimeFormat("en-US", {
     month: "long",
@@ -130,6 +162,7 @@ const getReportData = cache(async (id: string) => {
               category: true,
               description: true,
               codeReference: true,
+              evidence: true,
             },
           },
         },
@@ -282,6 +315,7 @@ export default async function ReportPage({
                         </div>
                         <p className="text-sm text-zinc-600">{issue.description}</p>
                         <IssueCodeReference codeReference={issue.codeReference} />
+                        <ReportIssueEvidence evidence={issue.evidence} />
                       </div>
                     ))}
                   </div>
