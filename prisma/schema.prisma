@@ -219,6 +219,16 @@ model Review {
   reviewProfileId      String?
   reviewProfileVersion String?
 
+  // Jurisdiction rule-pack provenance — the checked-in rule pack (lib/rules/
+  // ...) applicable to this review's jurisdiction/profile at execution time,
+  // if any. Additive/nullable, mirroring reviewProfileId/reviewProfileVersion
+  // above: null for reviews created before this field existed (no backfill,
+  // no inference) and for any review where no pack was applicable. Not yet
+  // populated anywhere — this is schema-only foundation; wiring is a later
+  // commit.
+  rulePackId      String?
+  rulePackVersion String?
+
   // Full structured output from the model, verbatim
   rawPayload Json
 
