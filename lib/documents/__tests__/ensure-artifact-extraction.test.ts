@@ -19,6 +19,7 @@ const {
   mockCreateWorkerAdminClient,
   mockExtractPdf,
   mockExtractPdfWithOcr,
+  mockExtractDocx,
 } = vi.hoisted(() => ({
   mockFindUnique: vi.fn(),
   mockUpsert: vi.fn(),
@@ -27,6 +28,7 @@ const {
   mockCreateWorkerAdminClient: vi.fn(),
   mockExtractPdf: vi.fn(),
   mockExtractPdfWithOcr: vi.fn(),
+  mockExtractDocx: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -63,9 +65,26 @@ vi.mock("@/lib/documents/extract-pdf-ocr", async () => {
   };
 });
 
+// extractDocx is mocked the same way — real mammoth parsing against real
+// synthetic fixtures is exercised thoroughly in extract-docx.test.ts; this
+// file's concern is ensureArtifactExtraction()'s own orchestration/caching
+// logic, independent of mammoth's actual parsing behavior. Also lets tests
+// assert extractDocx is NEVER invoked for PDF artifacts, and extractPdf/
+// extractPdfWithOcr are NEVER invoked for DOCX artifacts.
+vi.mock("@/lib/documents/extract-docx", async () => {
+  const actual = await vi.importActual<typeof import("../extract-docx")>("../extract-docx");
+  return {
+    ...actual,
+    extractDocx: mockExtractDocx,
+  };
+});
+
 const { ensureArtifactExtraction } = await import("../ensure-artifact-extraction");
 const { PDF_PARSER_NAME, PDF_PARSER_VERSION, PdfExtractionError } = await import("../extract-pdf");
 const { OCR_ENGINE_NAME, OCR_PARSER_VERSION, OcrExtractionError } = await import("../extract-pdf-ocr");
+const { DOCX_PARSER_NAME, DOCX_PARSER_VERSION, DocxExtractionError, MAX_DOCX_SIZE_BYTES } = await import(
+  "../extract-docx"
+);
 
 const OCR_FALLBACK_PARSER_NAME = `${PDF_PARSER_NAME}+${OCR_ENGINE_NAME}`;
 const OCR_FALLBACK_PARSER_VERSION = `${PDF_PARSER_VERSION}+${OCR_PARSER_VERSION}`;
@@ -74,17 +93,29 @@ const ARTIFACT_PDF = {
   id: "artifact-1",
   mimeType: "application/pdf",
   storagePath: "ws-1/sub-1/uuid-plans.pdf",
+  sizeBytes: 50_000,
 };
 
 const ARTIFACT_NON_PDF = {
   id: "artifact-2",
   mimeType: "text/plain",
   storagePath: "ws-1/sub-1/uuid-notes.txt",
+  sizeBytes: 1_000,
+};
+
+const ARTIFACT_DOCX = {
+  id: "artifact-3",
+  mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  storagePath: "ws-1/sub-1/uuid-narrative.docx",
+  sizeBytes: 50_000,
 };
 
 const FAKE_EXTRACTED = { pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "hello" }] }] };
 const FAKE_OCR_EXTRACTED = {
   pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "ocr recovered text" }] }],
+};
+const FAKE_DOCX_EXTRACTED = {
+  pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "docx recovered text" }] }],
 };
 
 beforeEach(() => {
@@ -95,6 +126,7 @@ beforeEach(() => {
   mockCreateWorkerAdminClient.mockReset();
   mockExtractPdf.mockReset();
   mockExtractPdfWithOcr.mockReset();
+  mockExtractDocx.mockReset();
 
   mockFrom.mockReturnValue({ download: mockDownload });
   mockCreateWorkerAdminClient.mockReturnValue({ storage: { from: mockFrom } });
@@ -108,6 +140,7 @@ beforeEach(() => {
   }));
   mockExtractPdf.mockResolvedValue(FAKE_EXTRACTED);
   mockExtractPdfWithOcr.mockResolvedValue(FAKE_OCR_EXTRACTED);
+  mockExtractDocx.mockResolvedValue(FAKE_DOCX_EXTRACTED);
 });
 
 describe("ensureArtifactExtraction — no existing row", () => {
@@ -121,6 +154,7 @@ describe("ensureArtifactExtraction — no existing row", () => {
     expect(mockDownload).toHaveBeenCalledWith(ARTIFACT_PDF.storagePath);
     expect(mockExtractPdf).toHaveBeenCalledTimes(1);
     expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+    expect(mockExtractDocx).not.toHaveBeenCalled();
     expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { artifactId: ARTIFACT_PDF.id },
@@ -137,7 +171,7 @@ describe("ensureArtifactExtraction — no existing row", () => {
     );
   });
 
-  it("persists UNAVAILABLE/UNSUPPORTED_MIME_TYPE for a non-PDF artifact WITHOUT downloading or parsing", async () => {
+  it("persists UNAVAILABLE/UNSUPPORTED_MIME_TYPE for a non-PDF, non-DOCX artifact WITHOUT downloading or parsing", async () => {
     mockFindUnique.mockResolvedValue(null);
 
     await ensureArtifactExtraction(ARTIFACT_NON_PDF);
@@ -145,6 +179,7 @@ describe("ensureArtifactExtraction — no existing row", () => {
     expect(mockCreateWorkerAdminClient).not.toHaveBeenCalled();
     expect(mockDownload).not.toHaveBeenCalled();
     expect(mockExtractPdf).not.toHaveBeenCalled();
+    expect(mockExtractDocx).not.toHaveBeenCalled();
     expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { artifactId: ARTIFACT_NON_PDF.id },
@@ -613,5 +648,242 @@ describe("ensureArtifactExtraction — existing row, stale parser version", () =
         }),
       })
     );
+  });
+});
+
+describe("ensureArtifactExtraction — DOCX, no existing row", () => {
+  it("downloads and extracts a DOCX artifact, persisting SUCCEEDED with extractionMethod DOCX_TEXT, and never invokes PDF/OCR parsing", async () => {
+    mockFindUnique.mockResolvedValue(null);
+
+    await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(mockCreateWorkerAdminClient).toHaveBeenCalledTimes(1);
+    expect(mockFrom).toHaveBeenCalledWith("artifacts");
+    expect(mockDownload).toHaveBeenCalledWith(ARTIFACT_DOCX.storagePath);
+    expect(mockExtractDocx).toHaveBeenCalledTimes(1);
+    expect(mockExtractPdf).not.toHaveBeenCalled();
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { artifactId: ARTIFACT_DOCX.id },
+        create: expect.objectContaining({
+          artifactId: ARTIFACT_DOCX.id,
+          status: "SUCCEEDED",
+          parserName: DOCX_PARSER_NAME,
+          parserVersion: DOCX_PARSER_VERSION,
+          extractionMethod: "DOCX_TEXT",
+          pages: FAKE_DOCX_EXTRACTED.pages,
+          unavailableReason: null,
+        }),
+      })
+    );
+  });
+
+  it("persists UNAVAILABLE/PARSE_FAILED (never a raw message) for a malformed DOCX, without crashing", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractDocx.mockRejectedValue(new DocxExtractionError("PARSE_FAILED"));
+
+    await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "PARSE_FAILED",
+          parserName: DOCX_PARSER_NAME,
+          parserVersion: DOCX_PARSER_VERSION,
+          extractionMethod: null,
+        }),
+      })
+    );
+    const persistedCreate = mockUpsert.mock.calls[0][0].create;
+    expect(JSON.stringify(persistedCreate)).not.toMatch(/DOCX extraction unavailable/);
+  });
+
+  it("persists UNAVAILABLE/NO_EXTRACTABLE_TEXT for an essentially-blank DOCX, and does not re-attempt parsing on a later call", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractDocx.mockRejectedValue(new DocxExtractionError("NO_EXTRACTABLE_TEXT"));
+
+    await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(mockExtractDocx).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "NO_EXTRACTABLE_TEXT",
+          parserName: DOCX_PARSER_NAME,
+          parserVersion: DOCX_PARSER_VERSION,
+        }),
+      })
+    );
+
+    // Second call: the row persisted above now has a current DOCX identity,
+    // so it is reused without re-invoking extractDocx.
+    mockFindUnique.mockResolvedValue({
+      id: "row-1",
+      artifactId: ARTIFACT_DOCX.id,
+      status: "UNAVAILABLE",
+      parserName: DOCX_PARSER_NAME,
+      parserVersion: DOCX_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "NO_EXTRACTABLE_TEXT",
+      extractedAt: new Date(),
+    });
+    mockExtractDocx.mockClear();
+
+    await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+    expect(mockDownload).toHaveBeenCalledTimes(1); // only from the first call
+  });
+
+  it("rejects an oversized DOCX as UNAVAILABLE/FILE_TOO_LARGE WITHOUT downloading or invoking the parser, and does not re-attempt on a later call", async () => {
+    const oversized = { ...ARTIFACT_DOCX, sizeBytes: MAX_DOCX_SIZE_BYTES + 1 };
+    mockFindUnique.mockResolvedValue(null);
+
+    await ensureArtifactExtraction(oversized);
+
+    expect(mockDownload).not.toHaveBeenCalled();
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "UNAVAILABLE",
+          unavailableReason: "FILE_TOO_LARGE",
+          parserName: DOCX_PARSER_NAME,
+          parserVersion: DOCX_PARSER_VERSION,
+        }),
+      })
+    );
+    const persistedCreate = mockUpsert.mock.calls[0][0].create;
+    expect(persistedCreate.status).not.toBe("SUCCEEDED");
+
+    mockFindUnique.mockResolvedValue({
+      id: "row-1",
+      artifactId: oversized.id,
+      status: "UNAVAILABLE",
+      parserName: DOCX_PARSER_NAME,
+      parserVersion: DOCX_PARSER_VERSION,
+      extractionMethod: null,
+      pages: null,
+      unavailableReason: "FILE_TOO_LARGE",
+      extractedAt: new Date(),
+    });
+
+    await ensureArtifactExtraction(oversized);
+
+    expect(mockDownload).not.toHaveBeenCalled();
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+  });
+
+  it("a DOCX artifact exactly at the size limit is still eligible for normal processing", async () => {
+    const atLimit = { ...ARTIFACT_DOCX, sizeBytes: MAX_DOCX_SIZE_BYTES };
+    mockFindUnique.mockResolvedValue(null);
+
+    await ensureArtifactExtraction(atLimit);
+
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(mockExtractDocx).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ status: "SUCCEEDED" }),
+      })
+    );
+  });
+
+  it("propagates an unexpected (non-DocxExtractionError) failure without persisting anything", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockDownload.mockResolvedValue({ data: null, error: { message: "not found" } });
+
+    await expect(ensureArtifactExtraction(ARTIFACT_DOCX)).rejects.toThrow();
+
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("ensureArtifactExtraction — DOCX cache reuse and version invalidation", () => {
+  it("reuses an existing SUCCEEDED DOCX row without downloading or parsing again", async () => {
+    const existing = {
+      id: "row-1",
+      artifactId: ARTIFACT_DOCX.id,
+      status: "SUCCEEDED",
+      parserName: DOCX_PARSER_NAME,
+      parserVersion: DOCX_PARSER_VERSION,
+      extractionMethod: "DOCX_TEXT",
+      pages: FAKE_DOCX_EXTRACTED.pages,
+      unavailableReason: null,
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(existing);
+
+    const result = await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(result).toBe(existing);
+    expect(mockCreateWorkerAdminClient).not.toHaveBeenCalled();
+    expect(mockDownload).not.toHaveBeenCalled();
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+
+  it("re-downloads and re-extracts a DOCX artifact when a cached row's parserVersion is stale", async () => {
+    const existing = {
+      id: "row-1",
+      artifactId: ARTIFACT_DOCX.id,
+      status: "SUCCEEDED",
+      parserName: DOCX_PARSER_NAME,
+      parserVersion: "0.0.0-old+docx0",
+      extractionMethod: "DOCX_TEXT",
+      pages: [{ pageNumber: 1, chunks: [{ index: 0, text: "old" }] }],
+      unavailableReason: null,
+      extractedAt: new Date(),
+    };
+    mockFindUnique.mockResolvedValue(existing);
+
+    await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    expect(mockExtractDocx).toHaveBeenCalledTimes(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { artifactId: ARTIFACT_DOCX.id },
+        update: expect.objectContaining({
+          status: "SUCCEEDED",
+          parserName: DOCX_PARSER_NAME,
+          parserVersion: DOCX_PARSER_VERSION,
+          pages: FAKE_DOCX_EXTRACTED.pages,
+        }),
+      })
+    );
+  });
+});
+
+describe("ensureArtifactExtraction — DOCX/PDF cross-invocation isolation", () => {
+  it("never invokes extractDocx for a PDF artifact", async () => {
+    mockFindUnique.mockResolvedValue(null);
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+  });
+
+  it("never invokes extractDocx for a PDF artifact even on the NO_TEXT_LAYER/OCR-fallback path", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockExtractPdf.mockRejectedValue(new PdfExtractionError("NO_TEXT_LAYER"));
+
+    await ensureArtifactExtraction(ARTIFACT_PDF);
+
+    expect(mockExtractDocx).not.toHaveBeenCalled();
+  });
+
+  it("never invokes extractPdf or extractPdfWithOcr for a DOCX artifact", async () => {
+    mockFindUnique.mockResolvedValue(null);
+
+    await ensureArtifactExtraction(ARTIFACT_DOCX);
+
+    expect(mockExtractPdf).not.toHaveBeenCalled();
+    expect(mockExtractPdfWithOcr).not.toHaveBeenCalled();
   });
 });

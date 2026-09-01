@@ -58,6 +58,16 @@ vi.mock("@/lib/documents/extract-pdf-ocr", async () => {
   return { ...actual };
 });
 
+// Same reason as the two mocks above — this file only exercises the PDF/OCR
+// path, but ensure-artifact-extraction.ts also imports "@/lib/documents/
+// extract-docx", so this specifier must resolve under Vitest too. Real
+// module, no override; DOCX parsing is never invoked by anything this file
+// tests.
+vi.mock("@/lib/documents/extract-docx", async () => {
+  const actual = await vi.importActual<typeof import("../extract-docx")>("../extract-docx");
+  return { ...actual };
+});
+
 const { ensureArtifactExtraction } = await import("../ensure-artifact-extraction");
 const { OCR_ENGINE_NAME, OCR_PARSER_VERSION } = await import("../extract-pdf-ocr");
 
@@ -67,6 +77,7 @@ const ARTIFACT_PDF = {
   id: "artifact-real-ocr-1",
   mimeType: "application/pdf",
   storagePath: "ws-1/sub-1/uuid-scanned.pdf",
+  sizeBytes: 50_000,
 };
 
 function normalize(text: string): string {

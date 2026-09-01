@@ -21,6 +21,14 @@ import {
   OcrExtractionError,
   type OcrExtractionFailureCategory,
 } from "@/lib/documents/extract-pdf-ocr";
+import {
+  extractDocx,
+  DOCX_PARSER_NAME,
+  DOCX_PARSER_VERSION,
+  DocxExtractionError,
+  MAX_DOCX_SIZE_BYTES,
+  type DocxExtractionFailureCategory,
+} from "@/lib/documents/extract-docx";
 
 // Must match lib/actions/artifact.ts's BUCKET constant (the bucket artifacts
 // are uploaded into). Duplicated rather than imported: lib/actions/
@@ -30,14 +38,17 @@ import {
 // see lib/supabase/admin-worker.ts for the same constraint.
 const BUCKET = "artifacts";
 
-// The only MIME type this phase attempts content extraction for. Matches
+// The two MIME types this phase attempts content extraction for. Both match
 // what lib/actions/artifact.ts's uploadArtifact() actually stores in
 // Artifact.mimeType (`file.type || "application/octet-stream"`, no upload-
-// time validation) — so any other stored value, including the
+// time validation, and the browser-supplied `file.type` reliably reports the
+// modern DOCX MIME type for `.docx` uploads — no filename-extension
+// fallback is used here) — so any other stored value, including the
 // "application/octet-stream" fallback, is treated as unsupported here.
 const PDF_MIME_TYPE = "application/pdf";
+const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-export type ArtifactForExtraction = Pick<Artifact, "id" | "mimeType" | "storagePath">;
+export type ArtifactForExtraction = Pick<Artifact, "id" | "mimeType" | "storagePath" | "sizeBytes">;
 
 // A row produced entirely by native text-layer extraction (success or a
 // non-OCR-eligible failure — UNSUPPORTED_MIME_TYPE, ENCRYPTED_OR_PASSWORD_
@@ -64,10 +75,19 @@ const OCR_FALLBACK_IDENTITY = {
   parserVersion: `${PDF_PARSER_VERSION}+${OCR_PARSER_VERSION}`,
 };
 
+// A DOCX row (SUCCEEDED, or any of DOCX's own UNAVAILABLE reasons — see
+// mapDocxFailureToUnavailableReason and the FILE_TOO_LARGE precheck below)
+// uses this identity. Unlike PDF, DOCX extraction in this commit has no
+// fallback chain (no OCR-equivalent second attempt), so a single identity —
+// mirroring TEXT_LAYER_IDENTITY's role for PDF's own non-OCR-eligible
+// outcomes — covers every DOCX outcome. Only DOCX_PARSER_VERSION changing
+// should invalidate a cached DOCX row.
+const DOCX_IDENTITY = { parserName: DOCX_PARSER_NAME, parserVersion: DOCX_PARSER_VERSION };
+
 // A row's stored (parserName, parserVersion) pair is "current" if it matches
-// ANY of the three valid current identities above — which one is relevant
+// ANY of the four valid current identities above — which one is relevant
 // depends on which path produced the row, but a straight membership check
-// against all three is sufficient and keeps this a single staleness-check
+// against all four is sufficient and keeps this a single staleness-check
 // mechanism (no per-method branching) shared by every row type.
 //
 // One deliberate exception: a NO_TEXT_LAYER row stored under the plain
@@ -90,7 +110,12 @@ const OCR_FALLBACK_IDENTITY = {
 function isCurrentParserVersion(
   row: Pick<ArtifactExtraction, "parserName" | "parserVersion" | "status" | "unavailableReason">
 ): boolean {
-  const matchesKnownIdentity = [TEXT_LAYER_IDENTITY, OCR_IDENTITY, OCR_FALLBACK_IDENTITY].some(
+  const matchesKnownIdentity = [
+    TEXT_LAYER_IDENTITY,
+    OCR_IDENTITY,
+    OCR_FALLBACK_IDENTITY,
+    DOCX_IDENTITY,
+  ].some(
     (identity) => row.parserName === identity.parserName && row.parserVersion === identity.parserVersion
   );
   if (!matchesKnownIdentity) {
@@ -199,6 +224,53 @@ function mapOcrFailureToUnavailableReason(
   }
 }
 
+// Maps a DocxExtractionError category (extract-docx.ts) onto the existing
+// ArtifactExtractionUnavailableReason enum. Both existing values are reused
+// as-is (no new enum values needed for these two categories — see extract-
+// docx.ts's own DocxExtractionFailureCategory doc comment for why
+// PARSE_FAILED is an honest fit for a malformed DOCX and why
+// NO_EXTRACTABLE_TEXT, not NO_TEXT_LAYER, is used for an empty one).
+function mapDocxFailureToUnavailableReason(
+  category: DocxExtractionFailureCategory
+): ArtifactExtractionUnavailableReason {
+  switch (category) {
+    case "PARSE_FAILED":
+      return "PARSE_FAILED";
+    case "NO_EXTRACTABLE_TEXT":
+      return "NO_EXTRACTABLE_TEXT";
+  }
+}
+
+// Handles a DOCX artifact end-to-end: a FILE_TOO_LARGE precheck against the
+// already-known Artifact.sizeBytes (no download at all for an oversized
+// file — see extract-docx.ts's MAX_DOCX_SIZE_BYTES doc comment), then
+// download + parse + persist. Mirrors the PDF path's shape but has no OCR-
+// style fallback chain: a DocxExtractionError of either category is
+// persisted as UNAVAILABLE directly, never retried on the same call, and
+// never left as a partial/truncated SUCCEEDED result.
+async function ensureDocxExtraction(artifact: ArtifactForExtraction): Promise<ArtifactExtraction> {
+  if (artifact.sizeBytes > MAX_DOCX_SIZE_BYTES) {
+    return persistUnavailable(artifact.id, "FILE_TOO_LARGE", DOCX_PARSER_NAME, DOCX_PARSER_VERSION);
+  }
+
+  const bytes = await downloadArtifactBytes(artifact.storagePath);
+
+  try {
+    const extracted = await extractDocx(bytes);
+    return persistSucceeded(artifact.id, extracted, "DOCX_TEXT", DOCX_PARSER_NAME, DOCX_PARSER_VERSION);
+  } catch (error) {
+    if (!(error instanceof DocxExtractionError)) {
+      throw error;
+    }
+    return persistUnavailable(
+      artifact.id,
+      mapDocxFailureToUnavailableReason(error.category),
+      DOCX_PARSER_NAME,
+      DOCX_PARSER_VERSION
+    );
+  }
+}
+
 // Downloads artifact bytes from Supabase Storage. Throws a bounded, generic
 // Error on failure — deliberately never includes the raw Supabase error
 // message, storagePath, or filename (see security requirements in the
@@ -216,12 +288,15 @@ async function downloadArtifactBytes(storagePath: string): Promise<Uint8Array> {
 
 // Ensures a cached ArtifactExtraction row exists for `artifact`, extracting
 // content only when necessary:
-//   - No existing row: for a PDF artifact, download + extract now. For a
-//     non-PDF artifact, persist UNSUPPORTED_MIME_TYPE WITHOUT downloading or
-//     parsing (cheap short-circuit).
+//   - No existing row: for a PDF artifact, download + extract now (see the
+//     OCR fallback note below). For a DOCX artifact, see
+//     ensureDocxExtraction() — a FILE_TOO_LARGE precheck against
+//     Artifact.sizeBytes, then download + extract. For any other artifact,
+//     persist UNSUPPORTED_MIME_TYPE WITHOUT downloading or parsing (cheap
+//     short-circuit).
 //   - Existing row whose parserName/parserVersion already match a CURRENT
-//     identity (see isCurrentParserVersion — text-layer-only, OCR-only, or
-//     OCR-fallback, regardless of whether the row is SUCCEEDED or
+//     identity (see isCurrentParserVersion — text-layer-only, OCR-only,
+//     OCR-fallback, or DOCX, regardless of whether the row is SUCCEEDED or
 //     UNAVAILABLE): reused as-is, no download/parse/OCR. The one exception
 //     is a NO_TEXT_LAYER row stored under the plain text-layer-only
 //     identity — see isCurrentParserVersion's own comment — which is always
@@ -255,11 +330,12 @@ async function downloadArtifactBytes(storagePath: string): Promise<Uint8Array> {
 //
 // Only PDF-content-extraction failures (extract-pdf.ts's PdfExtractionError,
 // and — solely within the NO_TEXT_LAYER fallback above — extract-pdf-ocr.ts's
-// OcrExtractionError) are handled internally and persisted as UNAVAILABLE.
-// Any other unexpected error (e.g. a storage download failure, a DB error)
-// propagates — callers (see lib/jobs/process-review-job.ts) are responsible
-// for catching that per-artifact so one bad artifact never fails the whole
-// ReviewJob.
+// OcrExtractionError) and DOCX-content-extraction failures (extract-docx.ts's
+// DocxExtractionError, handled inside ensureDocxExtraction() above) are
+// handled internally and persisted as UNAVAILABLE. Any other unexpected
+// error (e.g. a storage download failure, a DB error) propagates — callers
+// (see lib/jobs/process-review-job.ts) are responsible for catching that
+// per-artifact so one bad artifact never fails the whole ReviewJob.
 //
 // Never logs anything — no extracted/OCR'd text, no raw errors, no storage
 // paths.
@@ -272,6 +348,10 @@ export async function ensureArtifactExtraction(
 
   if (existing && isCurrentParserVersion(existing)) {
     return existing;
+  }
+
+  if (artifact.mimeType === DOCX_MIME_TYPE) {
+    return ensureDocxExtraction(artifact);
   }
 
   if (artifact.mimeType !== PDF_MIME_TYPE) {
