@@ -211,7 +211,7 @@ Click "New Submission" from the dashboard or submissions list. Select a template
 
 - Counterparty is a permit review workflow prototype and is not connected to any real permitting authority or filing system.
 - AI review findings and code citations are intended as review assistance. They should be verified against the applicable code before use in a real permit submission. Code references are best-effort and should be verified against current local requirements before use in a real submission.
-- Document uploads attach file metadata to the submission and provide document labels to the AI reviewer. PDF uploads get their text layer extracted and cached, falling back to OCR (capped at 150 pages) when no text layer is present, and the reviewer can cite short excerpts of that text as evidence; a non-PDF upload, or a scanned PDF above the OCR page limit, contributes metadata only.
+- Document uploads attach file metadata to the submission and provide document labels to the AI reviewer. PDF uploads get their text layer extracted and cached, falling back to OCR (capped at 150 pages) when no text layer is present; DOCX uploads get their text extracted and cached locally (capped at a 10 MB compressed upload size). The reviewer can cite short excerpts of that text as evidence — shown as page-numbered excerpts for PDFs and as numbered excerpts (no page numbers) for DOCX. Other file types, or a scanned PDF above the OCR page limit, contribute metadata only.
 - Jurisdiction rules and local code requirements are not backed by a maintained municipal code database. The AI reasons from training knowledge about the stated jurisdiction.
 - The app is scoped to a single user per workspace in its current form. Multi-user and team workspace features are planned for a future version.
 
@@ -219,7 +219,7 @@ Click "New Submission" from the dashboard or submissions list. Select a template
 
 Selected improvements planned for future versions:
 
-- Photo/image content understanding and non-PDF document-content understanding (text-layer and scanned-PDF OCR extraction already exist)
+- Photo/image content understanding, and content understanding for other non-PDF, non-DOCX document formats (TXT, CSV, XLSX, legacy `.doc`) — text-layer and scanned-PDF OCR extraction, and DOCX extraction, already exist
 - Jurisdiction database with pre-loaded local requirements by city and county
 - Code book references linked to actual published code sections
 - Multi-user workspace access for permit expediters and small teams
