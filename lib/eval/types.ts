@@ -53,10 +53,15 @@ export type ExpectedMissingDoc = {
 //
 // For a single expected issue, records which evidence IDs (EvidenceItem['id']
 // — lib/ai/reviewer.ts, e.g. "scope:scopeOfWork", "doc:electrical-single-
-// line-diagram", "excerpt:<artifactId>:p<pageNumber>:c<chunkIndex>") count as
-// required vs. acceptable support. This is purely additive alongside the
-// existing verdict/missing-doc expected-label structure above — it does not
-// change either.
+// line-diagram", "excerpt:<artifactId>:p<pageNumber>:c<chunkIndex>" for a
+// page-addressable PDF/OCR excerpt, or "excerpt:<artifactId>:c<chunkIndex>"
+// — no page segment — for a non-page-addressable DOCX excerpt, see
+// buildEvidenceCatalog() in lib/ai/reviewer.ts) count as required vs.
+// acceptable support. Every ID form is treated as an opaque string
+// throughout lib/eval (metrics.ts/runner.ts never parse or assume a `:p`
+// segment), so both forms already work here unchanged. This is purely
+// additive alongside the existing verdict/missing-doc expected-label
+// structure above — it does not change either.
 //
 // Two separate reference sets, not one, because "evidence needed to
 // substantiate this issue" and "evidence that is legitimate extra support but

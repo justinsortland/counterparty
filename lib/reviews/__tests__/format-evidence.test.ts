@@ -115,6 +115,44 @@ describe("formatEvidenceForDisplay", () => {
     expect(formatEvidenceForDisplay(evidence)).toEqual([{ text: "Site plan · Page 1", excerpt: "Same text." }]);
   });
 
+  // ---------------------------------------------------------------------------
+  // DOCUMENT_EXCERPT — DOCX (chunk-only locator) form (Commit 2, "Ground
+  // reviews in DOCX excerpts"). formatEvidenceForDisplay() itself is
+  // unchanged code (it only ever reads `type`/`label`/`value`, never
+  // inspects the id's internal shape) — these are additive tests proving the
+  // existing DOCUMENT_EXCERPT branch already renders a DOCX-shaped item
+  // correctly with zero formatter changes required.
+  // ---------------------------------------------------------------------------
+
+  it("formats a DOCX-sourced DOCUMENT_EXCERPT item with the truthful 'Excerpt N' label, never a page reference", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "excerpt:docxabc:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Project narrative · Excerpt 1",
+        value: "This project adds a rear addition.",
+      },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([
+      { text: "Project narrative · Excerpt 1", excerpt: "This project adds a rear addition." },
+    ]);
+  });
+
+  it("never renders the internal excerpt: id or the placeholder page number for a DOCX-sourced item", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "excerpt:docxabc:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Project narrative · Excerpt 1",
+        value: "This project adds a rear addition.",
+      },
+    ];
+    const [result] = formatEvidenceForDisplay(evidence);
+    expect(result.text).not.toContain("excerpt:");
+    expect(result.text).not.toContain("Page 1");
+    expect(JSON.stringify(result)).not.toContain("docxabc");
+  });
+
   it("REGRESSION: the three original evidence types render identically to before DOCUMENT_EXCERPT support — no `excerpt` field present", () => {
     const evidence: EvidenceItem[] = [
       { id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: "New ADU" },

@@ -393,6 +393,43 @@ describe("persistReviewResult — evidence persistence", () => {
     );
   });
 
+  it("persists a DOCX-sourced (chunk-only-id) DOCUMENT_EXCERPT resolved evidence item through the exact same unchanged code path as PDF (Commit 2 regression — no DOCX special-casing needed)", async () => {
+    const DOCX_EVIDENCE = {
+      id: "excerpt:docxabc:c0",
+      type: "DOCUMENT_EXCERPT" as const,
+      label: "Project narrative · Excerpt 1",
+      value: "This project adds a rear addition.",
+    };
+
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MINOR",
+            category: "Scope",
+            description: "Narrative describes a rear addition not reflected elsewhere.",
+            codeReference: null,
+            evidenceRefs: ["excerpt:docxabc:c0"],
+            evidence: [DOCX_EVIDENCE],
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: { create: [expect.objectContaining({ evidence: [DOCX_EVIDENCE] })] },
+        }),
+      })
+    );
+  });
+
   it("persistReviewResultAndCompleteJob (worker path) persists evidence identically to persistReviewResult, via the same shared core", async () => {
     await persistReviewResultAndCompleteJob(
       {

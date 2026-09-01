@@ -304,8 +304,8 @@ function prompt(): string {
 // ---------------------------------------------------------------------------
 
 describe("PROMPT_VERSION", () => {
-  it("is v7r-evidence-docs (v7r-evidence + document-excerpt grounding)", () => {
-    expect(PROMPT_VERSION).toBe("v7r-evidence-docs");
+  it("is v7r-evidence-docx (v7r-evidence-docs + DOCX chunk-locator grounding)", () => {
+    expect(PROMPT_VERSION).toBe("v7r-evidence-docx");
   });
 });
 
@@ -493,20 +493,20 @@ describe("buildSystemPrompt — existing sections are unchanged", () => {
     expect(text).not.toContain('"reviewChecks"');
   });
 
-  it("does not delete or duplicate sections — output length is in the expected range for the actual v7r-evidence-docs prompt", () => {
+  it("does not delete or duplicate sections — output length is in the expected range for the actual v7r-evidence-docx prompt", () => {
     const text = prompt();
-    // Measured actual buildSystemPrompt(...) output for this profile is 6256
-    // chars after Commit 2's DOCUMENT_EXCERPT grounding bullets were added to
-    // the "Evidence grounding" section; bound set around that with slack.
+    // Measured actual buildSystemPrompt(...) output for this profile after
+    // Commit 2 (DOCX)'s "Evidence grounding" wording update; bound set
+    // around that with slack.
     expect(text.length).toBeGreaterThan(5700);
-    expect(text.length).toBeLessThan(6800);
+    expect(text.length).toBeLessThan(7000);
   });
 });
 
 describe("buildSystemPrompt — DOCUMENT_EXCERPT grounding guidance (Commit 2)", () => {
-  it("instructs the model to cite DOCUMENT_EXCERPT ids for findings depending on actual document content", () => {
+  it("instructs the model to cite DOCUMENT_EXCERPT ids for findings depending on actual document content, and distinguishes page-addressable from non-page-addressable document types", () => {
     expect(prompt()).toContain(
-      "DOCUMENT_EXCERPT catalog items contain text Counterparty extracted directly from an uploaded document. When a finding depends on what an uploaded document actually contains, cite the relevant DOCUMENT_EXCERPT id(s) — do not infer a document's contents from an ARTIFACT item alone (a filename or label describes what a document is, not what it says)."
+      "DOCUMENT_EXCERPT catalog items contain text Counterparty extracted directly from an uploaded document — from a PDF or from another supported document type. A PDF excerpt's id/label may include a real page number; other document types (e.g. DOCX) have no true page numbers and are identified by excerpt/chunk locators instead — never invent a page number for a document type that does not have one. When a finding depends on what an uploaded document actually contains, cite the relevant DOCUMENT_EXCERPT id(s) — do not infer a document's contents from an ARTIFACT item alone (a filename or label describes what a document is, not what it says)."
     );
   });
 
@@ -1139,6 +1139,306 @@ describe("buildEvidenceCatalog — DOCUMENT_EXCERPT character budget", () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// DOCUMENT_EXCERPT evidence for DOCX artifacts — Commit 2 (Ground reviews in
+// DOCX excerpts). Same DOCUMENT_EXCERPT type, chunk-only locator (no `:p`
+// segment) instead of the PDF page-locator form.
+// ---------------------------------------------------------------------------
+
+const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+describe("buildEvidenceCatalog — DOCX DOCUMENT_EXCERPT construction", () => {
+  function baseInput(overrides: Partial<ReviewInput> = {}): ReviewInput {
+    return {
+      title: "New single-family home",
+      address: "123 Main St",
+      jurisdiction: "Example County",
+      permitType: "BUILDING",
+      projectType: "NEW_CONSTRUCTION",
+      scopeOfWork: "Construct a new single-family residence.",
+      reviewContext: null,
+      artifacts: [],
+      profile: {
+        id: "building-new-construction",
+        displayName: "New Construction Building Permit",
+        reviewerGuidance: "Verify full plan set completeness.",
+        requiredDocuments: [],
+        focusAreas: ["Plan completeness"],
+      },
+      ...overrides,
+    };
+  }
+
+  it("builds a chunk-only id (no :p segment) and an 'Excerpt N' (1-based) label for a DOCX artifact", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          artifactId: "docxabc",
+          // pageNumber is the internal storage placeholder (always 1 for
+          // DOCX — see extract-docx.ts's DOCX_PLACEHOLDER_PAGE_NUMBER) and
+          // must never be read as real provenance here.
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "This project adds a rear addition." }] }],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    const excerpts = catalog.filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpts).toEqual([
+      {
+        id: "excerpt:docxabc:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Project narrative · Excerpt 1",
+        value: "This project adds a rear addition.",
+      },
+    ]);
+  });
+
+  it("the DOCX id contains no ':p' page-locator segment", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          artifactId: "docxabc",
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "Text." }] }],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    const excerpt = catalog.find((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpt?.id).not.toMatch(/:p\d/);
+  });
+
+  it("the DOCX label never contains 'Page 1' or any page reference, even though the internal placeholder pageNumber is 1", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          artifactId: "docxabc",
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "Text." }] }],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    const excerpt = catalog.find((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpt?.label).not.toContain("Page");
+  });
+
+  it("numbers multiple DOCX chunks 1-based, in ascending chunk-index order", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          artifactId: "docxabc",
+          extractedPages: [
+            {
+              pageNumber: 1,
+              chunks: [
+                { index: 1, text: "Second chunk." },
+                { index: 0, text: "First chunk." },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    const excerpts = catalog.filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpts.map((i) => ({ id: i.id, label: i.label }))).toEqual([
+      { id: "excerpt:docxabc:c0", label: "Project narrative · Excerpt 1" },
+      { id: "excerpt:docxabc:c1", label: "Project narrative · Excerpt 2" },
+    ]);
+  });
+
+  it("falls back to fileName for the label when documentLabel is null", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "unlabeled.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: null,
+          artifactId: "docxabc",
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "Text." }] }],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    const excerpt = catalog.find((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpt?.label).toBe("unlabeled.docx · Excerpt 1");
+  });
+
+  it("value exactly matches the persisted extracted chunk text, byte-for-byte", () => {
+    const chunkText = "  Exact whitespace  and punctuation preserved!  ";
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "notes.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Notes",
+          artifactId: "docxabc",
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: chunkText }] }],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    const excerpt = catalog.find((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpt?.value).toBe(chunkText);
+  });
+
+  it("produces zero DOCUMENT_EXCERPT items for a DOCX artifact with extractedPages but no artifactId", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "Text." }] }],
+        },
+      ],
+    });
+    const catalog = buildEvidenceCatalog(input);
+    expect(catalog.filter((i) => i.type === "DOCUMENT_EXCERPT")).toEqual([]);
+  });
+
+  it("produces a structurally identical DOCX excerpt catalog across repeated calls on the same input", () => {
+    const input = baseInput({
+      artifacts: [
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          artifactId: "docxabc",
+          extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "A." }, { index: 1, text: "B." }] }],
+        },
+      ],
+    });
+    const first = buildEvidenceCatalog(input).filter((i) => i.type === "DOCUMENT_EXCERPT");
+    const second = buildEvidenceCatalog(input).filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(first).toEqual(second);
+  });
+});
+
+describe("buildEvidenceCatalog — mixed PDF + DOCX submission", () => {
+  function mixedInput(): ReviewInput {
+    return {
+      title: "New single-family home",
+      address: "123 Main St",
+      jurisdiction: "Example County",
+      permitType: "BUILDING",
+      projectType: "NEW_CONSTRUCTION",
+      scopeOfWork: "Construct a new single-family residence.",
+      reviewContext: null,
+      profile: {
+        id: "building-new-construction",
+        displayName: "New Construction Building Permit",
+        reviewerGuidance: "Verify full plan set completeness.",
+        requiredDocuments: [],
+        focusAreas: ["Plan completeness"],
+      },
+      artifacts: [
+        {
+          fileName: "site-plan.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 250_000,
+          documentLabel: "Site Plan",
+          artifactId: "pdf-1",
+          extractedPages: [
+            { pageNumber: 1, chunks: [{ index: 0, text: "Site plan page 1 text." }] },
+            { pageNumber: 2, chunks: [{ index: 0, text: "Site plan page 2 text." }] },
+          ],
+        },
+        {
+          fileName: "cover-letter.docx",
+          mimeType: DOCX_MIME_TYPE,
+          sizeBytes: 5000,
+          documentLabel: "Project narrative",
+          artifactId: "docx-1",
+          extractedPages: [
+            {
+              pageNumber: 1,
+              chunks: [
+                { index: 0, text: "Narrative chunk zero." },
+                { index: 1, text: "Narrative chunk one." },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  it("PDF ids remain page-based and DOCX ids remain chunk-only within one catalog, both present for the same call", () => {
+    const catalog = buildEvidenceCatalog(mixedInput());
+    const excerptIds = catalog.filter((i) => i.type === "DOCUMENT_EXCERPT").map((i) => i.id);
+    expect(excerptIds).toEqual([
+      "excerpt:pdf-1:p1:c0",
+      "excerpt:pdf-1:p2:c0",
+      "excerpt:docx-1:c0",
+      "excerpt:docx-1:c1",
+    ]);
+  });
+
+  it("labels are correct per artifact type (PDF gets Page N, DOCX gets Excerpt N)", () => {
+    const catalog = buildEvidenceCatalog(mixedInput());
+    const excerpts = catalog.filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpts.map((i) => i.label)).toEqual([
+      "Site Plan · Page 1",
+      "Site Plan · Page 2",
+      "Project narrative · Excerpt 1",
+      "Project narrative · Excerpt 2",
+    ]);
+  });
+
+  it("no ID collisions between the PDF and DOCX excerpts — every id in the catalog is unique", () => {
+    const catalog = buildEvidenceCatalog(mixedInput());
+    const ids = catalog.map((i) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("ordering (artifact order, then page/chunk within an artifact) is deterministic across repeated calls", () => {
+    const first = buildEvidenceCatalog(mixedInput()).filter((i) => i.type === "DOCUMENT_EXCERPT");
+    const second = buildEvidenceCatalog(mixedInput()).filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(first).toEqual(second);
+  });
+
+  it("the global 12,000-char budget is shared across PDF and DOCX excerpts competing for the same call — PDF (input order first) fills the budget, DOCX after it is excluded", () => {
+    const input = mixedInput();
+    input.artifacts[0].extractedPages = [{ pageNumber: 1, chunks: [{ index: 0, text: "x".repeat(12_000) }] }];
+    const catalog = buildEvidenceCatalog(input);
+    const excerpts = catalog.filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpts).toHaveLength(1);
+    expect(excerpts[0].id).toBe("excerpt:pdf-1:p1:c0");
+  });
+
+  it("the global budget applies to DOCX exactly like PDF — no preferential treatment either direction", () => {
+    const input = mixedInput();
+    // DOCX artifact ordered FIRST this time — proves the budget consumes in
+    // artifact order regardless of source type, not "PDF always wins".
+    input.artifacts = [input.artifacts[1], input.artifacts[0]];
+    input.artifacts[0].extractedPages = [{ pageNumber: 1, chunks: [{ index: 0, text: "y".repeat(12_000) }] }];
+    const catalog = buildEvidenceCatalog(input);
+    const excerpts = catalog.filter((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpts).toHaveLength(1);
+    expect(excerpts[0].id).toBe("excerpt:docx-1:c0");
+  });
+});
+
 describe("validateAndNormalize — evidenceRefs grounding contract", () => {
   const CATALOG_IDS = new Set<string>(["scope:scopeOfWork", "scope:title", "artifact:artifact-cuid-1"]);
 
@@ -1299,6 +1599,79 @@ describe("validateAndNormalize — DOCUMENT_EXCERPT refs go through the SAME gro
   });
 });
 
+describe("validateAndNormalize — DOCX (chunk-only) DOCUMENT_EXCERPT refs go through the SAME grounding contract", () => {
+  const CATALOG_WITH_DOCX_EXCERPT = new Set<string>(["scope:scopeOfWork", "excerpt:docxabc:c0"]);
+
+  function rawWithIssue(issueOverrides: Record<string, unknown>) {
+    return {
+      verdict: "LIKELY_APPROVE",
+      summary: "Looks fine.",
+      missingDocs: [],
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Scope",
+          description: "Narrative appears incomplete.",
+          codeReference: null,
+          ...issueOverrides,
+        },
+      ],
+    };
+  }
+
+  it("accepts a real DOCX chunk-only id present in the catalog", () => {
+    const result = validateAndNormalize(
+      rawWithIssue({ evidenceRefs: ["excerpt:docxabc:c0"] }),
+      CATALOG_WITH_DOCX_EXCERPT
+    );
+    expect(result.issues[0].evidenceRefs).toEqual(["excerpt:docxabc:c0"]);
+  });
+
+  it("fails the whole review for a hallucinated/invented DOCX chunk id not in the catalog", () => {
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["excerpt:docxabc:c99"] }),
+        CATALOG_WITH_DOCX_EXCERPT
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("fails the whole review for a well-formed DOCX-shaped id that references a nonexistent chunk index for a real artifact", () => {
+    // c1 looks plausible (docxabc is a real artifact id) but only c0 was
+    // actually included in this call's catalog.
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["excerpt:docxabc:c1"] }),
+        CATALOG_WITH_DOCX_EXCERPT
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("fails the whole review for a DOCX-shaped id referencing the WRONG artifact (cross-artifact hallucination)", () => {
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["excerpt:some-other-artifact:c0"] }),
+        CATALOG_WITH_DOCX_EXCERPT
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("fails the whole review for a malformed DOCX-shaped locator (missing the chunk segment entirely)", () => {
+    expect(() =>
+      validateAndNormalize(rawWithIssue({ evidenceRefs: ["excerpt:docxabc"] }), CATALOG_WITH_DOCX_EXCERPT)
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("a PDF-shaped (:p...) id is never accidentally accepted against a catalog that only has the DOCX chunk-only form for that artifact", () => {
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["excerpt:docxabc:p1:c0"] }),
+        CATALOG_WITH_DOCX_EXCERPT
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+});
+
 describe("runReview — DOCUMENT_EXCERPT resolution and persistence-shape guarantees", () => {
   const INPUT_WITH_EXCERPT: ReviewInput = {
     title: "New single-family home",
@@ -1411,6 +1784,173 @@ describe("runReview — DOCUMENT_EXCERPT resolution and persistence-shape guaran
     );
 
     await expect(runReview(INPUT_WITH_EXCERPT)).rejects.toThrow(/unknown evidence id/);
+  });
+});
+
+describe("runReview — DOCX DOCUMENT_EXCERPT resolution and persistence-shape guarantees", () => {
+  const INPUT_WITH_DOCX_EXCERPT: ReviewInput = {
+    title: "New single-family home",
+    address: "123 Main St",
+    jurisdiction: "Example County",
+    permitType: "BUILDING",
+    projectType: "NEW_CONSTRUCTION",
+    scopeOfWork: "Construct a new single-family residence.",
+    reviewContext: null,
+    artifacts: [
+      {
+        fileName: "cover-letter.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        sizeBytes: 5000,
+        documentLabel: "Project narrative",
+        artifactId: "docxabc",
+        extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "This project adds a rear addition." }] }],
+      },
+    ],
+    profile: {
+      id: "building-new-construction",
+      displayName: "New Construction Building Permit",
+      reviewerGuidance: "Verify full plan set completeness.",
+      requiredDocuments: [],
+      focusAreas: ["Plan completeness"],
+    },
+  };
+
+  it("resolves a DOCX DOCUMENT_EXCERPT evidenceRef to the exact server-built catalog entry (chunk-only id, Excerpt-N label, no page reference)", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Narrative concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MINOR",
+              category: "Scope",
+              description: "Narrative describes a rear addition not reflected elsewhere.",
+              codeReference: null,
+              evidenceRefs: ["excerpt:docxabc:c0"],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(INPUT_WITH_DOCX_EXCERPT);
+
+    expect(result.issues[0].evidence).toEqual([
+      {
+        id: "excerpt:docxabc:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Project narrative · Excerpt 1",
+        value: "This project adds a rear addition.",
+      },
+    ]);
+  });
+
+  it("a hallucinated DOCX DOCUMENT_EXCERPT id fails the whole review the same way as any other hallucinated ref", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Narrative concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MINOR",
+              category: "Scope",
+              description: "Narrative describes a rear addition not reflected elsewhere.",
+              codeReference: null,
+              evidenceRefs: ["excerpt:docxabc:c99"],
+            },
+          ],
+        }),
+      })
+    );
+
+    await expect(runReview(INPUT_WITH_DOCX_EXCERPT)).rejects.toThrow(/unknown evidence id/);
+  });
+});
+
+describe("runReview — OCR-derived PDF excerpts are semantically identical to native PDF for evidence-ID purposes (regression)", () => {
+  // OCR output (extract-pdf-ocr.ts) is persisted in the exact same
+  // ExtractedPage[] shape as native PDF extraction — see ensure-artifact-
+  // extraction.ts's persistSucceeded(), which is shared by both the
+  // TEXT_LAYER and OCR extractionMethod paths. From buildEvidenceCatalog()'s
+  // perspective there is no OCR-specific branch at all: an OCR-sourced
+  // artifact still has mimeType "application/pdf" (OCR only ever runs on a
+  // PDF whose native text-layer extraction failed — see ensure-artifact-
+  // extraction.ts), so it takes the exact same page-addressable path as a
+  // native-text-layer PDF. This test proves that directly, using an
+  // ArtifactMeta shaped exactly like process-review-job.ts would thread
+  // through for a SUCCEEDED OCR row.
+  const INPUT_WITH_OCR_EXCERPT: ReviewInput = {
+    title: "New single-family home",
+    address: "123 Main St",
+    jurisdiction: "Example County",
+    permitType: "BUILDING",
+    projectType: "NEW_CONSTRUCTION",
+    scopeOfWork: "Construct a new single-family residence.",
+    reviewContext: null,
+    artifacts: [
+      {
+        fileName: "scanned-plans.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 900_000,
+        documentLabel: "Scanned Site Plan",
+        artifactId: "ocrabc",
+        extractedPages: [{ pageNumber: 2, chunks: [{ index: 0, text: "OCR-recovered setback text." }] }],
+      },
+    ],
+    profile: {
+      id: "building-new-construction",
+      displayName: "New Construction Building Permit",
+      reviewerGuidance: "Verify full plan set completeness.",
+      requiredDocuments: [],
+      focusAreas: ["Plan completeness"],
+    },
+  };
+
+  it("builds the exact same page-based id/label form for an OCR-sourced PDF artifact as for a native-text-layer PDF", () => {
+    const catalog = buildEvidenceCatalog(INPUT_WITH_OCR_EXCERPT);
+    const excerpt = catalog.find((i) => i.type === "DOCUMENT_EXCERPT");
+    expect(excerpt).toEqual({
+      id: "excerpt:ocrabc:p2:c0",
+      type: "DOCUMENT_EXCERPT",
+      label: "Scanned Site Plan · Page 2",
+      value: "OCR-recovered setback text.",
+    });
+  });
+
+  it("resolves an OCR-sourced DOCUMENT_EXCERPT ref through runReview() with no special-casing", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Setback concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Setback",
+              description: "Setback appears insufficient per the scanned plan.",
+              codeReference: null,
+              evidenceRefs: ["excerpt:ocrabc:p2:c0"],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(INPUT_WITH_OCR_EXCERPT);
+
+    expect(result.issues[0].evidence).toEqual([
+      {
+        id: "excerpt:ocrabc:p2:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Scanned Site Plan · Page 2",
+        value: "OCR-recovered setback text.",
+      },
+    ]);
   });
 });
 

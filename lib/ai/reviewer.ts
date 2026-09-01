@@ -28,7 +28,7 @@ import type { ExtractedPage } from "../documents/extract-pdf";
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";
-export const PROMPT_VERSION = "v7r-evidence-docs";
+export const PROMPT_VERSION = "v7r-evidence-docx";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -62,6 +62,17 @@ export type ArtifactMeta = {
   // excerpt evidence for that artifact. buildEvidenceCatalog() only ever
   // READS this field to build DOCUMENT_EXCERPT evidence — it never
   // extracts, re-derives, or fetches it.
+  //
+  // Commit 2 (DOCX): this same field also carries DOCX-sourced chunks, using
+  // the identical ExtractedPage[] shape extract-docx.ts persists for
+  // storage-compatibility with the PDF path — but for a DOCX artifact, every
+  // page's pageNumber is DOCX_PLACEHOLDER_PAGE_NUMBER (extract-docx.ts), a
+  // fixed internal storage placeholder, NOT a real page number.
+  // buildEvidenceCatalog() distinguishes "this artifact's extractedPages are
+  // page-addressable" from "this artifact's extractedPages are chunk-only
+  // (no real page numbers)" using mimeType above (see DOCX_MIME_TYPE below)
+  // — never by inspecting pageNumber itself — and must never let the
+  // placeholder leak into a DOCUMENT_EXCERPT id or label.
   extractedPages?: ExtractedPage[];
 };
 
@@ -238,6 +249,25 @@ function artifactDisplayLabel(artifact: ArtifactMeta): string {
   return artifact.documentLabel && artifact.documentLabel.trim() ? artifact.documentLabel : artifact.fileName;
 }
 
+// The DOCX MIME type stored on Artifact.mimeType (and threaded through onto
+// ArtifactMeta.mimeType) for a `.docx` upload — see lib/documents/ensure-
+// artifact-extraction.ts's own DOCX_MIME_TYPE constant, which this
+// deliberately duplicates rather than imports. Same rationale as that
+// module's own BUCKET-duplication comment: ensure-artifact-extraction.ts is
+// worker-only code (it pulls in the Supabase admin client and Prisma enum
+// types), and reviewer.ts must stay loadable as plain, DB/Supabase-free
+// logic (see the ExtractedPage type-only-import comment at the top of this
+// file) — reusable by both the worker and the eval harness. This is the
+// "smallest trustworthy signal" for distinguishing a page-addressable
+// artifact (PDF, including OCR — extractPdfWithOcr() persists the same
+// ExtractedPage[] shape with real page numbers) from a chunk-only one
+// (DOCX, which has no real page numbers — see DOCX_PLACEHOLDER_PAGE_NUMBER
+// in extract-docx.ts): mimeType is already present on ArtifactMeta, already
+// reliably set from the real Artifact row by process-review-job.ts, and
+// this commit does not need a new field to carry the same information a
+// second way.
+const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 // ---------------------------------------------------------------------------
 // DOCUMENT_EXCERPT evidence — Phase 2 evidence grounding, Commit 2.
 //
@@ -264,7 +294,13 @@ const DOCUMENT_EXCERPT_CHAR_BUDGET = 12_000;
 // each page's chunks by chunk index ascending. No embeddings, no vector
 // search, no LLM-driven retrieval, no random sampling, no model-selected
 // chunks — purely mechanical, so the same ReviewInput always produces the
-// same excerpt set.
+// same excerpt set. This ordering, and the budget rule below, apply
+// identically to PDF/OCR and DOCX artifacts — there is exactly one walk and
+// one budget, never a per-source-type variant. For a DOCX artifact,
+// extract-docx.ts always produces exactly one page (an internal
+// storage-compatibility placeholder — see DOCX_PLACEHOLDER_PAGE_NUMBER
+// there), so "sort pages, then sort chunks within a page" degenerates to
+// "sort chunks" for DOCX, with no special-casing needed in the walk itself.
 //
 // Budget rule: only ever include WHOLE chunks. Chunks are accumulated in the
 // order above until the next candidate chunk's text would exceed the
@@ -279,6 +315,32 @@ const DOCUMENT_EXCERPT_CHAR_BUDGET = 12_000;
 // contribute excerpts — an artifact with extractedPages but no artifactId
 // (should not occur given how process-review-job.ts threads these through
 // together) is skipped rather than given an ID that omits artifact identity.
+//
+// ID/label format is the ONE thing that genuinely differs by source type,
+// decided per-artifact by `artifact.mimeType === DOCX_MIME_TYPE`:
+//   - PDF/OCR (page-addressable): id `excerpt:<artifactId>:p<pageNumber>:c
+//     <chunkIndex>`, label `<label> · Page <pageNumber>` — BYTE-FOR-BYTE
+//     unchanged from before this commit. `page.pageNumber` here is always a
+//     genuine page number (extract-pdf.ts/extract-pdf-ocr.ts).
+//   - DOCX (chunk-only, no real page numbers): id `excerpt:<artifactId>:c
+//     <chunkIndex>` — no `:p<n>` segment at all — label `<label> · Excerpt
+//     <chunkIndex + 1>` (1-based for display; chunk.index itself stays
+//     0-based internally, matching the PDF chunk-index convention). "Excerpt"
+//     rather than "Section" because extract-docx.ts's chunking (reused from
+//     extract-pdf.ts's chunkPageText()) is a fixed ~800-char text window, not
+//     a heading/structure-aware split — labeling it "Section" would imply
+//     real structural boundaries the parser does not actually recover.
+//     `page.pageNumber` is NEVER read for a DOCX artifact — only `chunk.index`
+//     feeds the id/label — so extract-docx.ts's DOCX_PLACEHOLDER_PAGE_NUMBER
+//     can never leak into a DOCUMENT_EXCERPT id or label as if it were a real
+//     page number.
+// The two forms are unambiguous by construction: a real Artifact.id is a
+// Prisma cuid (lib/db.ts's default id generator), which is restricted to
+// `[0-9a-z]` and contains no `:` — so `:p` can only ever appear in an ID as
+// the deliberate page-locator segment this function itself writes, never as
+// part of an artifactId. A parser can therefore always tell the two forms
+// apart by checking for a `:p<digits>:c<digits>` vs. a bare `:c<digits>`
+// suffix after the artifact id segment.
 function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
   const items: EvidenceItem[] = [];
   let budgetRemaining = DOCUMENT_EXCERPT_CHAR_BUDGET;
@@ -289,6 +351,7 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
     }
 
     const label = artifactDisplayLabel(artifact);
+    const isDocx = artifact.mimeType === DOCX_MIME_TYPE;
     const sortedPages = [...artifact.extractedPages].sort((a, b) => a.pageNumber - b.pageNumber);
 
     for (const page of sortedPages) {
@@ -304,12 +367,21 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
           return items;
         }
 
-        items.push({
-          id: `excerpt:${artifact.artifactId}:p${page.pageNumber}:c${chunk.index}`,
-          type: "DOCUMENT_EXCERPT",
-          label: `${label} · Page ${page.pageNumber}`,
-          value: chunk.text,
-        });
+        items.push(
+          isDocx
+            ? {
+                id: `excerpt:${artifact.artifactId}:c${chunk.index}`,
+                type: "DOCUMENT_EXCERPT",
+                label: `${label} · Excerpt ${chunk.index + 1}`,
+                value: chunk.text,
+              }
+            : {
+                id: `excerpt:${artifact.artifactId}:p${page.pageNumber}:c${chunk.index}`,
+                type: "DOCUMENT_EXCERPT",
+                label: `${label} · Page ${page.pageNumber}`,
+                value: chunk.text,
+              }
+        );
         budgetRemaining -= chunk.text.length;
       }
     }
@@ -463,7 +535,7 @@ Evidence grounding (applies to every issue):
 - Only use IDs that appear in that catalog. Never invent, guess, or reuse an ID that is not listed there — including a page number, an excerpt, or any other evidence ID that merely looks plausible.
 - Do not raise an issue that cannot be supported by at least one evidence catalog item.
 - evidenceRefs are citations supporting the issue, not free-form reasoning text.
-- DOCUMENT_EXCERPT catalog items contain text Counterparty extracted directly from an uploaded document. When a finding depends on what an uploaded document actually contains, cite the relevant DOCUMENT_EXCERPT id(s) — do not infer a document's contents from an ARTIFACT item alone (a filename or label describes what a document is, not what it says).
+- DOCUMENT_EXCERPT catalog items contain text Counterparty extracted directly from an uploaded document — from a PDF or from another supported document type. A PDF excerpt's id/label may include a real page number; other document types (e.g. DOCX) have no true page numbers and are identified by excerpt/chunk locators instead — never invent a page number for a document type that does not have one. When a finding depends on what an uploaded document actually contains, cite the relevant DOCUMENT_EXCERPT id(s) — do not infer a document's contents from an ARTIFACT item alone (a filename or label describes what a document is, not what it says).
 - If the supplied DOCUMENT_EXCERPT text does not support a claim, do not make the claim. For a document that is missing entirely, keep using DOCUMENT_REQUIREMENT evidence — never cite or imply an excerpt for a document that was not attached.
 
 Severity definitions:
