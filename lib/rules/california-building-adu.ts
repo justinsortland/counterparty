@@ -60,7 +60,7 @@ export const CALIFORNIA_BUILDING_ADU_PACK: RulePack = {
       sourceUrl:
         "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66321.",
       ruleStatement:
-        "A local agency must allow at least 16 feet of height for a detached ADU on a lot with a single-family or multifamily dwelling (18 feet, plus 2 feet for roof pitch, if the lot is within one-half mile walking distance of a major transit stop or has an existing/proposed multistory multifamily dwelling). For an attached ADU, the agency must allow at least 25 feet, or the primary dwelling's local height limit, whichever is lower.",
+        "A local agency must allow at least 16 feet of height for a detached ADU on a lot with a single-family or multifamily dwelling. A local agency must allow 18 feet, plus an additional 2 feet for a roof pitch aligned with the primary dwelling's roof pitch, if the lot is within one-half mile walking distance of a major transit stop or high-quality transit corridor. A local agency must separately allow 18 feet (no roof-pitch bonus) if the lot has an existing or proposed multistory multifamily dwelling. For an attached ADU, the agency must allow at least 25 feet, or the primary dwelling's local height limit, whichever is lower.",
       applicability:
         "Depends on attached vs. detached (usually stated in scope text); the 18-ft transit/multistory tier additionally depends on transit proximity or an existing/proposed multistory multifamily dwelling on the lot, facts not reliably present in typical scope-of-work text.",
       caveats:
