@@ -11,6 +11,7 @@ import type { ArtifactForCoverage } from "@/lib/ai/document-coverage";
 import type { PermitType, ProjectType, ReviewVerdict, IssueSeverity } from "@prisma/client";
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
+import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
 import { PrintButton } from "./_components/print-button";
 
 // ---------------------------------------------------------------------------
@@ -79,6 +80,42 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
       <br />
       {formatted.value}
     </p>
+  );
+}
+
+// Print-friendly rendering of an issue's structured next-step guidance (see
+// lib/reviews/format-remediation.ts) — always fully visible (no
+// <details>/click-to-reveal, same reasoning as ReportIssueEvidence below: a
+// printed page can't include the result of a click a reader never made).
+// Deliberately styled as a distinct blue-tinted callout, matching the
+// submission detail page's IssueRemediationSection, so it reads as the
+// issue's primary actionable content rather than supporting/provenance
+// detail like Evidence or the "Unverified" codeReference label. Renders
+// nothing when there's no remediation.
+function ReportIssueRemediation({
+  remediationActionType,
+  remediationAction,
+  remediationTarget,
+}: {
+  remediationActionType: string | null;
+  remediationAction: string | null;
+  remediationTarget: string | null;
+}) {
+  const remediation = parseRemediation({ remediationActionType, remediationAction, remediationTarget });
+  const formatted = formatRemediationForDisplay(remediation);
+  if (!formatted) return null;
+
+  return (
+    <div className="mt-1.5 rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
+      <p className="text-xs font-semibold text-blue-800">
+        {REMEDIATION_HEADING}
+        <span className="ml-1.5 font-normal text-blue-400">· {formatted.label}</span>
+      </p>
+      <p className="mt-0.5 text-sm text-blue-900">{formatted.action}</p>
+      {formatted.target && (
+        <p className="mt-0.5 text-xs text-blue-600">Required document: {formatted.target}</p>
+      )}
+    </div>
   );
 }
 
@@ -195,6 +232,9 @@ const getReportData = cache(async (id: string) => {
               description: true,
               codeReference: true,
               evidence: true,
+              remediationActionType: true,
+              remediationAction: true,
+              remediationTarget: true,
             },
           },
         },
@@ -346,6 +386,11 @@ export default async function ReportPage({
                           </span>
                         </div>
                         <p className="text-sm text-zinc-600">{issue.description}</p>
+                        <ReportIssueRemediation
+                          remediationActionType={issue.remediationActionType}
+                          remediationAction={issue.remediationAction}
+                          remediationTarget={issue.remediationTarget}
+                        />
                         <IssueCodeReference codeReference={issue.codeReference} />
                         <ReportIssueEvidence evidence={issue.evidence} />
                       </div>

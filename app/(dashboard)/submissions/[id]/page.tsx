@@ -19,6 +19,7 @@ import { computeCoverage } from "@/lib/ai/document-coverage";
 import { computeDelta } from "@/lib/ai/review-delta";
 import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
+import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
 import { formatReviewProfileLabel } from "@/lib/reviews/format-review-provenance";
 import type { PermitType, ProjectType, SubmissionStatus, ReviewVerdict, IssueSeverity } from "@prisma/client";
 
@@ -76,6 +77,9 @@ async function getSubmission(id: string, workspaceId: string) {
               description: true,
               codeReference: true,
               evidence: true,
+              remediationActionType: true,
+              remediationAction: true,
+              remediationTarget: true,
             },
           },
         },
@@ -253,6 +257,42 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
   );
 }
 
+// Structured next-step guidance for one issue (see lib/reviews/format-
+// remediation.ts) — deliberately styled as a distinct blue-tinted callout so
+// it cannot be mistaken for the muted, secondary Evidence disclosure or the
+// "Unverified" codeReference label below it: this is the primary actionable
+// content for the issue, not supporting/provenance detail. Always fully
+// visible (no <details>/click-to-reveal). Renders nothing when there's no
+// remediation — including every historical row created before these columns
+// existed, and any row that fails to reconstruct safely (see
+// parseRemediation()'s doc comment).
+function IssueRemediationSection({
+  remediationActionType,
+  remediationAction,
+  remediationTarget,
+}: {
+  remediationActionType: string | null;
+  remediationAction: string | null;
+  remediationTarget: string | null;
+}) {
+  const remediation = parseRemediation({ remediationActionType, remediationAction, remediationTarget });
+  const formatted = formatRemediationForDisplay(remediation);
+  if (!formatted) return null;
+
+  return (
+    <div className="mt-2 rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
+      <p className="text-xs font-semibold text-blue-800">
+        {REMEDIATION_HEADING}
+        <span className="ml-1.5 font-normal text-blue-400">· {formatted.label}</span>
+      </p>
+      <p className="mt-0.5 text-sm text-blue-900">{formatted.action}</p>
+      {formatted.target && (
+        <p className="mt-0.5 text-xs text-blue-600">Required document: {formatted.target}</p>
+      )}
+    </div>
+  );
+}
+
 // Small, visually secondary disclosure of an issue's resolved evidence
 // (lib/ai/reviewer.ts's EvidenceItem[] snapshot, persisted verbatim on the
 // ReviewIssue). Renders nothing at all when there's no evidence — historical
@@ -395,6 +435,11 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
                 </span>
               </div>
               <p className="text-sm text-zinc-600">{issue.description}</p>
+              <IssueRemediationSection
+                remediationActionType={issue.remediationActionType}
+                remediationAction={issue.remediationAction}
+                remediationTarget={issue.remediationTarget}
+              />
               <IssueCodeReference codeReference={issue.codeReference} />
               <IssueEvidence evidence={issue.evidence} />
             </div>

@@ -25,6 +25,7 @@ Counterparty is built for homeowners planning a renovation or addition, and smal
 - Request an AI review powered by Claude, acting as a residential plan checker for the specified jurisdiction
 - Receive a structured verdict (Likely Approve, Conditional, or Likely Reject), a written summary, flagged issues, and a list of missing documents
 - Track issues by severity (Critical, Major, Minor) and category, with optional code citations
+- Each flagged issue can include structured next-step guidance ("What to do next" — e.g. upload a specific missing document or confirm a requirement with the local authority), not a guarantee of approval
 - Build a full revision history across multiple review requests for the same submission
 - Compare any two review revisions side by side to see which issues were resolved and what changed
 - Generate a printable report for any review revision
