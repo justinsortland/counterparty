@@ -838,16 +838,24 @@ function validateEvidenceRefs(raw: unknown, validEvidenceIds: ReadonlySet<string
 // guidance, so losing it for one malformed issue is the conservative
 // outcome, never a reason to fail the whole review.
 //
-// `validDocumentTargets` is the exact canonical DOCUMENT_REQUIREMENT value
-// set for THIS call — input.profile.requiredDocuments, the same strings
-// buildEvidenceCatalog() uses verbatim as each DOCUMENT_REQUIREMENT catalog
-// entry's `label` — reused as-is; no new canonical representation invented.
-// Enforced ONLY for actionType "UPLOAD_DOCUMENT": a non-null `target` that
-// does not exactly match a value in this set is coerced to undefined (no
-// fuzzy matching) — the remediation's actionType/action are preserved, this
-// is a coercion of one field, never a review-failing throw. No equivalent
-// hard check exists yet for the other four action types (explicitly deferred
-// — see REVISE_DOCUMENT/RESOLVE_WITH_AHJ/PROVIDE_INFORMATION evidence-type
+// `validDocumentTargets` is the exact set of documents CURRENTLY MISSING for
+// THIS call's submission — computeCoverage(input.profile.requiredDocuments,
+// input.artifacts).uncovered (lib/ai/document-coverage.ts), the SAME
+// deterministic computation already used to mark a DOCUMENT_REQUIREMENT
+// catalog entry "not yet confirmed" in buildEvidenceCatalog() and to build
+// the "Not yet confirmed" section of the user message — reused as-is, not a
+// second definition of "missing". This is deliberately narrower than
+// input.profile.requiredDocuments (the full canonical requirement set for
+// the profile, which also includes documents already covered/likelyCovered
+// for this specific submission): a document that is a real profile
+// requirement but already satisfied is not a valid UPLOAD_DOCUMENT target,
+// since there is nothing left to upload for it. Enforced ONLY for actionType
+// "UPLOAD_DOCUMENT": a non-null `target` that does not exactly match a value
+// in this set is coerced to undefined (no fuzzy matching) — the
+// remediation's actionType/action are preserved, this is a coercion of one
+// field, never a review-failing throw. No equivalent hard check exists yet
+// for the other four action types (explicitly deferred — see
+// REVISE_DOCUMENT/RESOLVE_WITH_AHJ/PROVIDE_INFORMATION evidence-type
 // enforcement, not implemented in this commit).
 function validateRemediation(
   raw: unknown,
@@ -882,11 +890,12 @@ function validateRemediation(
 // foreign set would let a hallucinated-but-plausible-looking ID validate
 // against the wrong submission's evidence.
 //
-// `validDocumentTargets` is likewise scoped to THIS call — see
-// validateRemediation() above — and defaults to an empty set so pre-existing
-// call sites/tests that predate remediation's UPLOAD_DOCUMENT target check
-// keep compiling and behaving the same way (any target simply coerces to
-// undefined, since nothing validates against an empty set).
+// `validDocumentTargets` is likewise scoped to THIS call — the currently-
+// missing-document set, see validateRemediation() above — and defaults to an
+// empty set so pre-existing call sites/tests that predate remediation's
+// UPLOAD_DOCUMENT target check keep compiling and behaving the same way (any
+// target simply coerces to undefined, since nothing validates against an
+// empty set).
 export function validateAndNormalize(
   raw: unknown,
   validEvidenceIds: ReadonlySet<string>,
@@ -1090,9 +1099,13 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
   // validate here. See buildEvidenceCatalog()/validateAndNormalize() above.
   const evidenceCatalog = buildEvidenceCatalog(input);
   const validEvidenceIds = new Set(evidenceCatalog.map((item) => item.id));
-  // The exact canonical DOCUMENT_REQUIREMENT value set for THIS call — see
-  // validateRemediation()'s doc comment above.
-  const validDocumentTargets = new Set(input.profile.requiredDocuments);
+  // The exact set of documents CURRENTLY MISSING for this call's
+  // submission — see validateRemediation()'s doc comment above. Reuses the
+  // same computeCoverage() call buildEvidenceCatalog()/buildUserMessage()
+  // already make for this input; not a second definition of "missing".
+  const validDocumentTargets = new Set(
+    computeCoverage(input.profile.requiredDocuments, input.artifacts).uncovered
+  );
   const result = validateAndNormalize(parsed, validEvidenceIds, validDocumentTargets);
 
   // Resolve each issue's validated evidenceRefs to the actual EvidenceItem

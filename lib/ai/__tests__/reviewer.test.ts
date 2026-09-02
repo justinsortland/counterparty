@@ -2213,8 +2213,8 @@ describe("validateAndNormalize — UPLOAD_DOCUMENT target integrity (Commit 1 of
   });
 });
 
-describe("runReview — remediation target validated against the real per-call profile.requiredDocuments (Commit 1 of the remediation milestone)", () => {
-  it("retains a target matching this call's actual profile.requiredDocuments", async () => {
+describe("runReview — remediation target validated against this submission's CURRENTLY MISSING documents (not merely profile.requiredDocuments)", () => {
+  it("retains a target that is a real profile requirement AND currently missing (no artifacts attached)", async () => {
     mockCreate.mockResolvedValue(
       mockResponse({
         text: JSON.stringify({
@@ -2252,7 +2252,7 @@ describe("runReview — remediation target validated against the real per-call p
     });
   });
 
-  it("coerces a target that is not in this call's profile.requiredDocuments, even if it looks plausible", async () => {
+  it("coerces an invented target that matches no profile requirement at all", async () => {
     mockCreate.mockResolvedValue(
       mockResponse({
         text: JSON.stringify({
@@ -2283,6 +2283,92 @@ describe("runReview — remediation target validated against the real per-call p
     };
 
     const result = await runReview(input);
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the missing document.",
+    });
+  });
+
+  // Regression coverage for the fix in this commit: an UPLOAD_DOCUMENT
+  // target must be a document that is a real profile requirement AND
+  // currently missing for THIS submission — not merely a member of
+  // profile.requiredDocuments (which also includes documents the submission
+  // has already satisfied). Two required documents (Site Plan, Floor Plan);
+  // Floor Plan is attached (documentLabel exact match), Site Plan is not.
+  const TWO_DOC_PROFILE: ReviewInput["profile"] = {
+    ...TEST_INPUT.profile,
+    requiredDocuments: ["Site Plan", "Floor Plan"],
+  };
+  const FLOOR_PLAN_ATTACHED_INPUT: ReviewInput = {
+    ...TEST_INPUT,
+    profile: TWO_DOC_PROFILE,
+    artifacts: [
+      {
+        fileName: "floor-plan.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1000,
+        documentLabel: "Floor Plan",
+      },
+    ],
+  };
+
+  function remediationPayload(target: string) {
+    return JSON.stringify({
+      verdict: "CONDITIONAL",
+      summary: "Missing a document.",
+      missingDocs: [],
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Documentation",
+          description: "A required document needs attention.",
+          codeReference: null,
+          evidenceRefs: ["scope:scopeOfWork"],
+          remediation: {
+            actionType: "UPLOAD_DOCUMENT",
+            action: "Submit the missing document.",
+            target,
+          },
+        },
+      ],
+    });
+  }
+
+  it("retains a target that is a real profile requirement AND currently missing (Site Plan not attached)", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: remediationPayload("Site Plan") }));
+
+    const result = await runReview(FLOOR_PLAN_ATTACHED_INPUT);
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the missing document.",
+      target: "Site Plan",
+    });
+  });
+
+  it("clears a target that is a real profile requirement but ALREADY PRESENT for this submission (Floor Plan is attached) — action/actionType preserved", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: remediationPayload("Floor Plan") }));
+
+    const result = await runReview(FLOOR_PLAN_ATTACHED_INPUT);
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the missing document.",
+    });
+  });
+
+  it("clears an invented target that matches no profile requirement at all — action/actionType preserved", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: remediationPayload("Structural Calculations") }));
+
+    const result = await runReview(FLOOR_PLAN_ATTACHED_INPUT);
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the missing document.",
+    });
+  });
+
+  it("does not fuzzy-match a near-miss variant of a currently-missing requirement (adversarial: 'Site Plans' vs 'Site Plan')", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: remediationPayload("Site Plans") }));
+
+    const result = await runReview(FLOOR_PLAN_ATTACHED_INPUT);
     expect(result.issues[0].remediation).toEqual({
       actionType: "UPLOAD_DOCUMENT",
       action: "Submit the missing document.",
