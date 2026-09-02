@@ -8,11 +8,16 @@ import type {
   EvidenceRefsPerIssueStats,
   GroundingValidationFailureResult,
   IssueLevelConsistencyResult,
+  JurisdictionRemediationInversionResult,
   MatchedIssueOverlapAggregate,
   MatchedIssueOverlapResult,
   MissingDocAggregate,
   MissingDocMetrics,
+  MissingDocRemediationAlignmentResult,
   MissingDocSetConsistencyResult,
+  RemediationActionTypeConsistencyResult,
+  RemediationActionTypeDistribution,
+  RemediationCoverageResult,
   VerdictAccuracyResult,
   VerdictPairwiseConsistencyResult,
   VerdictSeverityAggregate,
@@ -221,6 +226,19 @@ export type CaseMetrics = {
    * the other evidence-grounding fields above.
    */
   evidenceLabelGrounding?: EvidenceLabelGroundingResult;
+  /**
+   * Remediation metrics (remediation calibration + eval instrumentation
+   * commit) — see evals/README.md "Remediation metrics". Optional for the
+   * same backward-compatibility reason as the evidence-grounding fields
+   * above (a CaseMetrics loaded from a run persisted before these fields
+   * existed still type-checks); the CURRENT runner.ts always sets all five.
+   */
+  remediationCoverage?: RemediationCoverageResult;
+  remediationActionTypeDistribution?: RemediationActionTypeDistribution;
+  missingDocRemediationAlignment?: MissingDocRemediationAlignmentResult;
+  /** Highest-priority remediation metric — see evals/README.md. */
+  jurisdictionRemediationInversion?: JurisdictionRemediationInversionResult;
+  remediationActionTypeConsistency?: RemediationActionTypeConsistencyResult;
 };
 
 export type EvalMetrics = {
@@ -271,6 +289,18 @@ export type EvalMetrics = {
    * evidence-grounding fields above; the CURRENT runner.ts always sets it.
    */
   overallEvidenceLabelGrounding?: EvidenceLabelGroundingAggregate;
+  /**
+   * Run-level remediation metrics (remediation calibration + eval
+   * instrumentation commit) — see evals/README.md "Remediation metrics".
+   * Optional for the same backward-compatibility reason as the other
+   * optional metrics above; the CURRENT runner.ts always sets all five.
+   */
+  overallRemediationCoverage?: RemediationCoverageResult;
+  overallRemediationActionTypeDistribution?: RemediationActionTypeDistribution;
+  overallMissingDocRemediationAlignment?: MissingDocRemediationAlignmentResult;
+  overallJurisdictionRemediationInversion?: JurisdictionRemediationInversionResult;
+  /** Mean of each case's remediationActionTypeConsistency.stabilityRate, excluding cases with matchedPairs === 0 — same "mean of case scores, excluding nothing-to-compare cases" convention as meanEvidenceConsistencyScore above, for direct comparability. null when no case had a matched pair. */
+  meanRemediationActionTypeConsistency?: number | null;
   perCase: CaseMetrics[];
 };
 

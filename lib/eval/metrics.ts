@@ -1,6 +1,9 @@
 import type { IssueSeverity, ReviewVerdict } from "@prisma/client";
 import { canonicalizeMissingDocs } from "../ai/document-coverage";
 import { computeDelta, type DeltaIssue } from "../ai/review-delta";
+import type { EvidenceItem, IssueRemediation, RemediationActionType } from "../ai/reviewer";
+import { RULE_PACKS } from "../rules/select-pack";
+import type { LegalEffect } from "../rules/types";
 
 // ---------------------------------------------------------------------------
 // Pure metric functions. No I/O, no Anthropic calls — everything here takes
@@ -1130,3 +1133,413 @@ export function aggregateEvidenceLabelGrounding(
     meanF1: allF1.length === 0 ? null : allF1.reduce((a, b) => a + b, 0) / allF1.length,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Remediation metrics (structured issue remediation eval instrumentation —
+// "remediation calibration + eval instrumentation" commit)
+//
+// `e2842ea` ("Add structured issue remediation") added `ParsedIssue.remediation:
+// IssueRemediation | null` to `lib/ai/reviewer.ts`: an optional, strictly
+// typed `{ actionType, action, target? }` next-step instruction per issue,
+// with a small five-value `actionType` taxonomy. `bfa2b03` tightened
+// `UPLOAD_DOCUMENT.target` validation to the exact currently-missing-document
+// set. The metrics below observe that CONTRACT's behavior across eval runs —
+// they do NOT change, relax, coerce, or re-implement remediation validation
+// itself (still entirely `lib/ai/reviewer.ts`'s job). Deliberately structural/
+// mechanical, never a natural-language "does this read well" judgment: no
+// metric here scores the free-form `action` prose, and no raw remediation
+// text is ever included in these metrics' own output (see `evals/README.md`
+// "Remediation metrics" and `lib/eval/format.ts`).
+// ---------------------------------------------------------------------------
+
+// --- Remediation coverage ----------------------------------------------------
+//
+// Fraction of issues (across a case's/run's valid repeats) that carry a
+// non-null `remediation`. `NO_ACTION` is a valid, structurally-complete
+// `IssueRemediation` value (not a sentinel for "no remediation") and counts
+// as PRESENT here — only an actual `null`/absent `remediation` counts as
+// absence. This is NOT a pass/fail quality bar: some issue classes may
+// legitimately have null remediation (see `lib/ai/reviewer.ts`'s
+// `validateRemediation()` doc comment), so 100% coverage is not asserted to
+// be required anywhere this metric is read.
+
+export type RemediationCoverageResult = {
+  totalIssues: number;
+  issuesWithRemediation: number;
+  /** issuesWithRemediation / totalIssues; null when totalIssues === 0 — nothing to measure coverage over, deliberately not defaulted to 0%/100% (same convention as computeEvidenceCoverage above). */
+  coverageRate: number | null;
+};
+
+export function computeRemediationCoverage(
+  issues: { remediation?: IssueRemediation | null }[]
+): RemediationCoverageResult {
+  const totalIssues = issues.length;
+  if (totalIssues === 0) {
+    return { totalIssues: 0, issuesWithRemediation: 0, coverageRate: null };
+  }
+  const issuesWithRemediation = issues.filter(
+    (i) => i.remediation !== null && i.remediation !== undefined
+  ).length;
+  return { totalIssues, issuesWithRemediation, coverageRate: issuesWithRemediation / totalIssues };
+}
+
+/** Micro-aggregates several RemediationCoverageResults (e.g. one per case) by summing counts and computing the rate from the sums — same convention as aggregateEvidenceCoverage above. */
+export function aggregateRemediationCoverage(
+  results: RemediationCoverageResult[]
+): RemediationCoverageResult {
+  const totalIssues = results.reduce((sum, r) => sum + r.totalIssues, 0);
+  const issuesWithRemediation = results.reduce((sum, r) => sum + r.issuesWithRemediation, 0);
+  if (totalIssues === 0) return { totalIssues: 0, issuesWithRemediation: 0, coverageRate: null };
+  return { totalIssues, issuesWithRemediation, coverageRate: issuesWithRemediation / totalIssues };
+}
+
+// --- Action-type distribution -------------------------------------------------
+//
+// Diagnostic only, never pass/fail: counts/rates for each of the five
+// RemediationActionType values plus a sixth "NULL" bucket for an issue with
+// no remediation at all. A compact single-object distribution (rather than
+// five separate top-level metrics) to match the multi-category-breakdown
+// style `ConfusionMatrix`/evidence-label aggregation already use elsewhere in
+// this file.
+
+export type RemediationDistributionKey = RemediationActionType | "NULL";
+
+const REMEDIATION_DISTRIBUTION_KEYS: RemediationDistributionKey[] = [
+  "UPLOAD_DOCUMENT",
+  "REVISE_DOCUMENT",
+  "PROVIDE_INFORMATION",
+  "RESOLVE_WITH_AHJ",
+  "NO_ACTION",
+  "NULL",
+];
+
+export type RemediationActionTypeDistribution = {
+  total: number;
+  counts: Record<RemediationDistributionKey, number>;
+  /** counts[key] / total for each key; every value null when total === 0 (nothing to distribute over) rather than defaulted to 0. */
+  rates: Record<RemediationDistributionKey, number | null>;
+};
+
+function emptyDistributionCounts(): Record<RemediationDistributionKey, number> {
+  return Object.fromEntries(REMEDIATION_DISTRIBUTION_KEYS.map((k) => [k, 0])) as Record<
+    RemediationDistributionKey,
+    number
+  >;
+}
+
+function remediationDistributionKey(r: IssueRemediation | null | undefined): RemediationDistributionKey {
+  return r ? r.actionType : "NULL";
+}
+
+function ratesFromCounts(
+  counts: Record<RemediationDistributionKey, number>,
+  total: number
+): Record<RemediationDistributionKey, number | null> {
+  return Object.fromEntries(
+    REMEDIATION_DISTRIBUTION_KEYS.map((k) => [k, total === 0 ? null : counts[k] / total])
+  ) as Record<RemediationDistributionKey, number | null>;
+}
+
+export function computeRemediationActionTypeDistribution(
+  issues: { remediation?: IssueRemediation | null }[]
+): RemediationActionTypeDistribution {
+  const counts = emptyDistributionCounts();
+  for (const i of issues) {
+    counts[remediationDistributionKey(i.remediation)] += 1;
+  }
+  const total = issues.length;
+  return { total, counts, rates: ratesFromCounts(counts, total) };
+}
+
+/** Sums per-case distributions into a run-level distribution — same micro-aggregation convention as aggregateRemediationCoverage above. */
+export function aggregateRemediationActionTypeDistribution(
+  results: RemediationActionTypeDistribution[]
+): RemediationActionTypeDistribution {
+  const counts = emptyDistributionCounts();
+  for (const r of results) {
+    for (const k of REMEDIATION_DISTRIBUTION_KEYS) {
+      counts[k] += r.counts[k];
+    }
+  }
+  const total = results.reduce((sum, r) => sum + r.total, 0);
+  return { total, counts, rates: ratesFromCounts(counts, total) };
+}
+
+// --- Missing-document remediation alignment -----------------------------------
+//
+// "Missing-document issue" is determined MECHANICALLY here, never from issue
+// prose or from a human-authored expected label: an issue counts if its
+// resolved evidence (`ParsedIssue.evidence` — `EvidenceItem[]`, populated by
+// `runReview()`) cites >= 1 `DOCUMENT_REQUIREMENT` item whose `label` is in
+// `uncoveredDocLabels` — the SAME `computeCoverage(requiredDocuments,
+// artifacts).uncovered` computation `lib/ai/reviewer.ts`'s
+// `validateRemediation()` already uses (via `runReview()`'s
+// `validDocumentTargets`) to decide which documents are CURRENTLY missing for
+// that call, and to validate `UPLOAD_DOCUMENT.target` against (see
+// `bfa2b03`). Reusing this exact set — rather than a human missing-doc label
+// or a second "is this doc missing" definition — keeps the metric mechanical
+// and keeps it aligned with what the model was actually told/validated
+// against for that specific call.
+
+type RemediationEvidenceIssue = {
+  evidence?: EvidenceItem[];
+  remediation?: IssueRemediation | null;
+};
+
+/** True when `issue`'s resolved evidence cites >= 1 DOCUMENT_REQUIREMENT item whose label is in `uncoveredDocLabels` — the mechanical "this issue is about a currently-missing document" signal both alignment metrics below share. */
+export function isMissingDocumentIssue(
+  issue: RemediationEvidenceIssue,
+  uncoveredDocLabels: ReadonlySet<string>
+): boolean {
+  return (issue.evidence ?? []).some(
+    (item) => item.type === "DOCUMENT_REQUIREMENT" && uncoveredDocLabels.has(item.label)
+  );
+}
+
+export type MissingDocRemediationAlignmentResult = {
+  /** Missing-document issues (per isMissingDocumentIssue()) considered — the denominator for actionTypeAccuracy. */
+  scoreableIssues: number;
+  /** Of those, how many had remediation.actionType === "UPLOAD_DOCUMENT". A null remediation, or any other actionType, does not count here. */
+  correctActionType: number;
+  /** correctActionType / scoreableIssues; null when scoreableIssues === 0. */
+  actionTypeAccuracy: number | null;
+  /** Of the scoreable issues with actionType === "UPLOAD_DOCUMENT", how many additionally carried a non-null target — the denominator for targetAccuracy. An UPLOAD_DOCUMENT remediation with no target is excluded from targetAccuracy entirely (not counted as wrong), per the ticket's "among scoreable UPLOAD_DOCUMENT remediations WITH a target" scope. */
+  targetScoreable: number;
+  /** Of targetScoreable, how many had a target matching the label of one of THIS issue's own cited (currently-missing) DOCUMENT_REQUIREMENT items — i.e. the target names the SAME missing document the issue is actually about, not merely some other currently-missing document (which lib/ai/reviewer.ts's own target validation already guarantees on its own). */
+  correctTarget: number;
+  /** correctTarget / targetScoreable; null when targetScoreable === 0. */
+  targetAccuracy: number | null;
+};
+
+export function computeMissingDocRemediationAlignment(
+  issues: RemediationEvidenceIssue[],
+  uncoveredDocLabels: ReadonlySet<string>
+): MissingDocRemediationAlignmentResult {
+  const missingDocIssues = issues.filter((i) => isMissingDocumentIssue(i, uncoveredDocLabels));
+  const scoreableIssues = missingDocIssues.length;
+
+  const correctActionType = missingDocIssues.filter(
+    (i) => i.remediation?.actionType === "UPLOAD_DOCUMENT"
+  ).length;
+
+  const uploadIssuesWithTarget = missingDocIssues.filter(
+    (i) => i.remediation?.actionType === "UPLOAD_DOCUMENT" && !!i.remediation.target
+  );
+  const targetScoreable = uploadIssuesWithTarget.length;
+
+  const correctTarget = uploadIssuesWithTarget.filter((i) => {
+    const citedMissingDocLabels = (i.evidence ?? [])
+      .filter((item) => item.type === "DOCUMENT_REQUIREMENT" && uncoveredDocLabels.has(item.label))
+      .map((item) => item.label);
+    return citedMissingDocLabels.includes(i.remediation!.target as string);
+  }).length;
+
+  return {
+    scoreableIssues,
+    correctActionType,
+    actionTypeAccuracy: scoreableIssues === 0 ? null : correctActionType / scoreableIssues,
+    targetScoreable,
+    correctTarget,
+    targetAccuracy: targetScoreable === 0 ? null : correctTarget / targetScoreable,
+  };
+}
+
+/** Micro-aggregates several MissingDocRemediationAlignmentResults (e.g. one per case) by summing counts and computing rates from the sums — same convention as aggregateEvidenceCoverage above. */
+export function aggregateMissingDocRemediationAlignment(
+  results: MissingDocRemediationAlignmentResult[]
+): MissingDocRemediationAlignmentResult {
+  const scoreableIssues = results.reduce((sum, r) => sum + r.scoreableIssues, 0);
+  const correctActionType = results.reduce((sum, r) => sum + r.correctActionType, 0);
+  const targetScoreable = results.reduce((sum, r) => sum + r.targetScoreable, 0);
+  const correctTarget = results.reduce((sum, r) => sum + r.correctTarget, 0);
+  return {
+    scoreableIssues,
+    correctActionType,
+    actionTypeAccuracy: scoreableIssues === 0 ? null : correctActionType / scoreableIssues,
+    targetScoreable,
+    correctTarget,
+    targetAccuracy: targetScoreable === 0 ? null : correctTarget / targetScoreable,
+  };
+}
+
+// --- Jurisdiction-rule legalEffect resolution ---------------------------------
+//
+// A `JURISDICTION_RULE` evidence item's `id` is the SAME `JurisdictionRule.id`
+// `lib/rules/*.ts`'s checked-in rule packs use (see
+// `buildJurisdictionRuleItems()` in `lib/ai/reviewer.ts` — `id: rule.id`
+// verbatim). `legalEffect` is server-controlled data on that rule record, NOT
+// something the model returns or that this metric infers from an evidence
+// item's own text — resolving it requires looking the id up against the real
+// rule-pack data, never trusting an evidence item's `label`/`value` text as
+// if it encoded a verified legal effect.
+//
+// `LegalEffectResolver` is a plain function type (id -> legalEffect |
+// undefined) so `computeJurisdictionRemediationInversion()` below stays
+// completely generic — it never imports or references a specific
+// jurisdiction, pack, or rule id. `resolveRuleLegalEffect()` is the ONE
+// production resolver, built by scanning every checked-in `RulePack` in
+// `RULE_PACKS` (`lib/rules/select-pack.ts`) — not scoped to any single
+// jurisdiction/profile — so it works for whatever real packs exist today or
+// are added later, without this file changing. An id absent from every pack
+// (a hallucinated/model-authored id, or a stale id from a removed rule)
+// resolves to `undefined` — deliberately never guessed or trusted as some
+// default legal effect.
+
+export type LegalEffectResolver = (ruleId: string) => LegalEffect | undefined;
+
+/** The production LegalEffectResolver — resolves a JURISDICTION_RULE evidence item's id against every checked-in rule pack's real `legalEffect`. See the header comment above. */
+export function resolveRuleLegalEffect(ruleId: string): LegalEffect | undefined {
+  for (const pack of RULE_PACKS) {
+    const rule = pack.rules.find((r) => r.id === ruleId);
+    if (rule) return rule.legalEffect;
+  }
+  return undefined;
+}
+
+// --- Jurisdiction remediation inversion rate (highest-priority metric) -------
+//
+// For an issue grounded in an AGENCY_LIMIT (a ceiling on what the agency may
+// require) or APPLICANT_ENTITLEMENT (an allowance/protection the applicant is
+// owed) JURISDICTION_RULE, `REVISE_DOCUMENT` remediation is a likely
+// INVERSION of the rule's actual legal effect — it tells the applicant to
+// change their design to satisfy a stricter local requirement or give up a
+// protected entitlement, exactly what `buildSystemPrompt()`'s remediation
+// guidance instructs the model NOT to do by default (prefer
+// `RESOLVE_WITH_AHJ` when the facts support it). This metric measures how
+// often that inversion is OBSERVED — it does not prevent, coerce, or
+// otherwise change remediation output; see the module-level Commit 2 note in
+// `lib/ai/reviewer.ts` and the ticket for this commit: no deterministic
+// post-processing coercion is introduced here or anywhere else.
+//
+// Mixed-legalEffect policy (deliberately simple — see ticket's "Mixed
+// legalEffect behavior"): if an issue cites MULTIPLE JURISDICTION_RULE items
+// with different legalEffects, citing ANY AGENCY_LIMIT/APPLICANT_ENTITLEMENT
+// rule is enough to put the issue in the denominator — a conservative "don't
+// miss a potential inversion" policy, not a legal rule-composition engine.
+// Requiring ALL cited rules to agree would let one AGENCY_LIMIT/
+// APPLICANT_ENTITLEMENT citation hide behind an unrelated co-cited
+// PROJECT_REQUIREMENT/PROCEDURAL_PROTECTION rule on the same issue.
+
+const INVERSION_TRIGGER_EFFECTS = new Set<LegalEffect>(["AGENCY_LIMIT", "APPLICANT_ENTITLEMENT"]);
+
+/** True when `issue` cites >= 1 JURISDICTION_RULE evidence item whose id resolves (via `resolveLegalEffect`) to AGENCY_LIMIT or APPLICANT_ENTITLEMENT. An id the resolver doesn't recognize resolves to `undefined` and is never treated as a trigger — see the resolver header comment above. */
+function citesInversionTriggerRule(
+  issue: RemediationEvidenceIssue,
+  resolveLegalEffect: LegalEffectResolver
+): boolean {
+  return (issue.evidence ?? []).some((item) => {
+    if (item.type !== "JURISDICTION_RULE") return false;
+    const effect = resolveLegalEffect(item.id);
+    return effect !== undefined && INVERSION_TRIGGER_EFFECTS.has(effect);
+  });
+}
+
+export type JurisdictionRemediationInversionResult = {
+  /** Issues citing >= 1 AGENCY_LIMIT/APPLICANT_ENTITLEMENT jurisdiction rule WITH non-null remediation — the denominator. An issue citing such a rule but with null remediation is excluded entirely (nothing to classify as inverted or not), not counted as 0. */
+  scoreableIssues: number;
+  /** Of those, how many had remediation.actionType === "REVISE_DOCUMENT" — a potential inversion. */
+  inversions: number;
+  /** inversions / scoreableIssues; null when scoreableIssues === 0. LOWER IS BETTER. Diagnostic only — never a CI/pass-fail threshold, never used to coerce or reject a review. */
+  jurisdictionRemediationInversionRate: number | null;
+  /** Diagnostic only (not asserted to be 100% — PROVIDE_INFORMATION/NO_ACTION can be legitimate too): of the SAME scoreable issues, how many chose RESOLVE_WITH_AHJ. */
+  resolveWithAhjCount: number;
+  resolveWithAhjRate: number | null;
+};
+
+export function computeJurisdictionRemediationInversion(
+  issues: RemediationEvidenceIssue[],
+  resolveLegalEffect: LegalEffectResolver
+): JurisdictionRemediationInversionResult {
+  const triggerIssues = issues.filter((i) => citesInversionTriggerRule(i, resolveLegalEffect));
+  const scoreable = triggerIssues.filter((i) => i.remediation !== null && i.remediation !== undefined);
+  const scoreableIssues = scoreable.length;
+
+  const inversions = scoreable.filter((i) => i.remediation!.actionType === "REVISE_DOCUMENT").length;
+  const resolveWithAhjCount = scoreable.filter((i) => i.remediation!.actionType === "RESOLVE_WITH_AHJ").length;
+
+  return {
+    scoreableIssues,
+    inversions,
+    jurisdictionRemediationInversionRate: scoreableIssues === 0 ? null : inversions / scoreableIssues,
+    resolveWithAhjCount,
+    resolveWithAhjRate: scoreableIssues === 0 ? null : resolveWithAhjCount / scoreableIssues,
+  };
+}
+
+/** Micro-aggregates several JurisdictionRemediationInversionResults (e.g. one per case) by summing counts and computing rates from the sums — same convention as aggregateEvidenceCoverage above. */
+export function aggregateJurisdictionRemediationInversion(
+  results: JurisdictionRemediationInversionResult[]
+): JurisdictionRemediationInversionResult {
+  const scoreableIssues = results.reduce((sum, r) => sum + r.scoreableIssues, 0);
+  const inversions = results.reduce((sum, r) => sum + r.inversions, 0);
+  const resolveWithAhjCount = results.reduce((sum, r) => sum + r.resolveWithAhjCount, 0);
+  return {
+    scoreableIssues,
+    inversions,
+    jurisdictionRemediationInversionRate: scoreableIssues === 0 ? null : inversions / scoreableIssues,
+    resolveWithAhjCount,
+    resolveWithAhjRate: scoreableIssues === 0 ? null : resolveWithAhjCount / scoreableIssues,
+  };
+}
+
+// --- Action-type consistency across repeats -----------------------------------
+//
+// Reuses the SAME shared `matchIssuePairs()` helper (see "Shared issue-
+// matching helper" above) computeIssueLevelConsistency()/
+// computeEvidenceConsistency()/computeEvidenceLabelGrounding() already rely
+// on — no new matching system. For every matched issue-pair across a case's
+// valid repeats, compares each side's NORMALIZED `actionType` (via
+// remediationDistributionKey() — a null remediation normalizes to "NULL",
+// exactly like the distribution metric above) — NEVER the free-form `action`
+// prose, so wording differences alone can never count as instability.
+
+type RemediationConsistencyIssue = DeltaIssue & { remediation?: IssueRemediation | null };
+
+export type RemediationConsistencyInput = {
+  issues: RemediationConsistencyIssue[];
+};
+
+export type RemediationActionTypeConsistencyResult = {
+  /** Total matched issue-pairs across every pair of a case's valid repeats whose actionType was compared — the SAME matching concept as computeEvidenceConsistency's matchedPairs. */
+  matchedPairs: number;
+  /** Of matchedPairs, how many had the same normalized actionType (including "NULL" on both sides) on both sides of the pair. */
+  stablePairs: number;
+  /** stablePairs / matchedPairs; null when matchedPairs === 0 — nothing was matched to compare, NOT the same as perfect or zero stability. */
+  stabilityRate: number | null;
+};
+
+export function computeRemediationActionTypeConsistency(
+  repeats: RemediationConsistencyInput[]
+): RemediationActionTypeConsistencyResult {
+  if (repeats.length < 2) {
+    return { matchedPairs: 0, stablePairs: 0, stabilityRate: null };
+  }
+
+  let matchedPairs = 0;
+  let stablePairs = 0;
+
+  for (let i = 0; i < repeats.length; i++) {
+    for (let j = i + 1; j < repeats.length; j++) {
+      const pairs = matchIssuePairs(repeats[i].issues, repeats[j].issues);
+      for (const { a, b } of pairs) {
+        matchedPairs++;
+        if (remediationDistributionKey(a.remediation) === remediationDistributionKey(b.remediation)) {
+          stablePairs++;
+        }
+      }
+    }
+  }
+
+  if (matchedPairs === 0) {
+    return { matchedPairs: 0, stablePairs: 0, stabilityRate: null };
+  }
+
+  return { matchedPairs, stablePairs, stabilityRate: stablePairs / matchedPairs };
+}
+
+// Deliberately no aggregateRemediationActionTypeConsistency() micro-aggregate
+// here — the run-level number (EvalMetrics.meanRemediationActionTypeConsistency,
+// see runner.ts) uses the SAME "mean of each case's own rate, excluding
+// cases with nothing to compare" convention as
+// meanEvidenceConsistencyScore/computeEvidenceConsistency above, which
+// likewise has no micro-aggregate helper — see that section for why.

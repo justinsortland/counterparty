@@ -2,14 +2,19 @@ import { randomUUID } from "node:crypto";
 import { execSync } from "node:child_process";
 import { runReview, REVIEW_MODEL, PROMPT_VERSION, MOCK_REVIEWER } from "../ai/reviewer";
 import { selectProfile, REVIEW_PROFILES_VERSION } from "../ai/review-profiles";
+import { computeCoverage } from "../ai/document-coverage";
 import {
   aggregateEvidenceCoverage,
   aggregateEvidenceLabelGrounding,
   aggregateEvidenceRefsPerIssue,
   aggregateGroundingValidationFailureRate,
+  aggregateJurisdictionRemediationInversion,
   aggregateMatchedIssueOverlap,
   aggregateMissingDocMetrics,
+  aggregateMissingDocRemediationAlignment,
   aggregatePairwiseAgreement,
+  aggregateRemediationActionTypeDistribution,
+  aggregateRemediationCoverage,
   aggregateVerdictSeverityConsistency,
   computeEvidenceConsistency,
   computeEvidenceCoverage,
@@ -17,20 +22,31 @@ import {
   computeEvidenceRefsPerIssue,
   computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
+  computeJurisdictionRemediationInversion,
   computeMatchedIssueOverlap,
   computeMissingDocMetrics,
+  computeMissingDocRemediationAlignment,
   computeMissingDocSetConsistency,
+  computeRemediationActionTypeConsistency,
+  computeRemediationActionTypeDistribution,
+  computeRemediationCoverage,
   computeValidationSuccessRate,
   computeVerdictAccuracy,
   computeVerdictPairwiseConsistency,
   computeVerdictSeverityConsistency,
+  resolveRuleLegalEffect,
   type EvidenceConsistencyResult,
   type EvidenceCoverageResult,
   type EvidenceLabelGroundingResult,
   type EvidenceRefsPerIssueStats,
   type GroundingValidationFailureResult,
+  type JurisdictionRemediationInversionResult,
   type MatchedIssueOverlapResult,
   type MissingDocMetrics,
+  type MissingDocRemediationAlignmentResult,
+  type RemediationActionTypeConsistencyResult,
+  type RemediationActionTypeDistribution,
+  type RemediationCoverageResult,
   type VerdictPrediction,
 } from "./metrics";
 import type {
@@ -55,6 +71,11 @@ type FreshCaseMetrics = CaseMetrics & {
   evidenceConsistency: EvidenceConsistencyResult;
   groundingValidationFailureRate: GroundingValidationFailureResult;
   evidenceLabelGrounding: EvidenceLabelGroundingResult;
+  remediationCoverage: RemediationCoverageResult;
+  remediationActionTypeDistribution: RemediationActionTypeDistribution;
+  missingDocRemediationAlignment: MissingDocRemediationAlignmentResult;
+  jurisdictionRemediationInversion: JurisdictionRemediationInversionResult;
+  remediationActionTypeConsistency: RemediationActionTypeConsistencyResult;
 };
 
 const DEFAULT_REPEATS = 5;
@@ -198,6 +219,32 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Fre
     validRepeats.map((r) => ({ issues: r.result.issues }))
   );
 
+  // The SAME currently-missing-document set (computeCoverage().uncovered)
+  // lib/ai/reviewer.ts's validateRemediation() uses for THIS case's own
+  // artifacts/requiredDocuments — reused here, not a second definition of
+  // "missing". See computeMissingDocRemediationAlignment()'s header comment
+  // in lib/eval/metrics.ts.
+  const uncoveredDocLabels = new Set(
+    computeCoverage(caseResult.requiredDocuments, benchCase.artifacts).uncovered
+  );
+
+  const remediationCoverage = computeRemediationCoverage(validIssues);
+  const remediationActionTypeDistribution = computeRemediationActionTypeDistribution(validIssues);
+  const missingDocRemediationAlignment = computeMissingDocRemediationAlignment(
+    validIssues,
+    uncoveredDocLabels
+  );
+  // resolveRuleLegalEffect() resolves every JURISDICTION_RULE evidence id
+  // against the real checked-in rule-pack data (lib/rules/select-pack.ts) —
+  // never trusts a model-authored legalEffect. See lib/eval/metrics.ts.
+  const jurisdictionRemediationInversion = computeJurisdictionRemediationInversion(
+    validIssues,
+    resolveRuleLegalEffect
+  );
+  const remediationActionTypeConsistency = computeRemediationActionTypeConsistency(
+    validRepeats.map((r) => ({ issues: r.result.issues }))
+  );
+
   return {
     caseId: benchCase.id,
     validationSuccessRate: computeValidationSuccessRate(caseResult.repeats),
@@ -214,6 +261,11 @@ function buildCaseMetrics(benchCase: BenchmarkCase, caseResult: CaseResult): Fre
     evidenceConsistency,
     groundingValidationFailureRate,
     evidenceLabelGrounding,
+    remediationCoverage,
+    remediationActionTypeDistribution,
+    missingDocRemediationAlignment,
+    jurisdictionRemediationInversion,
+    remediationActionTypeConsistency,
   };
 }
 
@@ -329,6 +381,26 @@ export async function runBenchmark(
     perCase.map((c) => c.evidenceLabelGrounding)
   );
 
+  const overallRemediationCoverage = aggregateRemediationCoverage(perCase.map((c) => c.remediationCoverage));
+  const overallRemediationActionTypeDistribution = aggregateRemediationActionTypeDistribution(
+    perCase.map((c) => c.remediationActionTypeDistribution)
+  );
+  const overallMissingDocRemediationAlignment = aggregateMissingDocRemediationAlignment(
+    perCase.map((c) => c.missingDocRemediationAlignment)
+  );
+  const overallJurisdictionRemediationInversion = aggregateJurisdictionRemediationInversion(
+    perCase.map((c) => c.jurisdictionRemediationInversion)
+  );
+  // Same "mean of each case's own rate, excluding cases with nothing to
+  // compare" style as meanEvidenceConsistencyScore above.
+  const remediationConsistencyScores = perCase
+    .map((c) => c.remediationActionTypeConsistency.stabilityRate)
+    .filter((rate): rate is number => rate !== null);
+  const meanRemediationActionTypeConsistency =
+    remediationConsistencyScores.length === 0
+      ? null
+      : remediationConsistencyScores.reduce((a, b) => a + b, 0) / remediationConsistencyScores.length;
+
   const metrics: EvalMetrics = {
     overallValidationSuccessRate: computeValidationSuccessRate(allValidationResults),
     overallVerdictAccuracy: computeVerdictAccuracy(allVerdictPredictions),
@@ -343,6 +415,11 @@ export async function runBenchmark(
     meanEvidenceConsistencyScore,
     overallGroundingValidationFailureRate,
     overallEvidenceLabelGrounding,
+    overallRemediationCoverage,
+    overallRemediationActionTypeDistribution,
+    overallMissingDocRemediationAlignment,
+    overallJurisdictionRemediationInversion,
+    meanRemediationActionTypeConsistency,
     perCase,
   };
 

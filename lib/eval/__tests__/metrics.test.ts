@@ -7,9 +7,13 @@ import {
   aggregateEvidenceLabelGrounding,
   aggregateEvidenceRefsPerIssue,
   aggregateGroundingValidationFailureRate,
+  aggregateJurisdictionRemediationInversion,
   aggregateMatchedIssueOverlap,
   aggregateMissingDocMetrics,
+  aggregateMissingDocRemediationAlignment,
   aggregatePairwiseAgreement,
+  aggregateRemediationActionTypeDistribution,
+  aggregateRemediationCoverage,
   aggregateVerdictSeverityConsistency,
   computeEvidenceConsistency,
   computeEvidenceCoverage,
@@ -18,23 +22,32 @@ import {
   computeEvidenceRefsPerIssue,
   computeGroundingValidationFailureRate,
   computeIssueLevelConsistency,
+  computeJurisdictionRemediationInversion,
   computeMatchedIssueCount,
   computeMatchedIssueF1,
   computeMatchedIssueJaccard,
   computeMatchedIssueOverlap,
   computeMissingDocMetrics,
+  computeMissingDocRemediationAlignment,
   computeMissingDocSetConsistency,
+  computeRemediationActionTypeConsistency,
+  computeRemediationActionTypeDistribution,
+  computeRemediationCoverage,
   computeValidationSuccessRate,
   computeVerdictAccuracy,
   computeVerdictPairwiseConsistency,
   computeVerdictSeverityConsistency,
   impliedVerdictFromSeverities,
   isGroundingValidationFailure,
+  isMissingDocumentIssue,
   jaccardSimilarity,
+  resolveRuleLegalEffect,
   type EvidenceLabelIssueStub,
+  type LegalEffectResolver,
   type VerdictPrediction,
 } from "../metrics";
 import { computeDelta, type DeltaIssue } from "../../ai/review-delta";
+import type { EvidenceItem, IssueRemediation } from "../../ai/reviewer";
 
 const REQUIRED_DOCS = [
   "Floor plans with dimensions and room labels",
@@ -1405,6 +1418,488 @@ describe("computeEvidenceLabelGrounding — JURISDICTION_RULE evidence ids (Comm
     expect(r.instances).toBe(1);
     expect(r.meanRecall).toBe(0);
     expect(r.meanPrecision).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Remediation metrics (remediation calibration + eval instrumentation)
+// ---------------------------------------------------------------------------
+
+function remediation(overrides: Partial<IssueRemediation> = {}): IssueRemediation {
+  return { actionType: "PROVIDE_INFORMATION", action: "Clarify the fact in question.", ...overrides };
+}
+
+function docRequirementItem(label: string, id?: string): EvidenceItem {
+  return { id: id ?? `doc:${label.toLowerCase().replace(/\s+/g, "-")}`, type: "DOCUMENT_REQUIREMENT", label };
+}
+
+function jurisdictionRuleItem(id: string): EvidenceItem {
+  return { id, type: "JURISDICTION_RULE", label: `Rule ${id}` };
+}
+
+describe("computeRemediationCoverage", () => {
+  it("counts NO_ACTION as remediation PRESENT (a valid non-null value)", () => {
+    const r = computeRemediationCoverage([
+      { remediation: remediation({ actionType: "NO_ACTION" }) },
+      { remediation: null },
+    ]);
+    expect(r.totalIssues).toBe(2);
+    expect(r.issuesWithRemediation).toBe(1);
+    expect(r.coverageRate).toBe(0.5);
+  });
+
+  it("counts null and undefined remediation as absence, non-null as present", () => {
+    const r = computeRemediationCoverage([
+      { remediation: remediation() },
+      { remediation: null },
+      { remediation: undefined },
+      {},
+    ]);
+    expect(r.totalIssues).toBe(4);
+    expect(r.issuesWithRemediation).toBe(1);
+    expect(r.coverageRate).toBe(0.25);
+  });
+
+  it("returns null coverageRate (not NaN or a default) for zero issues", () => {
+    const r = computeRemediationCoverage([]);
+    expect(r.totalIssues).toBe(0);
+    expect(r.coverageRate).toBeNull();
+  });
+});
+
+describe("aggregateRemediationCoverage", () => {
+  it("micro-aggregates counts across cases rather than averaging rates", () => {
+    const a = computeRemediationCoverage([{ remediation: remediation() }, { remediation: null }]); // 1/2
+    const b = computeRemediationCoverage([{ remediation: remediation() }]); // 1/1
+    const agg = aggregateRemediationCoverage([a, b]);
+    expect(agg.totalIssues).toBe(3);
+    expect(agg.issuesWithRemediation).toBe(2);
+    expect(agg.coverageRate).toBeCloseTo(2 / 3);
+  });
+});
+
+describe("computeRemediationActionTypeDistribution", () => {
+  it("counts each of the five action types plus NULL correctly", () => {
+    const r = computeRemediationActionTypeDistribution([
+      { remediation: remediation({ actionType: "UPLOAD_DOCUMENT" }) },
+      { remediation: remediation({ actionType: "UPLOAD_DOCUMENT" }) },
+      { remediation: remediation({ actionType: "REVISE_DOCUMENT" }) },
+      { remediation: remediation({ actionType: "PROVIDE_INFORMATION" }) },
+      { remediation: remediation({ actionType: "RESOLVE_WITH_AHJ" }) },
+      { remediation: remediation({ actionType: "NO_ACTION" }) },
+      { remediation: null },
+    ]);
+    expect(r.total).toBe(7);
+    expect(r.counts).toEqual({
+      UPLOAD_DOCUMENT: 2,
+      REVISE_DOCUMENT: 1,
+      PROVIDE_INFORMATION: 1,
+      RESOLVE_WITH_AHJ: 1,
+      NO_ACTION: 1,
+      NULL: 1,
+    });
+    expect(r.rates.UPLOAD_DOCUMENT).toBeCloseTo(2 / 7);
+    expect(r.rates.NULL).toBeCloseTo(1 / 7);
+  });
+
+  it("returns all-zero counts and all-null rates for zero issues", () => {
+    const r = computeRemediationActionTypeDistribution([]);
+    expect(r.total).toBe(0);
+    expect(r.counts.UPLOAD_DOCUMENT).toBe(0);
+    expect(r.rates.UPLOAD_DOCUMENT).toBeNull();
+  });
+});
+
+describe("aggregateRemediationActionTypeDistribution", () => {
+  it("sums counts across cases and recomputes rates from the sums", () => {
+    const a = computeRemediationActionTypeDistribution([{ remediation: remediation({ actionType: "NO_ACTION" }) }]);
+    const b = computeRemediationActionTypeDistribution([
+      { remediation: remediation({ actionType: "NO_ACTION" }) },
+      { remediation: null },
+    ]);
+    const agg = aggregateRemediationActionTypeDistribution([a, b]);
+    expect(agg.total).toBe(3);
+    expect(agg.counts.NO_ACTION).toBe(2);
+    expect(agg.counts.NULL).toBe(1);
+    expect(agg.rates.NO_ACTION).toBeCloseTo(2 / 3);
+  });
+});
+
+describe("isMissingDocumentIssue / computeMissingDocRemediationAlignment", () => {
+  const UNCOVERED = new Set(["Electrical single-line diagram", "Utility service capacity documentation"]);
+
+  it("recognizes an issue citing a DOCUMENT_REQUIREMENT item for a currently-missing document", () => {
+    const missingIssue = { evidence: [docRequirementItem("Electrical single-line diagram")] };
+    expect(isMissingDocumentIssue(missingIssue, UNCOVERED)).toBe(true);
+  });
+
+  it("does not treat a DOCUMENT_REQUIREMENT citation for an already-covered document as missing-document", () => {
+    const coveredIssue = { evidence: [docRequirementItem("Floor plans with dimensions")] };
+    expect(isMissingDocumentIssue(coveredIssue, UNCOVERED)).toBe(false);
+  });
+
+  it("does not treat an issue with no DOCUMENT_REQUIREMENT evidence as missing-document, even citing other types", () => {
+    const scopeIssue = { evidence: [{ id: "scope:scopeOfWork", type: "SCOPE_FACT", label: "Scope of work" } as EvidenceItem] };
+    expect(isMissingDocumentIssue(scopeIssue, UNCOVERED)).toBe(false);
+  });
+
+  it("recognizes correct UPLOAD_DOCUMENT action type on a missing-doc issue", () => {
+    const issues = [
+      {
+        evidence: [docRequirementItem("Electrical single-line diagram")],
+        remediation: remediation({ actionType: "UPLOAD_DOCUMENT", target: "Electrical single-line diagram" }),
+      },
+    ];
+    const r = computeMissingDocRemediationAlignment(issues, UNCOVERED);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.correctActionType).toBe(1);
+    expect(r.actionTypeAccuracy).toBe(1);
+  });
+
+  it("recognizes a wrong action type on a missing-doc issue (excluded from correctActionType, still counted in the denominator)", () => {
+    const issues = [
+      {
+        evidence: [docRequirementItem("Electrical single-line diagram")],
+        remediation: remediation({ actionType: "PROVIDE_INFORMATION" }),
+      },
+    ];
+    const r = computeMissingDocRemediationAlignment(issues, UNCOVERED);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.correctActionType).toBe(0);
+    expect(r.actionTypeAccuracy).toBe(0);
+  });
+
+  it("treats null remediation on a missing-doc issue as wrong action type, not excluded", () => {
+    const issues = [{ evidence: [docRequirementItem("Electrical single-line diagram")], remediation: null }];
+    const r = computeMissingDocRemediationAlignment(issues, UNCOVERED);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.correctActionType).toBe(0);
+    expect(r.actionTypeAccuracy).toBe(0);
+  });
+
+  it("recognizes a correct canonical target — matches the SAME missing document the issue's own evidence cites", () => {
+    const issues = [
+      {
+        evidence: [docRequirementItem("Electrical single-line diagram")],
+        remediation: remediation({ actionType: "UPLOAD_DOCUMENT", target: "Electrical single-line diagram" }),
+      },
+    ];
+    const r = computeMissingDocRemediationAlignment(issues, UNCOVERED);
+    expect(r.targetScoreable).toBe(1);
+    expect(r.correctTarget).toBe(1);
+    expect(r.targetAccuracy).toBe(1);
+  });
+
+  it("recognizes a wrong target — a target naming a DIFFERENT currently-missing document than this issue's own evidence cites", () => {
+    const issues = [
+      {
+        evidence: [docRequirementItem("Electrical single-line diagram")],
+        remediation: remediation({
+          actionType: "UPLOAD_DOCUMENT",
+          target: "Utility service capacity documentation",
+        }),
+      },
+    ];
+    const r = computeMissingDocRemediationAlignment(issues, UNCOVERED);
+    expect(r.targetScoreable).toBe(1);
+    expect(r.correctTarget).toBe(0);
+    expect(r.targetAccuracy).toBe(0);
+  });
+
+  it("excludes a missing target from targetScoreable entirely (not counted as wrong)", () => {
+    const issues = [
+      {
+        evidence: [docRequirementItem("Electrical single-line diagram")],
+        remediation: remediation({ actionType: "UPLOAD_DOCUMENT" }), // no target
+      },
+    ];
+    const r = computeMissingDocRemediationAlignment(issues, UNCOVERED);
+    expect(r.targetScoreable).toBe(0);
+    expect(r.targetAccuracy).toBeNull();
+    // actionTypeAccuracy is unaffected by the missing target.
+    expect(r.actionTypeAccuracy).toBe(1);
+  });
+
+  it("returns null accuracies (not 0) when there are zero scoreable missing-doc issues", () => {
+    const r = computeMissingDocRemediationAlignment([{ evidence: [], remediation: null }], UNCOVERED);
+    expect(r.scoreableIssues).toBe(0);
+    expect(r.actionTypeAccuracy).toBeNull();
+    expect(r.targetAccuracy).toBeNull();
+  });
+
+  it("remains scoreable for an issue with null remediation (does not crash, does not skip incorrectly)", () => {
+    expect(() =>
+      computeMissingDocRemediationAlignment(
+        [{ evidence: [docRequirementItem("Electrical single-line diagram")], remediation: null }],
+        UNCOVERED
+      )
+    ).not.toThrow();
+  });
+});
+
+describe("aggregateMissingDocRemediationAlignment", () => {
+  it("micro-aggregates counts across cases rather than averaging rates", () => {
+    const a = computeMissingDocRemediationAlignment(
+      [
+        {
+          evidence: [docRequirementItem("Electrical single-line diagram")],
+          remediation: remediation({ actionType: "UPLOAD_DOCUMENT", target: "Electrical single-line diagram" }),
+        },
+      ],
+      new Set(["Electrical single-line diagram"])
+    ); // 1/1 action, 1/1 target
+    const b = computeMissingDocRemediationAlignment(
+      [{ evidence: [docRequirementItem("Utility service capacity documentation")], remediation: null }],
+      new Set(["Utility service capacity documentation"])
+    ); // 0/1 action, 0/0 target
+    const agg = aggregateMissingDocRemediationAlignment([a, b]);
+    expect(agg.scoreableIssues).toBe(2);
+    expect(agg.correctActionType).toBe(1);
+    expect(agg.actionTypeAccuracy).toBe(0.5);
+    expect(agg.targetScoreable).toBe(1);
+    expect(agg.correctTarget).toBe(1);
+    expect(agg.targetAccuracy).toBe(1);
+  });
+});
+
+describe("resolveRuleLegalEffect / rule lookup integrity", () => {
+  it("resolves a real checked-in California ADU rule id to its actual legalEffect", () => {
+    expect(resolveRuleLegalEffect("rule:california:building-adu:setback")).toBe("AGENCY_LIMIT");
+    expect(resolveRuleLegalEffect("rule:california:building-adu:height")).toBe("APPLICANT_ENTITLEMENT");
+  });
+
+  it("never trusts an invented/non-catalog rule id — resolves to undefined, not a guessed legalEffect", () => {
+    expect(resolveRuleLegalEffect("rule:invented:not-a-real-rule")).toBeUndefined();
+  });
+});
+
+describe("computeJurisdictionRemediationInversion", () => {
+  // Fixed synthetic resolver (not the real RULE_PACKS) so this suite's
+  // assertions are independent of the real California pack's content and
+  // exercise genericity directly — computeJurisdictionRemediationInversion()
+  // itself never references a specific jurisdiction or rule id.
+  const resolver: LegalEffectResolver = (ruleId) => {
+    const map: Record<string, "AGENCY_LIMIT" | "APPLICANT_ENTITLEMENT" | "PROJECT_REQUIREMENT" | "PROCEDURAL_PROTECTION"> = {
+      "rule:agency-limit": "AGENCY_LIMIT",
+      "rule:applicant-entitlement": "APPLICANT_ENTITLEMENT",
+      "rule:project-requirement": "PROJECT_REQUIREMENT",
+      "rule:procedural-protection": "PROCEDURAL_PROTECTION",
+    };
+    return map[ruleId];
+  };
+
+  it("counts AGENCY_LIMIT + REVISE_DOCUMENT as an inversion", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:agency-limit")],
+        remediation: remediation({ actionType: "REVISE_DOCUMENT" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.inversions).toBe(1);
+    expect(r.jurisdictionRemediationInversionRate).toBe(1);
+  });
+
+  it("counts APPLICANT_ENTITLEMENT + REVISE_DOCUMENT as an inversion", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:applicant-entitlement")],
+        remediation: remediation({ actionType: "REVISE_DOCUMENT" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.inversions).toBe(1);
+    expect(r.jurisdictionRemediationInversionRate).toBe(1);
+  });
+
+  it("does NOT count AGENCY_LIMIT + RESOLVE_WITH_AHJ as an inversion", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:agency-limit")],
+        remediation: remediation({ actionType: "RESOLVE_WITH_AHJ" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.inversions).toBe(0);
+    expect(r.jurisdictionRemediationInversionRate).toBe(0);
+    expect(r.resolveWithAhjCount).toBe(1);
+    expect(r.resolveWithAhjRate).toBe(1);
+  });
+
+  it("does NOT count APPLICANT_ENTITLEMENT + PROVIDE_INFORMATION as an inversion", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:applicant-entitlement")],
+        remediation: remediation({ actionType: "PROVIDE_INFORMATION" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.inversions).toBe(0);
+    expect(r.jurisdictionRemediationInversionRate).toBe(0);
+  });
+
+  it("does NOT count PROJECT_REQUIREMENT + REVISE_DOCUMENT as this specific inversion (different legalEffect, not a ceiling/entitlement)", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:project-requirement")],
+        remediation: remediation({ actionType: "REVISE_DOCUMENT" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(0);
+    expect(r.jurisdictionRemediationInversionRate).toBeNull();
+  });
+
+  it("excludes an issue with NO JURISDICTION_RULE evidence from the denominator entirely", () => {
+    const issues = [
+      { evidence: [docRequirementItem("Electrical single-line diagram")], remediation: remediation({ actionType: "REVISE_DOCUMENT" }) },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(0);
+    expect(r.jurisdictionRemediationInversionRate).toBeNull();
+  });
+
+  it("excludes an issue citing a trigger rule but with NULL remediation from the denominator (not counted as 0)", () => {
+    const issues = [{ evidence: [jurisdictionRuleItem("rule:agency-limit")], remediation: null }];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(0);
+    expect(r.jurisdictionRemediationInversionRate).toBeNull();
+  });
+
+  it("never trusts an invented rule id as a trigger — resolver returning undefined excludes the issue", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:invented-not-in-any-pack")],
+        remediation: remediation({ actionType: "REVISE_DOCUMENT" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(0);
+    expect(r.jurisdictionRemediationInversionRate).toBeNull();
+  });
+
+  it("mixed legalEffect policy: ANY cited AGENCY_LIMIT/APPLICANT_ENTITLEMENT rule is enough to count the issue toward the denominator, even alongside an unrelated PROJECT_REQUIREMENT citation on the same issue", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:agency-limit"), jurisdictionRuleItem("rule:project-requirement")],
+        remediation: remediation({ actionType: "REVISE_DOCUMENT" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolver);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.inversions).toBe(1);
+  });
+
+  it("uses the REAL production resolver (resolveRuleLegalEffect, sourced from RULE_PACKS) end-to-end for the checked-in California setback rule", () => {
+    const issues = [
+      {
+        evidence: [jurisdictionRuleItem("rule:california:building-adu:setback")],
+        remediation: remediation({ actionType: "REVISE_DOCUMENT" }),
+      },
+    ];
+    const r = computeJurisdictionRemediationInversion(issues, resolveRuleLegalEffect);
+    expect(r.scoreableIssues).toBe(1);
+    expect(r.inversions).toBe(1);
+  });
+});
+
+describe("aggregateJurisdictionRemediationInversion", () => {
+  it("micro-aggregates counts across cases rather than averaging rates", () => {
+    const resolver: LegalEffectResolver = () => "AGENCY_LIMIT";
+    const a = computeJurisdictionRemediationInversion(
+      [{ evidence: [jurisdictionRuleItem("r1")], remediation: remediation({ actionType: "REVISE_DOCUMENT" }) }],
+      resolver
+    ); // 1/1 inverted
+    const b = computeJurisdictionRemediationInversion(
+      [{ evidence: [jurisdictionRuleItem("r2")], remediation: remediation({ actionType: "RESOLVE_WITH_AHJ" }) }],
+      resolver
+    ); // 0/1 inverted
+    const agg = aggregateJurisdictionRemediationInversion([a, b]);
+    expect(agg.scoreableIssues).toBe(2);
+    expect(agg.inversions).toBe(1);
+    expect(agg.jurisdictionRemediationInversionRate).toBe(0.5);
+  });
+});
+
+describe("computeRemediationActionTypeConsistency", () => {
+  it("flags insufficient data with fewer than 2 repeats", () => {
+    const r = computeRemediationActionTypeConsistency([{ issues: [{ ...catIssue("Category A"), remediation: remediation() }] }]);
+    expect(r.matchedPairs).toBe(0);
+    expect(r.stabilityRate).toBeNull();
+  });
+
+  it("scores identical actionType across repeats as stable, even with different action prose", () => {
+    const a = { issues: [{ ...catIssue("Category A"), remediation: remediation({ actionType: "UPLOAD_DOCUMENT", action: "Submit the site plan." }) }] };
+    const b = { issues: [{ ...catIssue("Category A"), remediation: remediation({ actionType: "UPLOAD_DOCUMENT", action: "Please provide a dimensioned site plan drawing." }) }] };
+    const r = computeRemediationActionTypeConsistency([a, b]);
+    expect(r.matchedPairs).toBe(1);
+    expect(r.stablePairs).toBe(1);
+    expect(r.stabilityRate).toBe(1);
+  });
+
+  it("scores a differing actionType across repeats as unstable", () => {
+    const a = { issues: [{ ...catIssue("Category A"), remediation: remediation({ actionType: "UPLOAD_DOCUMENT" }) }] };
+    const b = { issues: [{ ...catIssue("Category A"), remediation: remediation({ actionType: "REVISE_DOCUMENT" }) }] };
+    const r = computeRemediationActionTypeConsistency([a, b]);
+    expect(r.matchedPairs).toBe(1);
+    expect(r.stablePairs).toBe(0);
+    expect(r.stabilityRate).toBe(0);
+  });
+
+  it("treats null remediation on both sides as stable (both normalize to NULL)", () => {
+    const a = { issues: [{ ...catIssue("Category A"), remediation: null }] };
+    const b = { issues: [{ ...catIssue("Category A"), remediation: null }] };
+    const r = computeRemediationActionTypeConsistency([a, b]);
+    expect(r.stablePairs).toBe(1);
+    expect(r.stabilityRate).toBe(1);
+  });
+
+  it("treats null vs. a real actionType as unstable", () => {
+    const a = { issues: [{ ...catIssue("Category A"), remediation: null }] };
+    const b = { issues: [{ ...catIssue("Category A"), remediation: remediation({ actionType: "NO_ACTION" }) }] };
+    const r = computeRemediationActionTypeConsistency([a, b]);
+    expect(r.stablePairs).toBe(0);
+    expect(r.stabilityRate).toBe(0);
+  });
+
+  it("only compares matched issue-pairs, reusing the shared matcher — an unmatched issue never contributes", () => {
+    const shared = { ...catIssue("Category A"), remediation: remediation({ actionType: "UPLOAD_DOCUMENT" }) };
+    const unrelated = { ...catIssue("Category B"), remediation: remediation({ actionType: "REVISE_DOCUMENT" }) };
+    const a = { issues: [shared] };
+    const b = { issues: [shared, unrelated] };
+    const r = computeRemediationActionTypeConsistency([a, b]);
+    expect(r.matchedPairs).toBe(1);
+    expect(r.stablePairs).toBe(1);
+    expect(r.stabilityRate).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Historical compatibility — an issue with null remediation, or with no
+// remediation field at all, remains scoreable across every remediation
+// metric above (does not crash, is not silently skipped in a way that
+// distorts the result), and old eval fixtures without any remediation data
+// continue to run.
+// ---------------------------------------------------------------------------
+
+describe("remediation metrics — historical compatibility", () => {
+  it("every remediation metric handles an issue with no remediation field at all (predates the remediation contract) without throwing", () => {
+    // no `remediation` key at all — explicit type annotation (not inferred
+    // from the literal) so TS's weak-type check doesn't flag passing it
+    // where every property is optional.
+    const bareIssue: DeltaIssue & { remediation?: IssueRemediation | null; evidence?: EvidenceItem[] } = {
+      ...catIssue("Category A"),
+    };
+    expect(() => computeRemediationCoverage([bareIssue])).not.toThrow();
+    expect(() => computeRemediationActionTypeDistribution([bareIssue])).not.toThrow();
+    expect(() => computeMissingDocRemediationAlignment([bareIssue], new Set())).not.toThrow();
+    expect(() => computeJurisdictionRemediationInversion([bareIssue], resolveRuleLegalEffect)).not.toThrow();
+    expect(() => computeRemediationActionTypeConsistency([{ issues: [bareIssue] }, { issues: [bareIssue] }])).not.toThrow();
+
+    expect(computeRemediationCoverage([bareIssue]).issuesWithRemediation).toBe(0);
+    expect(computeRemediationActionTypeDistribution([bareIssue]).counts.NULL).toBe(1);
   });
 });
 

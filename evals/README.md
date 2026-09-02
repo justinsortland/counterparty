@@ -52,6 +52,12 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   `DOCUMENT_REQUIREMENT`. Currently returns "not measured" for every case and
   the whole run — see "Evidence-label grounding (human-reviewed)" below for
   why.
+- **Remediation metrics**: structural/mechanical signals over each issue's
+  optional `remediation` field (`lib/ai/reviewer.ts`'s `IssueRemediation`) —
+  presence (coverage), action-type distribution, missing-document
+  action-type/target alignment, a `legalEffect` inversion rate for
+  `AGENCY_LIMIT`/`APPLICANT_ENTITLEMENT` jurisdiction rules, and action-type
+  stability across repeats. See "Remediation metrics" below.
 
 ## What this benchmark does NOT measure
 
@@ -88,6 +94,11 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   isn't `HUMAN_REVIEWED`, so it currently reports "not measured" for every
   case and the whole run. This is not a placeholder or stubbed formula; it is
   a real, tested metric with zero approved inputs.
+- **Whether remediation prose "sounds good."** The remediation metrics below
+  are structural/mechanical (actionType, target, evidence-type presence) —
+  none of them score the free-form `remediation.action` text for tone,
+  clarity, or persuasiveness, and no raw remediation text is ever included in
+  the eval's own markdown/console output.
 
 ## What missing-doc precision/recall/F1 actually measures
 
@@ -781,6 +792,168 @@ running the reviewer and copying its output, which would be circular rather
 than ground truth. They require human review before they can be promoted to
 `HUMAN_REVIEWED` and start contributing to the metric.
 
+## Remediation metrics
+
+Structural/mechanical instrumentation over `ParsedIssue.remediation`
+(`lib/ai/reviewer.ts`'s `IssueRemediation`) — the optional `{ actionType,
+action, target? }` next-step field added by the "Add structured issue
+remediation" commit and tightened by "Validate remediation targets against
+missing documents." These metrics observe that CONTRACT's behavior across
+eval runs; they do NOT change, relax, or re-implement remediation validation
+itself (still entirely `lib/ai/reviewer.ts`'s job — no deterministic
+`actionType`/`legalEffect` coercion exists anywhere, in production or in this
+harness). No metric here scores the free-form `action` prose, and no raw
+remediation text appears in this harness's own output.
+
+### Remediation coverage
+
+`issues with non-null remediation / total issues`, across a case's (or run's)
+valid repeats. `NO_ACTION` is a structurally-complete, valid
+`IssueRemediation` value and counts as PRESENT — only an actual `null`
+remediation counts as absence. Not a pass/fail quality bar: some issue
+classes may legitimately have null remediation (see
+`validateRemediation()`'s doc comment in `lib/ai/reviewer.ts`), so 100%
+coverage is never asserted to be required.
+
+Field names: `CaseMetrics.remediationCoverage` (per case),
+`EvalMetrics.overallRemediationCoverage` (run-level, micro-aggregated — same
+convention as `aggregateEvidenceCoverage`). See `lib/eval/metrics.ts` →
+`computeRemediationCoverage` / `aggregateRemediationCoverage`.
+
+### Action-type distribution
+
+Diagnostic only, never pass/fail: counts/rates for each of the five
+`RemediationActionType` values plus a sixth `"NULL"` bucket for an issue with
+no remediation at all — a single compact distribution object, matching the
+multi-category-breakdown style `ConfusionMatrix` already uses elsewhere in
+this harness, rather than five separate top-level metrics.
+
+Field names: `CaseMetrics.remediationActionTypeDistribution` (per case),
+`EvalMetrics.overallRemediationActionTypeDistribution` (run-level, counts
+summed across cases, rates recomputed from the sums). See
+`lib/eval/metrics.ts` → `computeRemediationActionTypeDistribution` /
+`aggregateRemediationActionTypeDistribution`.
+
+### Missing-document remediation alignment
+
+"Missing-document issue" is identified MECHANICALLY, never from issue prose
+and never from a human-authored expected label: an issue counts if its
+resolved evidence (`ParsedIssue.evidence`) cites at least one
+`DOCUMENT_REQUIREMENT` item whose label is in that call's
+`computeCoverage(requiredDocuments, artifacts).uncovered` set — the SAME
+currently-missing-document computation `lib/ai/reviewer.ts`'s
+`validateRemediation()` already uses to validate `UPLOAD_DOCUMENT.target`
+against. Reusing this exact set (rather than a human missing-doc label, or
+inferring a document name from issue prose) keeps the metric mechanical and
+keeps it aligned with what the model was actually validated against for that
+specific call.
+
+- **Missing-document action-type accuracy**: among scoreable missing-document
+  issues (per the definition above), the fraction whose
+  `remediation.actionType === "UPLOAD_DOCUMENT"`. A `null` remediation, or any
+  other `actionType`, counts against this rate (not excluded).
+- **Missing-document target accuracy**: among the scoreable
+  `UPLOAD_DOCUMENT`-actionType issues that additionally carry a non-null
+  `target`, the fraction whose `target` matches the label of one of THAT
+  issue's own cited (currently-missing) `DOCUMENT_REQUIREMENT` items — i.e.
+  the target names the SAME missing document the issue is actually about, not
+  merely some other currently-missing document (`lib/ai/reviewer.ts`'s own
+  target validation already guarantees the target is SOME real missing
+  document; this metric checks it's the RIGHT one). A missing/undefined
+  target is excluded from this rate's denominator entirely (not counted as
+  wrong).
+
+Field names: `CaseMetrics.missingDocRemediationAlignment` (per case),
+`EvalMetrics.overallMissingDocRemediationAlignment` (run-level,
+micro-aggregated). See `lib/eval/metrics.ts` →
+`isMissingDocumentIssue` / `computeMissingDocRemediationAlignment` /
+`aggregateMissingDocRemediationAlignment`.
+
+### Jurisdiction remediation inversion rate (highest priority)
+
+For an issue grounded in an `AGENCY_LIMIT` (a ceiling on what the agency may
+require) or `APPLICANT_ENTITLEMENT` (an allowance/protection owed to the
+applicant) `JURISDICTION_RULE`, a `REVISE_DOCUMENT` remediation is a likely
+INVERSION of the rule's actual legal effect — it tells the applicant to
+change their design to satisfy a stricter local requirement, or to give up a
+protected entitlement, exactly the opposite of what `buildSystemPrompt()`'s
+remediation guidance instructs the model to do by default (prefer
+`RESOLVE_WITH_AHJ` when the facts support it).
+
+**`legalEffect` resolution is fully generic — never hardcoded to a specific
+jurisdiction or rule id.** `computeJurisdictionRemediationInversion()` takes a
+`LegalEffectResolver` (`ruleId -> LegalEffect | undefined`) as a parameter,
+so the metric function itself never references California or any specific
+rule id; it is unit-tested against a synthetic resolver independent of the
+real rule packs. Production wiring (`runner.ts`) supplies
+`resolveRuleLegalEffect()`, which resolves a `JURISDICTION_RULE` evidence
+item's id against every checked-in `RulePack` in `RULE_PACKS`
+(`lib/rules/select-pack.ts`) — real, server-controlled data, never a
+model-authored label. An id absent from every pack (hallucinated or stale)
+resolves to `undefined` and is never trusted as some default legal effect.
+
+- **Numerator**: issues citing >= 1 `AGENCY_LIMIT`/`APPLICANT_ENTITLEMENT`
+  jurisdiction rule whose `remediation.actionType === "REVISE_DOCUMENT"`.
+- **Denominator**: issues citing >= 1 `AGENCY_LIMIT`/`APPLICANT_ENTITLEMENT`
+  jurisdiction rule WITH non-null remediation. An issue citing such a rule but
+  with null remediation is excluded entirely (nothing to classify as inverted
+  or not), never counted as 0.
+- **Mixed-`legalEffect` policy** (deliberately simple): if an issue cites
+  multiple `JURISDICTION_RULE` items with different legal effects, citing ANY
+  `AGENCY_LIMIT`/`APPLICANT_ENTITLEMENT` rule is enough to put the issue in
+  the denominator — a conservative "don't miss a potential inversion" policy,
+  not a legal rule-composition engine. Requiring ALL cited rules to agree
+  would let one `AGENCY_LIMIT`/`APPLICANT_ENTITLEMENT` citation hide behind an
+  unrelated co-cited rule on the same issue.
+
+**LOWER IS BETTER. This is diagnostic only** — no CI threshold is derived from
+it, and no automatic `actionType`/`legalEffect` coercion exists anywhere as a
+result of this metric (in production or in this harness). It exists so this
+specific failure mode can be OBSERVED against real model behavior before any
+stronger server-side response is considered — that decision is explicitly out
+of scope for this commit.
+
+A secondary, purely directional diagnostic (`resolveWithAhjRate`) is computed
+over the SAME scoreable issues: how often `actionType === "RESOLVE_WITH_AHJ"`.
+Not asserted to be 100% — `PROVIDE_INFORMATION` or `NO_ACTION` can be
+legitimate choices too for some `AGENCY_LIMIT`/`APPLICANT_ENTITLEMENT`-cited
+issues; no hard threshold is attached to this number either.
+
+Field names: `CaseMetrics.jurisdictionRemediationInversion` (per case),
+`EvalMetrics.overallJurisdictionRemediationInversion` (run-level,
+micro-aggregated). See `lib/eval/metrics.ts` → `resolveRuleLegalEffect` /
+`computeJurisdictionRemediationInversion` /
+`aggregateJurisdictionRemediationInversion`.
+
+### Action-type consistency across repeats
+
+Reuses the SAME shared issue-matcher (`matchIssuePairs()`) issue-level
+consistency, evidence-reference consistency, and evidence-label grounding
+above already rely on — no new matching system. For every matched issue-pair
+across a case's valid repeats, compares each side's NORMALIZED `actionType`
+(a `null` remediation normalizes to `"NULL"`, the same bucket the action-type
+distribution metric above uses) — NEVER the free-form `action` prose, so
+wording differences alone can never count as instability.
+
+Field names: `CaseMetrics.remediationActionTypeConsistency` (per case — `{
+matchedPairs, stablePairs, stabilityRate }`), `EvalMetrics.
+meanRemediationActionTypeConsistency` (run-level — mean of each case's own
+`stabilityRate`, excluding cases with `matchedPairs === 0`; same convention
+as `meanEvidenceConsistencyScore`, for direct comparability; deliberately no
+micro-aggregate helper exists for this one, mirroring
+`computeEvidenceConsistency`'s same choice). See `lib/eval/metrics.ts` →
+`computeRemediationActionTypeConsistency`.
+
+### Human-reviewed remediation labels — none added this commit
+
+No new `HUMAN_REVIEWED` expected-remediation labels (e.g. an expected
+`actionType`/`target`) were added to any of the 12 cases. The metrics above
+are mechanical/structural against the production contract itself (evidence
+types, `computeCoverage()`, the real rule-pack `legalEffect`), not against a
+human-authored expected remediation value, so they do not need one to be
+meaningful. Adding a real expected-remediation label schema is deferred
+rather than fabricated to make this section look more complete.
+
 ## Reusing this harness for a future baseline comparison
 
 Every run's metadata (`RunMetadata` in `lib/eval/types.ts`) captures: model id
@@ -844,3 +1017,10 @@ comparison support.
   the metric reports "not measured" everywhere until a human reviews and
   approves at least one label. See "Evidence-label grounding (human-reviewed)"
   above.
+- Remediation metrics have zero `HUMAN_REVIEWED` expected-remediation labels
+  (none were added this commit — see "Human-reviewed remediation labels" under
+  "Remediation metrics" above) — every remediation metric is mechanical
+  against the production contract itself, not scored against a human-authored
+  expected `actionType`/`target`. The jurisdiction remediation inversion rate
+  is diagnostic only with no CI threshold, and none of the remediation metrics
+  score the free-form `action` prose.

@@ -1,6 +1,11 @@
 import { computeMissingDocMetrics, impliedVerdictFromSeverities } from "./metrics";
 import type { BenchmarkRun, CaseMetrics } from "./types";
-import type { ConfusionMatrix, PairwiseAgreementResult } from "./metrics";
+import type {
+  ConfusionMatrix,
+  PairwiseAgreementResult,
+  RemediationActionTypeDistribution,
+  RemediationDistributionKey,
+} from "./metrics";
 
 function pct(n: number): string {
   return `${(n * 100).toFixed(0)}%`;
@@ -26,6 +31,23 @@ function pairwiseCell(r: PairwiseAgreementResult): string {
   return r.insufficientData
     ? "N/A (< 2 valid repeats)"
     : `${pct(r.agreementRate as number)} (${r.agreementPairs}/${r.pairs})`;
+}
+
+const REMEDIATION_DISTRIBUTION_DISPLAY_ORDER: RemediationDistributionKey[] = [
+  "UPLOAD_DOCUMENT",
+  "REVISE_DOCUMENT",
+  "PROVIDE_INFORMATION",
+  "RESOLVE_WITH_AHJ",
+  "NO_ACTION",
+  "NULL",
+];
+
+/** Renders a RemediationActionTypeDistribution as a single compact "KEY: N% (count), ..." string — never the raw remediation `action` prose, only counts/rates per actionType. "N/A" when absent or empty (nothing to distribute over). */
+function distributionCell(d: RemediationActionTypeDistribution | undefined): string {
+  if (!d || d.total === 0) return "N/A";
+  return REMEDIATION_DISTRIBUTION_DISPLAY_ORDER.map(
+    (k) => `${k}: ${pctOrNA(d.rates[k])} (${d.counts[k]})`
+  ).join(", ");
 }
 
 function confusionMatrixTable(matrix: ConfusionMatrix): string {
@@ -209,6 +231,64 @@ export function toMarkdownSummary(run: BenchmarkRun): string {
   }
   lines.push("");
 
+  // -------------------------------------------------------------------------
+  // Remediation metrics (remediation calibration + eval instrumentation
+  // commit) — see evals/README.md "Remediation metrics". Diagnostic
+  // instrumentation over the structured `remediation` contract lib/ai/
+  // reviewer.ts enforces/persists (Commit 1 of this milestone) — this section
+  // does not change, relax, or re-implement that contract. Never renders raw
+  // remediation `action` prose — only actionType/target-derived aggregate
+  // rates and counts, matching the same convention the evidence-grounding
+  // section above already uses for evidenceRefs.
+  // -------------------------------------------------------------------------
+
+  lines.push(`## Remediation metrics`);
+  lines.push("");
+  lines.push(`| Metric | Value |`);
+  lines.push(`|---|---|`);
+  lines.push(
+    `| Remediation coverage (issues with non-null remediation / total issues; NO_ACTION counts as present) | ${pctOrNA(metrics.overallRemediationCoverage?.coverageRate)}${
+      metrics.overallRemediationCoverage
+        ? ` (${metrics.overallRemediationCoverage.issuesWithRemediation}/${metrics.overallRemediationCoverage.totalIssues})`
+        : ""
+    } |`
+  );
+  lines.push(
+    `| Action-type distribution (diagnostic only) | ${distributionCell(metrics.overallRemediationActionTypeDistribution)} |`
+  );
+  lines.push(
+    `| Missing-doc action-type accuracy (UPLOAD_DOCUMENT rate among mechanically-identified missing-doc issues) | ${pctOrNA(metrics.overallMissingDocRemediationAlignment?.actionTypeAccuracy)}${
+      metrics.overallMissingDocRemediationAlignment
+        ? ` (${metrics.overallMissingDocRemediationAlignment.correctActionType}/${metrics.overallMissingDocRemediationAlignment.scoreableIssues})`
+        : ""
+    } |`
+  );
+  lines.push(
+    `| Missing-doc target accuracy (among UPLOAD_DOCUMENT remediations with a target) | ${pctOrNA(metrics.overallMissingDocRemediationAlignment?.targetAccuracy)}${
+      metrics.overallMissingDocRemediationAlignment
+        ? ` (${metrics.overallMissingDocRemediationAlignment.correctTarget}/${metrics.overallMissingDocRemediationAlignment.targetScoreable})`
+        : ""
+    } |`
+  );
+  lines.push(
+    `| Jurisdiction remediation inversion rate (AGENCY_LIMIT/APPLICANT_ENTITLEMENT rule → REVISE_DOCUMENT; LOWER IS BETTER, diagnostic only) | ${pctOrNA(metrics.overallJurisdictionRemediationInversion?.jurisdictionRemediationInversionRate)}${
+      metrics.overallJurisdictionRemediationInversion
+        ? ` (${metrics.overallJurisdictionRemediationInversion.inversions}/${metrics.overallJurisdictionRemediationInversion.scoreableIssues})`
+        : ""
+    } |`
+  );
+  lines.push(
+    `| RESOLVE_WITH_AHJ rate among AGENCY_LIMIT/APPLICANT_ENTITLEMENT-cited issues (diagnostic only, not asserted to be 100%) | ${pctOrNA(metrics.overallJurisdictionRemediationInversion?.resolveWithAhjRate)}${
+      metrics.overallJurisdictionRemediationInversion
+        ? ` (${metrics.overallJurisdictionRemediationInversion.resolveWithAhjCount}/${metrics.overallJurisdictionRemediationInversion.scoreableIssues})`
+        : ""
+    } |`
+  );
+  lines.push(
+    `| Action-type consistency across repeats (mean per-case; matched issue-pairs with the same normalized actionType) | ${pctOrNA(metrics.meanRemediationActionTypeConsistency)} |`
+  );
+  lines.push("");
+
   lines.push(`## Per-case results`);
   lines.push("");
   lines.push(
@@ -232,6 +312,19 @@ export function toMarkdownSummary(run: BenchmarkRun): string {
   for (const c of metrics.perCase) {
     lines.push(
       `| ${c.caseId} | ${pctOrNA(c.evidenceCoverage?.coverageRate)} | ${numOrNA(c.evidenceRefsPerIssue?.meanRefsPerIssue)} | ${pctOrNA(c.evidenceConsistency?.meanJaccardSimilarity)} | ${pctOrNA(c.groundingValidationFailureRate?.groundingValidationFailureRate)} |`
+    );
+  }
+  lines.push("");
+
+  lines.push(`## Per-case remediation`);
+  lines.push("");
+  lines.push(
+    `| Case | Remediation coverage | Action-type distribution | Missing-doc action-type acc. | Missing-doc target acc. | Jurisdiction inversion rate | RESOLVE_WITH_AHJ rate | Action-type consistency |`
+  );
+  lines.push(`|---|---|---|---|---|---|---|---|`);
+  for (const c of metrics.perCase) {
+    lines.push(
+      `| ${c.caseId} | ${pctOrNA(c.remediationCoverage?.coverageRate)} | ${distributionCell(c.remediationActionTypeDistribution)} | ${pctOrNA(c.missingDocRemediationAlignment?.actionTypeAccuracy)} | ${pctOrNA(c.missingDocRemediationAlignment?.targetAccuracy)} | ${pctOrNA(c.jurisdictionRemediationInversion?.jurisdictionRemediationInversionRate)} | ${pctOrNA(c.jurisdictionRemediationInversion?.resolveWithAhjRate)} | ${pctOrNA(c.remediationActionTypeConsistency?.stabilityRate)} |`
     );
   }
   lines.push("");
