@@ -148,10 +148,59 @@ describe("processReviewJob — success path", () => {
         result: RESULT,
         reviewProfileId: "generic",
         reviewProfileVersion: "v1",
+        // SUBMISSION_ROW.jurisdiction is "Example County" — not California
+        // — so selectRulePack() (real, unmocked module) resolves to null
+        // and both provenance fields are null.
+        rulePackId: null,
+        rulePackVersion: null,
       },
       job
     );
     expect(mockFailReviewJob).not.toHaveBeenCalled();
+  });
+});
+
+describe("processReviewJob — rule-pack provenance (Commit 2)", () => {
+  it("persists the real applicable pack's id/version when jurisdiction is California and the profile matches the pilot pack", async () => {
+    mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, jurisdiction: "Testville, CA" });
+    mockSelectProfile.mockReturnValue({ id: "building-adu" });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rulePackId: "california-building-adu",
+        rulePackVersion: "v1",
+      }),
+      job
+    );
+  });
+
+  it("persists null/null when jurisdiction is California but the profile has no applicable pack", async () => {
+    mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, jurisdiction: "Testville, CA" });
+    mockSelectProfile.mockReturnValue({ id: "generic" });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
+      expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+      job
+    );
+  });
+
+  it("persists null/null when the profile matches the pilot pack but jurisdiction is not California", async () => {
+    mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, jurisdiction: "Example County" });
+    mockSelectProfile.mockReturnValue({ id: "building-adu" });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
+      expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+      job
+    );
   });
 });
 

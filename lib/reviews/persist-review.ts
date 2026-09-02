@@ -30,6 +30,17 @@ export type PersistReviewResultParams = {
   // — persistReviewCore() below must persist exactly what was passed in.
   reviewProfileId: string;
   reviewProfileVersion: string;
+  // The id/version of the jurisdiction rule pack (lib/rules/select-pack.ts's
+  // selectRulePack()) actually supplied to THIS specific runReview() call —
+  // mirroring reviewProfileId/reviewProfileVersion above: passed through as
+  // data from the caller, never re-derived here. null when no rule pack
+  // applied to this review's jurisdiction/profile. Optional (defaults to
+  // null below) purely so pre-existing call sites/tests that predate this
+  // commit's rule-pack wiring keep compiling unchanged; the one real
+  // production caller (lib/jobs/process-review-job.ts) always passes both
+  // explicitly.
+  rulePackId?: string | null;
+  rulePackVersion?: string | null;
 };
 
 const MAX_SERIALIZABLE_ATTEMPTS = 3;
@@ -60,7 +71,16 @@ async function persistReviewCore(
   params: PersistReviewResultParams,
   onCommit?: (tx: Prisma.TransactionClient) => Promise<void>
 ): Promise<void> {
-  const { workspaceId, submissionId, submission, result, reviewProfileId, reviewProfileVersion } = params;
+  const {
+    workspaceId,
+    submissionId,
+    submission,
+    result,
+    reviewProfileId,
+    reviewProfileVersion,
+    rulePackId = null,
+    rulePackVersion = null,
+  } = params;
 
   const hasCritical = result.issues.some((i) => i.severity === "CRITICAL");
   const newStatus: SubmissionStatus = hasCritical ? "NEEDS_REVISION" : "REVIEWED";
@@ -98,6 +118,8 @@ async function persistReviewCore(
               promptVersion: PROMPT_VERSION,
               reviewProfileId,
               reviewProfileVersion,
+              rulePackId,
+              rulePackVersion,
               rawPayload: result.rawPayload,
               verdict: result.verdict,
               summary: result.summary,

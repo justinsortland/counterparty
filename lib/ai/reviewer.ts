@@ -2,6 +2,14 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { IssueSeverity, PermitType, ProjectType, ReviewVerdict } from "@prisma/client";
 import type { ReviewProfile } from "./review-profiles";
 import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
+// Checked-in, server-only jurisdiction rule-pack foundation (lib/rules/*.ts)
+// — pure data + deterministic selector/gate functions, no DB/Supabase
+// dependency, so importing it here does not compromise reviewer.ts's
+// DB-free loadability (see the ExtractedPage type-only-import comment
+// below). buildJurisdictionRuleItems() below is the ONLY place these are
+// used — reused as-is, never reimplemented.
+import { selectRulePack } from "../rules/select-pack";
+import { getReviewedRules } from "../rules/reviewed-rules";
 // Type-only import — erased at compile time, no runtime dependency on
 // pdfjs-dist or any extraction logic. reviewer.ts only ever CONSUMES
 // Commit 1's already-extracted/cached ExtractedPage[] shape (threaded
@@ -28,7 +36,7 @@ import type { ExtractedPage } from "../documents/extract-pdf";
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";
-export const PROMPT_VERSION = "v7r-evidence-docx";
+export const PROMPT_VERSION = "v8-jurisdiction-rules";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -129,9 +137,24 @@ export type ParsedIssue = {
 
 export type EvidenceItem = {
   id: string;
-  type: "SCOPE_FACT" | "ARTIFACT" | "DOCUMENT_REQUIREMENT" | "DOCUMENT_EXCERPT";
+  type: "SCOPE_FACT" | "ARTIFACT" | "DOCUMENT_REQUIREMENT" | "DOCUMENT_EXCERPT" | "JURISDICTION_RULE";
   label: string;
   value?: string;
+  // Server-controlled official-source metadata for a JURISDICTION_RULE item
+  // ONLY — populated exclusively from the checked-in rule pack (lib/rules/
+  // *.ts's JurisdictionRule.sourceUrl/sourceName), never from model output
+  // (the model never returns or constructs a URL — see buildSystemPrompt()'s
+  // jurisdiction-rule guidance). Both fields are optional so every
+  // EvidenceItem literal for the four pre-existing types, and any
+  // historical persisted evidence JSON predating this commit, continue to
+  // satisfy this type/parse unchanged (see lib/reviews/format-evidence.ts's
+  // parseEvidenceItems(), which is untouched by this commit — UI rendering
+  // of these two fields is Commit 3's job). Two separate fields (not one
+  // metadata bag) because they are two genuinely distinct, already-typed
+  // pieces of server data on JurisdictionRule itself (sourceName vs.
+  // sourceUrl), not an arbitrary/growing set.
+  sourceUrl?: string;
+  sourceName?: string;
 };
 
 export type ReviewResult = {
@@ -390,6 +413,53 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
   return items;
 }
 
+// JURISDICTION_RULE evidence — Commit 2 (jurisdiction/code-source
+// grounding).
+//
+// Reuses the existing rule-pack selector/gate functions as-is — no
+// duplicated applicability/status logic here:
+//   jurisdiction + selected ReviewProfile.id -> selectRulePack() (lib/rules/
+//   select-pack.ts) -> applicable RulePack | null -> getReviewedRules()
+//   (lib/rules/reviewed-rules.ts) -> HUMAN_REVIEWED rules only, in the
+//   pack's own checked-in array order (deterministic; no sorting/retrieval).
+// selectRulePack() already returns null for an unsupported/ambiguous
+// jurisdiction (isCaliforniaJurisdiction() is conservative by design — not
+// broadened here) or an unsupported profile — this function then produces
+// zero JURISDICTION_RULE items, exactly like any other "nothing applies"
+// catalog family.
+//
+// Label carries the rule's title/section (model- and later UI-facing
+// identity text); value carries the curated, already-source-reviewed
+// content the model needs to apply the rule correctly (legal effect, rule
+// statement, applicability, caveats, reviewer guidance) — verbatim from the
+// checked-in JurisdictionRule fields, never rewritten or summarized here.
+// sourceUrl/sourceName are carried on the item's own typed fields (not
+// folded into value) specifically so a later resolved-evidence snapshot
+// (see runReview() below / lib/reviews/persist-review.ts) preserves
+// official-source identity separately from the model-facing prose, without
+// ever asking the model to see, return, or reconstruct a URL — the model
+// receives only the rule's stable id/title/section/statement text below,
+// never sourceUrl itself.
+function buildJurisdictionRuleItems(input: ReviewInput): EvidenceItem[] {
+  const pack = selectRulePack(input.jurisdiction, input.profile.id);
+  if (!pack) return [];
+
+  return getReviewedRules(pack).map((rule) => ({
+    id: rule.id,
+    type: "JURISDICTION_RULE",
+    label: `${rule.title} — ${rule.sourceSection}`,
+    value: [
+      `Legal effect: ${rule.legalEffect}`,
+      `Rule: ${rule.ruleStatement}`,
+      `Applicability: ${rule.applicability}`,
+      `Caveats: ${rule.caveats}`,
+      `Reviewer guidance: ${rule.reviewerGuidance}`,
+    ].join("\n"),
+    sourceUrl: rule.sourceUrl,
+    sourceName: rule.sourceName,
+  }));
+}
+
 // Builds the evidence catalog for ONE runReview() call, deterministically,
 // from that call's ReviewInput alone — no persistence, no cross-call state,
 // no memoization. The returned array (and any ID set derived from it) must
@@ -398,11 +468,12 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
 // Ordering is fixed and deterministic: scope facts (fixed field order) →
 // artifacts (existing stable query order, as given in input.artifacts) →
 // document requirements (profile.requiredDocuments's existing array order)
-// → document excerpts (see buildDocumentExcerptItems() — appended last,
-// preserving the three pre-existing families' relative order unchanged;
-// excerpts are the newest/most granular family, so placing them last keeps
-// the higher-level scope/artifact/requirement facts first without
-// reordering anything that existed before this commit).
+// → document excerpts (see buildDocumentExcerptItems()) → jurisdiction
+// rules (see buildJurisdictionRuleItems() — appended last, in the pack's
+// own checked-in order). Each newer family is appended after the previous
+// ones, preserving every earlier family's relative order unchanged; this
+// keeps the higher-level scope/artifact/requirement facts first without
+// reordering anything that existed before this commit.
 export function buildEvidenceCatalog(input: ReviewInput): EvidenceItem[] {
   const catalog: EvidenceItem[] = [];
 
@@ -476,6 +547,7 @@ export function buildEvidenceCatalog(input: ReviewInput): EvidenceItem[] {
   }
 
   catalog.push(...buildDocumentExcerptItems(input));
+  catalog.push(...buildJurisdictionRuleItems(input));
 
   return catalog;
 }
@@ -537,6 +609,13 @@ Evidence grounding (applies to every issue):
 - evidenceRefs are citations supporting the issue, not free-form reasoning text.
 - DOCUMENT_EXCERPT catalog items contain text Counterparty extracted directly from an uploaded document — from a PDF or from another supported document type. A PDF excerpt's id/label may include a real page number; other document types (e.g. DOCX) have no true page numbers and are identified by excerpt/chunk locators instead — never invent a page number for a document type that does not have one. When a finding depends on what an uploaded document actually contains, cite the relevant DOCUMENT_EXCERPT id(s) — do not infer a document's contents from an ARTIFACT item alone (a filename or label describes what a document is, not what it says).
 - If the supplied DOCUMENT_EXCERPT text does not support a claim, do not make the claim. For a document that is missing entirely, keep using DOCUMENT_REQUIREMENT evidence — never cite or imply an excerpt for a document that was not attached.
+- JURISDICTION_RULE catalog items are server-supplied, human-reviewed jurisdiction/source rules — they are not model-authored text and not the same thing as codeReference. Cite a JURISDICTION_RULE id only when it is present in the EVIDENCE CATALOG supplied for this call. Never invent a rule id. Never invent, complete, or repeat from memory a source URL, statute citation, or official-source name — the catalog entry is the only trustworthy source, it does not include a URL for you to cite, and turning your own memory of a statute into a citation does not make it verified evidence. If a regulatory or code claim is not supported by an applicable JURISDICTION_RULE actually supplied for this call, do not present that claim as source-verified — you may still note an unverified reference via codeReference under its existing meaning, but it must not be treated as grounded evidence.
+- Each JURISDICTION_RULE entry states a "Legal effect" that controls how it may be used:
+  - PROJECT_REQUIREMENT: may support a direct project deficiency once the rule's applicability is established by the supplied facts.
+  - AGENCY_LIMIT: a ceiling on what the local agency may require — the design itself is never a deficiency merely for meeting or exceeding this rule's threshold. Only raise a finding when the submission establishes the agency is imposing, or the project is otherwise subject to, a conflicting local requirement stricter than this limit.
+  - APPLICANT_ENTITLEMENT: an allowance or protection available to the applicant once applicability is established — do not present the protected allowance itself as a project deficiency. Only raise a finding when the submission establishes the applicant is entitled to the allowance and a stated requirement conflicts with or denies it.
+  - PROCEDURAL_PROTECTION: may support a procedural or process finding only, never a substantive design deficiency.
+  In every case, only raise a JURISDICTION_RULE-grounded finding when the rule's applicability conditions are actually established by the supplied facts — do not assume attached/detached status, transit proximity, multistory/multifamily context, or a conflicting local requirement that is not stated. The pilot rule set is intentionally incomplete: raising document-completeness, missing-document, or scope/document observations without a JURISDICTION_RULE citation remains fully valid.
 
 Severity definitions:
 - CRITICAL: causes automatic rejection; must be resolved before any approval

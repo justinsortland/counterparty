@@ -6,6 +6,7 @@ import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer
 // same note on this import in lib/ai/reviewer.ts).
 import type { ExtractedChunk, ExtractedPage } from "@/lib/documents/extract-pdf";
 import { selectProfile, REVIEW_PROFILES_VERSION } from "@/lib/ai/review-profiles";
+import { selectRulePack } from "../rules/select-pack";
 import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
 import { failReviewJob } from "@/lib/jobs/review-jobs";
 import { ensureArtifactExtraction } from "@/lib/documents/ensure-artifact-extraction";
@@ -113,6 +114,14 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
 
   try {
     const profile = selectProfile(submission.permitType, submission.projectType);
+    // Same (jurisdiction, profile.id) pair used to build the ReviewInput
+    // passed to runReview() below (via buildReviewInput()/buildEvidenceCatalog()
+    // in lib/ai/reviewer.ts, which independently calls selectRulePack() the
+    // same way) — computed once here so the Review row's rulePackId/
+    // rulePackVersion provenance always reflects the pack actually supplied
+    // to THIS specific model call, never re-derived after the fact. null
+    // when no pack applies to this jurisdiction/profile.
+    const rulePack = selectRulePack(submission.jurisdiction, profile.id);
 
     // Phase 2: ensure a cached text-extraction result exists for each PDF
     // artifact before building the review input. One artifact's extraction
@@ -175,6 +184,8 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
         // runReview() above — not re-derived here.
         reviewProfileId: profile.id,
         reviewProfileVersion: REVIEW_PROFILES_VERSION,
+        rulePackId: rulePack?.id ?? null,
+        rulePackVersion: rulePack?.version ?? null,
       },
       job
     );

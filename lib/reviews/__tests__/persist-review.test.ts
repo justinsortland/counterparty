@@ -547,6 +547,220 @@ describe("persistReviewResult — status derivation", () => {
   });
 });
 
+describe("persistReviewResult / persistReviewResultAndCompleteJob — rule-pack provenance (Commit 2)", () => {
+  it("persists the given rulePackId/rulePackVersion on the Review row", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      rulePackId: "california-building-adu",
+      rulePackVersion: "v1",
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          rulePackId: "california-building-adu",
+          rulePackVersion: "v1",
+        }),
+      })
+    );
+  });
+
+  it("persists null/null when the caller passes rulePackId/rulePackVersion as null (unsupported jurisdiction/profile)", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      rulePackId: null,
+      rulePackVersion: null,
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+      })
+    );
+  });
+
+  it("defaults to null/null when the caller omits rulePackId/rulePackVersion entirely (historical/pre-wiring call shape)", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+      })
+    );
+  });
+
+  it("persists rule-pack provenance identically via persistReviewResultAndCompleteJob (worker path), through the same shared core", async () => {
+    await persistReviewResultAndCompleteJob(
+      {
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
+        rulePackId: "california-building-adu",
+        rulePackVersion: "v1",
+        result: resultWith(),
+      },
+      CLAIMED_JOB
+    );
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          rulePackId: "california-building-adu",
+          rulePackVersion: "v1",
+        }),
+      })
+    );
+  });
+});
+
+describe("persistReviewResult — JURISDICTION_RULE evidence persistence (Commit 2)", () => {
+  const RULE_EVIDENCE = {
+    id: "rule:california:building-adu:setback",
+    type: "JURISDICTION_RULE" as const,
+    label: "ADU Setback — State Maximum — Gov. Code §§ 66314(d)(7), 66321(b)(3)",
+    value: "Legal effect: AGENCY_LIMIT\nRule: A local agency cannot require more than a 4-foot side/rear setback...",
+    sourceUrl:
+      "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+    sourceName: "California Government Code",
+  };
+
+  it("persists a resolved JURISDICTION_RULE evidence snapshot exactly as provided, including server-controlled sourceUrl/sourceName", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      rulePackId: "california-building-adu",
+      rulePackVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Setback",
+            description: "Local agency requires a stricter setback than the state maximum allows.",
+            codeReference: null,
+            evidenceRefs: ["rule:california:building-adu:setback"],
+            evidence: [RULE_EVIDENCE],
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: { create: [expect.objectContaining({ evidence: [RULE_EVIDENCE] })] },
+        }),
+      })
+    );
+  });
+
+  it("a stray model-authored source-like field on the issue never overrides the persisted server-controlled sourceUrl", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      rulePackId: "california-building-adu",
+      rulePackVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Setback",
+            description: "Local agency requires a stricter setback than the state maximum allows.",
+            codeReference: null,
+            evidenceRefs: ["rule:california:building-adu:setback"],
+            evidence: [RULE_EVIDENCE],
+            // Simulated extraneous/malformed model output that must never
+            // reach persisted evidence — persistReviewCore() only ever
+            // writes issue.evidence (the server-resolved catalog snapshot),
+            // never any other field on the issue object.
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            ...({ sourceUrl: "https://example.com/fabricated-source" } as any),
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({
+                evidence: [expect.objectContaining({ sourceUrl: RULE_EVIDENCE.sourceUrl })],
+              }),
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("mixed evidence: an issue citing one SCOPE_FACT and one JURISDICTION_RULE together persists both, in order", async () => {
+    const SCOPE_EVIDENCE = {
+      id: "scope:scopeOfWork",
+      type: "SCOPE_FACT" as const,
+      label: "Scope of work",
+      value: SUBMISSION.scopeOfWork,
+    };
+
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      rulePackId: "california-building-adu",
+      rulePackVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Setback",
+            description: "Scope states a local setback stricter than the state maximum.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork", "rule:california:building-adu:setback"],
+            evidence: [SCOPE_EVIDENCE, RULE_EVIDENCE],
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [expect.objectContaining({ evidence: [SCOPE_EVIDENCE, RULE_EVIDENCE] })],
+          },
+        }),
+      })
+    );
+  });
+});
+
 const CLAIMED_JOB = { id: "job-1", lockedBy: "worker-1", attempts: 1 };
 
 describe("persistReviewResultAndCompleteJob — atomic job completion, ownership guard succeeds", () => {

@@ -304,8 +304,8 @@ function prompt(): string {
 // ---------------------------------------------------------------------------
 
 describe("PROMPT_VERSION", () => {
-  it("is v7r-evidence-docx (v7r-evidence-docs + DOCX chunk-locator grounding)", () => {
-    expect(PROMPT_VERSION).toBe("v7r-evidence-docx");
+  it("is v8-jurisdiction-rules (v7r-evidence-docx + JURISDICTION_RULE evidence grounding)", () => {
+    expect(PROMPT_VERSION).toBe("v8-jurisdiction-rules");
   });
 });
 
@@ -493,13 +493,13 @@ describe("buildSystemPrompt — existing sections are unchanged", () => {
     expect(text).not.toContain('"reviewChecks"');
   });
 
-  it("does not delete or duplicate sections — output length is in the expected range for the actual v7r-evidence-docx prompt", () => {
+  it("does not delete or duplicate sections — output length is in the expected range for the actual v8-jurisdiction-rules prompt", () => {
     const text = prompt();
     // Measured actual buildSystemPrompt(...) output for this profile after
-    // Commit 2 (DOCX)'s "Evidence grounding" wording update; bound set
-    // around that with slack.
-    expect(text.length).toBeGreaterThan(5700);
-    expect(text.length).toBeLessThan(7000);
+    // Commit 2 (jurisdiction rules)'s "Evidence grounding" wording update;
+    // bound set around that with slack.
+    expect(text.length).toBeGreaterThan(8500);
+    expect(text.length).toBeLessThan(9500);
   });
 });
 
@@ -531,6 +531,83 @@ describe("buildSystemPrompt — DOCUMENT_EXCERPT grounding guidance (Commit 2)",
     expect(groundingIdx).toBeGreaterThan(-1);
     expect(excerptBulletIdx).toBeGreaterThan(groundingIdx);
     expect(excerptBulletIdx).toBeLessThan(severityIdx);
+  });
+});
+
+describe("buildSystemPrompt — JURISDICTION_RULE grounding guidance (Commit 2)", () => {
+  it("establishes that JURISDICTION_RULE entries are server-supplied reviewed records, distinct from codeReference", () => {
+    expect(prompt()).toContain(
+      "JURISDICTION_RULE catalog items are server-supplied, human-reviewed jurisdiction/source rules — they are not model-authored text and not the same thing as codeReference."
+    );
+  });
+
+  it("forbids inventing a rule id, and forbids inventing/repeating a source URL or statute citation from memory", () => {
+    const text = prompt();
+    expect(text).toContain("Never invent a rule id.");
+    expect(text).toContain(
+      "Never invent, complete, or repeat from memory a source URL, statute citation, or official-source name"
+    );
+  });
+
+  it("instructs the model not to present an unsupported regulatory claim as source-verified", () => {
+    expect(prompt()).toContain(
+      "If a regulatory or code claim is not supported by an applicable JURISDICTION_RULE actually supplied for this call, do not present that claim as source-verified"
+    );
+  });
+
+  it("PROJECT_REQUIREMENT: may support a direct deficiency once applicability is established", () => {
+    expect(prompt()).toContain(
+      "PROJECT_REQUIREMENT: may support a direct project deficiency once the rule's applicability is established by the supplied facts."
+    );
+  });
+
+  it("AGENCY_LIMIT: forbids treating the rule's own threshold as an applicant deficiency, and requires an established conflicting local requirement", () => {
+    expect(prompt()).toContain(
+      "AGENCY_LIMIT: a ceiling on what the local agency may require — the design itself is never a deficiency merely for meeting or exceeding this rule's threshold."
+    );
+    expect(prompt()).toContain(
+      "Only raise a finding when the submission establishes the agency is imposing, or the project is otherwise subject to, a conflicting local requirement stricter than this limit."
+    );
+  });
+
+  it("APPLICANT_ENTITLEMENT: forbids presenting the protected allowance as a deficiency, and requires an established conflicting requirement", () => {
+    expect(prompt()).toContain(
+      "APPLICANT_ENTITLEMENT: an allowance or protection available to the applicant once applicability is established — do not present the protected allowance itself as a project deficiency."
+    );
+    expect(prompt()).toContain(
+      "Only raise a finding when the submission establishes the applicant is entitled to the allowance and a stated requirement conflicts with or denies it."
+    );
+  });
+
+  it("PROCEDURAL_PROTECTION: limited to procedural/process findings only", () => {
+    expect(prompt()).toContain(
+      "PROCEDURAL_PROTECTION: may support a procedural or process finding only, never a substantive design deficiency."
+    );
+  });
+
+  it("instructs applicability conservatism — do not assume attached/detached status, transit proximity, multistory/multifamily context, or an unstated conflicting local requirement", () => {
+    expect(prompt()).toContain(
+      "only raise a JURISDICTION_RULE-grounded finding when the rule's applicability conditions are actually established by the supplied facts — do not assume attached/detached status, transit proximity, multistory/multifamily context, or a conflicting local requirement that is not stated."
+    );
+  });
+
+  it("confirms the pilot pack is intentionally incomplete — non-rule findings remain fully valid without a JURISDICTION_RULE citation", () => {
+    expect(prompt()).toContain(
+      "The pilot rule set is intentionally incomplete: raising document-completeness, missing-document, or scope/document observations without a JURISDICTION_RULE citation remains fully valid."
+    );
+  });
+
+  it("places the JURISDICTION_RULE bullets inside the existing Evidence grounding section, after the DOCUMENT_EXCERPT bullets and before Severity definitions", () => {
+    const text = prompt();
+    const groundingIdx = text.indexOf("Evidence grounding (applies to every issue):");
+    const excerptBulletIdx = text.indexOf("DOCUMENT_EXCERPT catalog items contain text");
+    const ruleBulletIdx = text.indexOf("JURISDICTION_RULE catalog items are server-supplied");
+    const severityIdx = text.indexOf("Severity definitions:");
+
+    expect(groundingIdx).toBeGreaterThan(-1);
+    expect(excerptBulletIdx).toBeGreaterThan(groundingIdx);
+    expect(ruleBulletIdx).toBeGreaterThan(excerptBulletIdx);
+    expect(ruleBulletIdx).toBeLessThan(severityIdx);
   });
 });
 
@@ -1439,6 +1516,164 @@ describe("buildEvidenceCatalog — mixed PDF + DOCX submission", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// JURISDICTION_RULE evidence — Commit 2 (jurisdiction/code-source
+// grounding). Reuses the real, unmocked lib/rules/select-pack.ts /
+// lib/rules/reviewed-rules.ts against the real checked-in
+// california-building-adu pilot pack — no duplicated selector/gate logic
+// here.
+// ---------------------------------------------------------------------------
+
+const SETBACK_RULE_ID = "rule:california:building-adu:setback";
+const HEIGHT_RULE_ID = "rule:california:building-adu:height";
+
+function ruleCatalogInput(overrides: Partial<ReviewInput> = {}): ReviewInput {
+  return {
+    title: "Detached ADU",
+    address: "1420 Willow Ave, Springfield, CA",
+    jurisdiction: "Springfield, CA",
+    permitType: "BUILDING",
+    projectType: "ADU",
+    scopeOfWork: "Construct a new detached ADU.",
+    reviewContext: null,
+    artifacts: [],
+    profile: {
+      id: "building-adu",
+      displayName: "ADU Building Permit",
+      reviewerGuidance: "Verify ADU compliance.",
+      requiredDocuments: [],
+      focusAreas: ["Setback compliance"],
+    },
+    ...overrides,
+  };
+}
+
+describe("buildEvidenceCatalog — JURISDICTION_RULE construction (California ADU pilot pack)", () => {
+  it("includes both approved rules, in the pack's own checked-in order, for a California jurisdiction + the building-adu profile", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput());
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+  });
+
+  it("carries stable id, human-readable label, curated value text, and server-controlled sourceUrl/sourceName for the setback rule", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput());
+    const setback = catalog.find((i) => i.id === SETBACK_RULE_ID);
+
+    expect(setback).toBeDefined();
+    expect(setback?.type).toBe("JURISDICTION_RULE");
+    expect(setback?.label).toBe("ADU Setback — State Maximum — Gov. Code §§ 66314(d)(7), 66321(b)(3)");
+    expect(setback?.value).toContain("Legal effect: AGENCY_LIMIT");
+    expect(setback?.value).toContain(
+      "A local agency cannot require more than a 4-foot side/rear setback for a qualifying accessory dwelling unit."
+    );
+    expect(setback?.value).toContain("Applicability:");
+    expect(setback?.value).toContain("Caveats:");
+    expect(setback?.value).toContain("Reviewer guidance:");
+    expect(setback?.sourceUrl).toBe(
+      "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314."
+    );
+    expect(setback?.sourceName).toBe("California Government Code");
+  });
+
+  it("the model-facing value never contains the source URL — sourceUrl is carried only on its own typed field", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput());
+    for (const item of catalog.filter((i) => i.type === "JURISDICTION_RULE")) {
+      expect(item.value ?? "").not.toContain("leginfo.legislature.ca.gov");
+    }
+  });
+
+  it("appends JURISDICTION_RULE items after DOCUMENT_EXCERPT, preserving every earlier family's relative order", () => {
+    const catalog = buildEvidenceCatalog(
+      ruleCatalogInput({
+        artifacts: [
+          {
+            fileName: "site-plan.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 1000,
+            documentLabel: "Site plan",
+            artifactId: "abc123",
+            extractedPages: [{ pageNumber: 1, chunks: [{ index: 0, text: "Excerpt text." }] }],
+          },
+        ],
+      })
+    );
+    const types = catalog.map((i) => i.type);
+    const lastExcerptIdx = types.lastIndexOf("DOCUMENT_EXCERPT");
+    const firstRuleIdx = types.indexOf("JURISDICTION_RULE");
+    expect(lastExcerptIdx).toBeGreaterThan(-1);
+    expect(firstRuleIdx).toBeGreaterThan(lastExcerptIdx);
+  });
+
+  it("produces a structurally identical rule catalog across repeated calls (deterministic)", () => {
+    const first = buildEvidenceCatalog(ruleCatalogInput()).filter((i) => i.type === "JURISDICTION_RULE");
+    const second = buildEvidenceCatalog(ruleCatalogInput()).filter((i) => i.type === "JURISDICTION_RULE");
+    expect(first).toEqual(second);
+  });
+
+  it("produces zero JURISDICTION_RULE items for an unsupported (non-California) jurisdiction, even with a matching profile", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput({ jurisdiction: "Example County" }));
+    expect(catalog.filter((i) => i.type === "JURISDICTION_RULE")).toEqual([]);
+  });
+
+  it("produces zero JURISDICTION_RULE items for an ambiguous jurisdiction string that merely contains 'California'", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput({ jurisdiction: "California City, NV" }));
+    expect(catalog.filter((i) => i.type === "JURISDICTION_RULE")).toEqual([]);
+  });
+
+  it("produces zero JURISDICTION_RULE items for a California jurisdiction with an unsupported profile", () => {
+    const catalog = buildEvidenceCatalog(
+      ruleCatalogInput({
+        profile: {
+          id: "building-new-construction",
+          displayName: "New Construction Building Permit",
+          reviewerGuidance: "Verify full plan set completeness.",
+          requiredDocuments: [],
+          focusAreas: ["Plan completeness"],
+        },
+      })
+    );
+    expect(catalog.filter((i) => i.type === "JURISDICTION_RULE")).toEqual([]);
+  });
+});
+
+describe("buildEvidenceCatalog — JURISDICTION_RULE status gate (Commit 2, through the actual reviewer catalog path)", () => {
+  afterEach(() => {
+    vi.doUnmock("../../rules/select-pack");
+    vi.resetModules();
+  });
+
+  it("excludes a PROVISIONAL fixture rule from the catalog while including a HUMAN_REVIEWED fixture rule from the SAME pack", async () => {
+    const { FIXTURE_RULE_PACK, FIXTURE_PROVISIONAL_RULE, FIXTURE_HUMAN_REVIEWED_RULE } = await import(
+      "../../rules/__tests__/fixtures"
+    );
+
+    vi.doMock("../../rules/select-pack", () => ({
+      selectRulePack: () => FIXTURE_RULE_PACK,
+      RULE_PACKS: [FIXTURE_RULE_PACK],
+    }));
+    vi.resetModules();
+
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithFixturePack } = await import("../reviewer");
+
+    const catalog = buildEvidenceCatalogWithFixturePack(
+      ruleCatalogInput({
+        jurisdiction: "Testville, CA",
+        profile: {
+          id: "test-fixture",
+          displayName: "Test Fixture Profile",
+          reviewerGuidance: "n/a",
+          requiredDocuments: [],
+          focusAreas: [],
+        },
+      })
+    );
+
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual([FIXTURE_HUMAN_REVIEWED_RULE.id]);
+    expect(ruleIds).not.toContain(FIXTURE_PROVISIONAL_RULE.id);
+  });
+});
+
 describe("validateAndNormalize — evidenceRefs grounding contract", () => {
   const CATALOG_IDS = new Set<string>(["scope:scopeOfWork", "scope:title", "artifact:artifact-cuid-1"]);
 
@@ -1669,6 +1904,184 @@ describe("validateAndNormalize — DOCX (chunk-only) DOCUMENT_EXCERPT refs go th
         CATALOG_WITH_DOCX_EXCERPT
       )
     ).toThrow(/unknown evidence id/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// validateAndNormalize — JURISDICTION_RULE refs go through the SAME
+// evidenceRefs grounding contract as every other evidence type
+// (validateEvidenceRefs() is type-agnostic — it only checks the ID against
+// the per-call catalog's ID set — so no new validation code is needed).
+// ---------------------------------------------------------------------------
+
+describe("validateAndNormalize — JURISDICTION_RULE refs go through the SAME grounding contract (Commit 2)", () => {
+  const CA_CATALOG_IDS = new Set<string>(["scope:scopeOfWork", SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+
+  function rawWithIssue(issueOverrides: Record<string, unknown>) {
+    return {
+      verdict: "LIKELY_APPROVE",
+      summary: "Looks fine.",
+      missingDocs: [],
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Setback",
+          description: "Local agency requires a stricter setback than the state maximum allows.",
+          codeReference: null,
+          ...issueOverrides,
+        },
+      ],
+    };
+  }
+
+  it("accepts a valid rule citation present in the current call's catalog", () => {
+    const result = validateAndNormalize(rawWithIssue({ evidenceRefs: [SETBACK_RULE_ID] }), CA_CATALOG_IDS);
+    expect(result.issues[0].evidenceRefs).toEqual([SETBACK_RULE_ID]);
+  });
+
+  it("rejects an invented rule id that merely looks plausible", () => {
+    expect(() =>
+      validateAndNormalize(
+        rawWithIssue({ evidenceRefs: ["rule:california:building-adu:made-up-rule"] }),
+        CA_CATALOG_IDS
+      )
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("rejects a real, syntactically-valid CA rule id when the current call's catalog is from a non-CA jurisdiction (cross-jurisdiction rejection)", () => {
+    // Simulates a non-California call: buildEvidenceCatalog() for a non-CA
+    // jurisdiction produces zero JURISDICTION_RULE items, so this catalog
+    // (built the same way runReview() builds one) never contains the CA
+    // rule ids — validated the same way any other out-of-catalog id is.
+    const nonCaCatalog = buildEvidenceCatalog(ruleCatalogInput({ jurisdiction: "Example County" }));
+    const nonCaIds = new Set(nonCaCatalog.map((i) => i.id));
+    expect(nonCaIds.has(SETBACK_RULE_ID)).toBe(false);
+
+    expect(() =>
+      validateAndNormalize(rawWithIssue({ evidenceRefs: [SETBACK_RULE_ID] }), nonCaIds)
+    ).toThrow(/unknown evidence id/);
+  });
+
+  it("an issue can cite a JURISDICTION_RULE id together with a non-rule evidence id (mixed evidence)", () => {
+    const result = validateAndNormalize(
+      rawWithIssue({ evidenceRefs: ["scope:scopeOfWork", SETBACK_RULE_ID] }),
+      CA_CATALOG_IDS
+    );
+    expect(result.issues[0].evidenceRefs).toEqual(["scope:scopeOfWork", SETBACK_RULE_ID]);
+  });
+});
+
+describe("runReview — JURISDICTION_RULE resolution and persistence-shape guarantees (Commit 2)", () => {
+  const INPUT_WITH_RULES: ReviewInput = ruleCatalogInput();
+
+  it("resolves a JURISDICTION_RULE evidenceRef to the exact server-built catalog entry (id/type/label/value/sourceUrl/sourceName)", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Setback concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Setback",
+              description: "Local agency requires a stricter setback than the state maximum allows.",
+              codeReference: null,
+              evidenceRefs: [SETBACK_RULE_ID],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(INPUT_WITH_RULES);
+    const expectedCatalogItem = buildEvidenceCatalog(INPUT_WITH_RULES).find((i) => i.id === SETBACK_RULE_ID);
+
+    expect(result.issues[0].evidence).toEqual([expectedCatalogItem]);
+    expect(result.issues[0].evidence?.[0].sourceUrl).toBe(
+      "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314."
+    );
+  });
+
+  it("a stray model-authored source-like field on the issue never reaches or overrides resolved evidence — sourceUrl always traces back to the server catalog", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Setback concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Setback",
+              description: "Local agency requires a stricter setback than the state maximum allows.",
+              codeReference: null,
+              evidenceRefs: [SETBACK_RULE_ID],
+              // Not part of the schema — must never leak into resolved
+              // evidence or override the server-controlled sourceUrl.
+              sourceUrl: "https://example.com/fabricated-source",
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(INPUT_WITH_RULES);
+
+    expect(result.issues[0].evidence?.[0].sourceUrl).toBe(
+      "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314."
+    );
+    expect(result.issues[0].evidence?.[0].sourceUrl).not.toBe("https://example.com/fabricated-source");
+  });
+
+  it("a hallucinated JURISDICTION_RULE id fails the whole review the same way as any other hallucinated ref", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Setback concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Setback",
+              description: "Local agency requires a stricter setback than the state maximum allows.",
+              codeReference: null,
+              evidenceRefs: ["rule:california:building-adu:made-up-rule"],
+            },
+          ],
+        }),
+      })
+    );
+
+    await expect(runReview(INPUT_WITH_RULES)).rejects.toThrow(/unknown evidence id/);
+  });
+
+  it("resolves mixed evidence (one SCOPE_FACT ref + one JURISDICTION_RULE ref) on the same issue, in evidenceRefs order", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Setback concern.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Setback",
+              description: "Scope states a local setback stricter than the state maximum.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork", SETBACK_RULE_ID],
+            },
+          ],
+        }),
+      })
+    );
+
+    const result = await runReview(INPUT_WITH_RULES);
+
+    expect(result.issues[0].evidence?.map((e) => e.id)).toEqual(["scope:scopeOfWork", SETBACK_RULE_ID]);
+    expect(result.issues[0].evidence?.[0].type).toBe("SCOPE_FACT");
+    expect(result.issues[0].evidence?.[1].type).toBe("JURISDICTION_RULE");
   });
 });
 
