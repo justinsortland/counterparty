@@ -25,9 +25,9 @@ describe("CALIFORNIA_BUILDING_ADU_PACK", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("marks both pilot rules PROVISIONAL, never HUMAN_REVIEWED", () => {
+  it("marks both pilot rules HUMAN_REVIEWED (approved after source review)", () => {
     for (const rule of CALIFORNIA_BUILDING_ADU_PACK.rules) {
-      expect(rule.reviewStatus).toBe("PROVISIONAL");
+      expect(rule.reviewStatus).toBe("HUMAN_REVIEWED");
     }
   });
 

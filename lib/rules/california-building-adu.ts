@@ -48,7 +48,7 @@ export const CALIFORNIA_BUILDING_ADU_PACK: RulePack = {
         "Use this rule only to assess whether a stated or implied local setback requirement is more restrictive than the state maximum (no more than 4 ft side/rear for a qualifying ADU; no setback at all for a qualifying conversion). Do not treat the design's own setback distance as a deficiency by itself — a design with a larger-than-4-ft setback is not non-compliant. Only raise a finding if the submission establishes the local agency is requiring something stricter than this ceiling.",
       sourceContext: SOURCE_CONTEXT,
       packVersion: RULE_PACK_VERSION,
-      reviewStatus: "PROVISIONAL",
+      reviewStatus: "HUMAN_REVIEWED",
     },
     {
       id: "rule:california:building-adu:height",
@@ -70,7 +70,7 @@ export const CALIFORNIA_BUILDING_ADU_PACK: RulePack = {
         "Use this rule to determine whether the applicant is entitled to at least a 16 ft height allowance (detached, non-transit case) or, for an attached ADU, the lesser of 25 ft or the primary dwelling's local height limit. Do not treat a design at or below this floor as deficient on that basis alone. Only raise a finding if the submission shows a stated local limit or plan-check comment that would deny the applicant this minimum. For an attached ADU, do not treat a local limit of no more than two stories as a denial of the height minimum — § 66321(b)(4)(D) does not require the agency to allow an attached ADU to exceed two stories even within the 25-ft-or-lower allowance.",
       sourceContext: SOURCE_CONTEXT,
       packVersion: RULE_PACK_VERSION,
-      reviewStatus: "PROVISIONAL",
+      reviewStatus: "HUMAN_REVIEWED",
     },
   ],
 };
