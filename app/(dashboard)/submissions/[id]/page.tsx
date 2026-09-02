@@ -17,7 +17,7 @@ import { ReviewJobStatusView } from "./_components/review-job-status";
 import { selectProfile } from "@/lib/ai/review-profiles";
 import { computeCoverage } from "@/lib/ai/document-coverage";
 import { computeDelta } from "@/lib/ai/review-delta";
-import { parseEvidenceItems, formatEvidenceForDisplay } from "@/lib/reviews/format-evidence";
+import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { formatReviewProfileLabel } from "@/lib/reviews/format-review-provenance";
 import type { PermitType, ProjectType, SubmissionStatus, ReviewVerdict, IssueSeverity } from "@prisma/client";
@@ -267,6 +267,13 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
 // a model claim), so it deliberately does NOT get the "Unverified" styling
 // IssueCodeReference uses — see that component's comment for the boundary
 // between the two.
+//
+// JURISDICTION_RULE items additionally carry `officialSource` (see
+// lib/reviews/format-evidence.ts) — rendered as "Official source" plus a
+// link when a valid HTTPS sourceUrl survived that module's own validation,
+// or plain source-name text when it didn't. Never a raw evidence id, never
+// `legalEffect`/`reviewerGuidance`/applicability text (the formatter never
+// carries those fields through to `officialSource` in the first place).
 function IssueEvidence({ evidence }: { evidence: unknown }) {
   const items = formatEvidenceForDisplay(parseEvidenceItems(evidence));
   if (items.length === 0) return null;
@@ -287,6 +294,31 @@ function IssueEvidence({ evidence }: { evidence: unknown }) {
               <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-500">
                 {item.excerpt}
               </blockquote>
+            )}
+            {item.officialSource && (
+              <p className="mt-0.5 text-zinc-400">
+                Official source
+                {item.officialSource.sourceUrl ? (
+                  <>
+                    <span className="mx-1 text-zinc-300">·</span>
+                    <a
+                      href={item.officialSource.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline underline-offset-2 hover:text-zinc-600"
+                    >
+                      {item.officialSource.sourceName ?? "View source"}
+                    </a>
+                  </>
+                ) : (
+                  item.officialSource.sourceName && (
+                    <>
+                      <span className="mx-1 text-zinc-300">·</span>
+                      {item.officialSource.sourceName}
+                    </>
+                  )
+                )}
+              </p>
             )}
           </li>
         ))}
@@ -418,6 +450,11 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
         </span>
         <span>Generated: {formatDate(review.createdAt)}</span>
       </div>
+      {hasJurisdictionRuleEvidence(review.issues) && (
+        <p className="mt-1.5 text-xs text-zinc-300">
+          Sources are provided for review context; the applicable authority having jurisdiction remains authoritative.
+        </p>
+      )}
     </>
   );
 }

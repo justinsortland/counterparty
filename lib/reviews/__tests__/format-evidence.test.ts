@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatEvidenceForDisplay, parseEvidenceItems } from "../format-evidence";
+import { formatEvidenceForDisplay, parseEvidenceItems, hasJurisdictionRuleEvidence } from "../format-evidence";
 import type { EvidenceItem } from "@/lib/ai/reviewer";
 
 describe("formatEvidenceForDisplay", () => {
@@ -153,6 +153,155 @@ describe("formatEvidenceForDisplay", () => {
     expect(JSON.stringify(result)).not.toContain("docxabc");
   });
 
+  // ---------------------------------------------------------------------------
+  // JURISDICTION_RULE (Commit 3, "Render jurisdiction rule evidence")
+  // ---------------------------------------------------------------------------
+
+  it("formats a JURISDICTION_RULE item with a valid HTTPS sourceUrl as `text` = label, `officialSource` = { sourceName, sourceUrl }", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum — Gov. Code §§ 66314(d)(7), 66321(b)(3)",
+        value: "Legal effect: AGENCY_LIMIT\nRule: ...\nApplicability: ...\nCaveats: ...\nReviewer guidance: ...",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+      },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([
+      {
+        text: "ADU Setback — State Maximum — Gov. Code §§ 66314(d)(7), 66321(b)(3)",
+        officialSource: {
+          sourceName: "California Government Code",
+          sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+        },
+      },
+    ]);
+  });
+
+  it("never renders the internal `value` field for a JURISDICTION_RULE item — no legalEffect/applicability/caveats/reviewerGuidance leakage", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "rule:california:building-adu:height",
+        type: "JURISDICTION_RULE",
+        label: "ADU Height — State Minimum — Gov. Code § 66321(b)(4)(A)–(D)",
+        value: "Legal effect: APPLICANT_ENTITLEMENT\nRule: some statement\nApplicability: some applicability\nCaveats: some caveat\nReviewer guidance: some guidance",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66321.",
+      },
+    ];
+    const [result] = formatEvidenceForDisplay(evidence);
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("APPLICANT_ENTITLEMENT");
+    expect(serialized).not.toContain("Reviewer guidance");
+    expect(serialized).not.toContain("Applicability");
+    expect(serialized).not.toContain("Caveats");
+  });
+
+  it("never renders the internal rule: evidence id anywhere in the formatted output", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+      },
+    ];
+    const [result] = formatEvidenceForDisplay(evidence);
+    expect(JSON.stringify(result)).not.toContain("rule:california");
+  });
+
+  it("degrades safely to officialSource with no sourceUrl when sourceUrl is a non-HTTPS scheme — no invented link, no crash", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceName: "California Government Code",
+        sourceUrl: "http://leginfo.legislature.ca.gov/insecure",
+      },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([
+      {
+        text: "ADU Setback — State Maximum",
+        officialSource: { sourceName: "California Government Code", sourceUrl: undefined },
+      },
+    ]);
+  });
+
+  it("degrades safely to officialSource with no sourceUrl when sourceUrl is not a parseable URL at all — no invented link, no crash", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceName: "California Government Code",
+        sourceUrl: "not a url",
+      },
+    ];
+    expect(() => formatEvidenceForDisplay(evidence)).not.toThrow();
+    expect(formatEvidenceForDisplay(evidence)[0].officialSource?.sourceUrl).toBeUndefined();
+  });
+
+  it("degrades safely to an officialSource badge with no sourceName/sourceUrl at all for a malformed/historical JURISDICTION_RULE record — no crash", () => {
+    const evidence: EvidenceItem[] = [
+      { id: "rule:california:building-adu:setback", type: "JURISDICTION_RULE", label: "ADU Setback — State Maximum" },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([
+      { text: "ADU Setback — State Maximum", officialSource: { sourceName: undefined, sourceUrl: undefined } },
+    ]);
+  });
+
+  it("renders a mixed-evidence issue (one DOCUMENT_EXCERPT + one JURISDICTION_RULE) correctly and in order", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "excerpt:artifact-1:p1:c0",
+        type: "DOCUMENT_EXCERPT",
+        label: "Site plan · Page 1",
+        value: "Rear yard setback shown as 6'-0\" from the property line.",
+      },
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+      },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toEqual([
+      { text: "Site plan · Page 1", excerpt: "Rear yard setback shown as 6'-0\" from the property line." },
+      {
+        text: "ADU Setback — State Maximum",
+        officialSource: {
+          sourceName: "California Government Code",
+          sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+        },
+      },
+    ]);
+  });
+
+  it("dedupes identical JURISDICTION_RULE entries the same way as the other evidence types", () => {
+    const evidence: EvidenceItem[] = [
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+      },
+      {
+        // Different id, identical rendered content.
+        id: "rule:california:building-adu:setback-duplicate",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+      },
+    ];
+    expect(formatEvidenceForDisplay(evidence)).toHaveLength(1);
+  });
+
   it("REGRESSION: the three original evidence types render identically to before DOCUMENT_EXCERPT support — no `excerpt` field present", () => {
     const evidence: EvidenceItem[] = [
       { id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: "New ADU" },
@@ -235,5 +384,100 @@ describe("parseEvidenceItems", () => {
     expect(parseEvidenceItems(raw)).toEqual([
       { id: "excerpt:a:p1:c0", type: "DOCUMENT_EXCERPT", label: "Site plan · Page 1", value: "Text." },
     ]);
+  });
+
+  // ---------------------------------------------------------------------------
+  // JURISDICTION_RULE (Commit 3, "Render jurisdiction rule evidence") — this
+  // is the direct regression test closing the gap Commit 2 flagged: a
+  // persisted JURISDICTION_RULE evidence item must survive parsing rather
+  // than being silently filtered out.
+  // ---------------------------------------------------------------------------
+
+  it("recognizes JURISDICTION_RULE as a valid evidence type, preserving sourceUrl/sourceName", () => {
+    const raw = [
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum — Gov. Code §§ 66314(d)(7), 66321(b)(3)",
+        value: "Legal effect: AGENCY_LIMIT\nRule: ...",
+        sourceName: "California Government Code",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314.",
+      },
+    ];
+    expect(parseEvidenceItems(raw)).toEqual(raw);
+  });
+
+  it("parses a JURISDICTION_RULE item with no sourceUrl/sourceName at all — those fields are optional, not required", () => {
+    const raw = [
+      { id: "rule:california:building-adu:setback", type: "JURISDICTION_RULE", label: "ADU Setback — State Maximum" },
+    ];
+    expect(parseEvidenceItems(raw)).toEqual(raw);
+  });
+
+  it("drops a JURISDICTION_RULE item whose sourceUrl or sourceName is present but not a string, rather than inventing/coercing a value", () => {
+    const raw = [
+      { id: "rule:x", type: "JURISDICTION_RULE", label: "Bad sourceUrl", sourceUrl: 12345 },
+      { id: "rule:y", type: "JURISDICTION_RULE", label: "Bad sourceName", sourceName: { nested: true } },
+      { id: "rule:z", type: "JURISDICTION_RULE", label: "Good rule", sourceUrl: "https://example.gov/x" },
+    ];
+    expect(parseEvidenceItems(raw)).toEqual([
+      { id: "rule:z", type: "JURISDICTION_RULE", label: "Good rule", sourceUrl: "https://example.gov/x" },
+    ]);
+  });
+
+  it("still drops malformed/unknown-type entries when JURISDICTION_RULE items are mixed in with the other evidence types (fails soft, no crash)", () => {
+    const raw = [
+      { id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: "New ADU" },
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceUrl: "https://leginfo.legislature.ca.gov/x",
+      },
+      { id: "rule:bad", type: "NOT_A_REAL_TYPE", label: "Bad type" },
+      null,
+    ];
+    expect(() => parseEvidenceItems(raw)).not.toThrow();
+    expect(parseEvidenceItems(raw)).toEqual([
+      { id: "scope:title", type: "SCOPE_FACT", label: "Project title", value: "New ADU" },
+      {
+        id: "rule:california:building-adu:setback",
+        type: "JURISDICTION_RULE",
+        label: "ADU Setback — State Maximum",
+        sourceUrl: "https://leginfo.legislature.ca.gov/x",
+      },
+    ]);
+  });
+});
+
+describe("hasJurisdictionRuleEvidence", () => {
+  it("returns true when at least one issue carries a JURISDICTION_RULE evidence item", () => {
+    const issues = [
+      { evidence: [{ id: "scope:x", type: "SCOPE_FACT", label: "X", value: "Y" }] },
+      {
+        evidence: [
+          { id: "rule:california:building-adu:setback", type: "JURISDICTION_RULE", label: "ADU Setback" },
+        ],
+      },
+    ];
+    expect(hasJurisdictionRuleEvidence(issues)).toBe(true);
+  });
+
+  it("returns false when no issue carries a JURISDICTION_RULE evidence item", () => {
+    const issues = [
+      { evidence: [{ id: "scope:x", type: "SCOPE_FACT", label: "X", value: "Y" }] },
+      { evidence: [] },
+    ];
+    expect(hasJurisdictionRuleEvidence(issues)).toBe(false);
+  });
+
+  it("returns false for an empty issues array", () => {
+    expect(hasJurisdictionRuleEvidence([])).toBe(false);
+  });
+
+  it("returns false safely for malformed/non-array evidence rather than crashing", () => {
+    const issues = [{ evidence: null }, { evidence: "not an array" }];
+    expect(() => hasJurisdictionRuleEvidence(issues)).not.toThrow();
+    expect(hasJurisdictionRuleEvidence(issues)).toBe(false);
   });
 });

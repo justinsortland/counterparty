@@ -1302,6 +1302,112 @@ describe("computeEvidenceLabelGrounding", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// JURISDICTION_RULE evidence-id support (Commit 3) — computeEvidenceLabelGrounding()
+// and computeEvidenceLabelScore() treat EVERY evidence id as an opaque string
+// (never parsing a `:p`/`:c`/`rule:` segment — see the header comment above
+// computeEvidenceLabelGrounding() in lib/eval/metrics.ts). These tests prove
+// that already-generic behavior extends to a real `rule:<jurisdiction>:<profile>
+// :<slug>` id (lib/rules/california-building-adu.ts's actual committed rule
+// ids) with ZERO production code changes required — confirming this milestone
+// did not need, and did not build, a second/parallel eval framework for rule
+// evidence. Answers the three questions the ticket asks this eval support to
+// cover: (1) did a matched issue cite the expected HUMAN_REVIEWED rule id —
+// recall; (2) did it cite an unrelated rule instead — precision; (3) an
+// invented rule id is a SEPARATE, already-covered regression (validateEvidenceRefs()
+// in lib/ai/reviewer.ts rejects it before a review can ever succeed — see
+// "rejects an invented rule id" in lib/ai/__tests__/reviewer.test.ts) — a
+// hallucinated rule id can therefore never reach a repeat's evidenceRefs here
+// at all, so no separate metrics-layer test can exercise "rejected," only
+// confirm the absence-of-citation case below.
+// ---------------------------------------------------------------------------
+
+const SETBACK_RULE_EVIDENCE_ID = "rule:california:building-adu:setback";
+const HEIGHT_RULE_EVIDENCE_ID = "rule:california:building-adu:height";
+
+describe("computeEvidenceLabelGrounding — JURISDICTION_RULE evidence ids (Commit 3)", () => {
+  it("scores full precision/recall when the matched repeat cites exactly the expected HUMAN_REVIEWED rule id", () => {
+    const label = evidenceLabel({
+      category: "Setback Compliance",
+      description: "Local plan-check comment requires a setback stricter than the state ADU maximum.",
+      requiredEvidenceIds: [SETBACK_RULE_EVIDENCE_ID],
+      acceptableEvidenceIds: [SETBACK_RULE_EVIDENCE_ID, "scope:scopeOfWork"],
+    });
+    const repeats = [
+      {
+        issues: [
+          evidenceIssue(
+            {
+              category: "Setback Compliance",
+              description: "Local plan-check comment requires a setback stricter than the state ADU maximum.",
+            },
+            [SETBACK_RULE_EVIDENCE_ID, "scope:scopeOfWork"]
+          ),
+        ],
+      },
+    ];
+    const r = computeEvidenceLabelGrounding([label], repeats);
+    expect(r.instances).toBe(1);
+    expect(r.meanPrecision).toBe(1);
+    expect(r.meanRecall).toBe(1);
+  });
+
+  it("penalizes recall (never precision-inflates) when the matched repeat cites an unrelated rule id instead of the expected one", () => {
+    const label = evidenceLabel({
+      category: "Setback Compliance",
+      description: "Local plan-check comment requires a setback stricter than the state ADU maximum.",
+      requiredEvidenceIds: [SETBACK_RULE_EVIDENCE_ID],
+      acceptableEvidenceIds: [SETBACK_RULE_EVIDENCE_ID],
+    });
+    const repeats = [
+      {
+        issues: [
+          evidenceIssue(
+            {
+              category: "Setback Compliance",
+              description: "Local plan-check comment requires a setback stricter than the state ADU maximum.",
+            },
+            [HEIGHT_RULE_EVIDENCE_ID] // unrelated rule cited instead of the expected setback rule
+          ),
+        ],
+      },
+    ];
+    const r = computeEvidenceLabelGrounding([label], repeats);
+    expect(r.instances).toBe(1);
+    expect(r.meanPrecision).toBe(0);
+    expect(r.meanRecall).toBe(0);
+  });
+
+  it("a label expecting a rule citation that never appears in any repeat contributes nothing to be measured (not scored as 0) — the 'strict validation blocked it, so it's simply absent' case", () => {
+    const label = evidenceLabel({
+      category: "Setback Compliance",
+      description: "Local plan-check comment requires a setback stricter than the state ADU maximum.",
+      requiredEvidenceIds: [SETBACK_RULE_EVIDENCE_ID],
+      acceptableEvidenceIds: [SETBACK_RULE_EVIDENCE_ID],
+    });
+    // No repeat's issue cites the rule id at all — the same observable shape
+    // as a hallucinated rule id being blocked outright by validateEvidenceRefs()
+    // (lib/ai/reviewer.ts) before ever reaching a scoreable repeat.
+    const repeats = [
+      {
+        issues: [
+          evidenceIssue(
+            {
+              category: "Setback Compliance",
+              description: "Local plan-check comment requires a setback stricter than the state ADU maximum.",
+            },
+            ["scope:scopeOfWork"]
+          ),
+        ],
+      },
+    ];
+    const r = computeEvidenceLabelGrounding([label], repeats);
+    expect(r.instances).toBe(1);
+    expect(r.meanRecall).toBe(0);
+    expect(r.meanPrecision).toBe(0);
+  });
+});
+
 describe("aggregateEvidenceLabelGrounding", () => {
   it("returns the null shape (0 instances, null means) when no case had any approved+matched labels", () => {
     const caseA = computeEvidenceLabelGrounding(
