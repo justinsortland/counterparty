@@ -36,11 +36,41 @@ import type { ExtractedPage } from "../documents/extract-pdf";
 // ---------------------------------------------------------------------------
 
 export const REVIEW_MODEL = process.env.REVIEW_MODEL ?? "claude-sonnet-4-6";
-export const PROMPT_VERSION = "v8-jurisdiction-rules";
+export const PROMPT_VERSION = "v9-remediation";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Structured issue remediation — Commit 1 of the remediation/correction-
+// guidance milestone.
+//
+// A single, optional "what should the applicant/reviewer do next about THIS
+// issue" instruction. actionType is a small, strictly typed taxonomy —
+// validated here in application code and never persisted as an arbitrary
+// model-authored string (see ReviewIssue.remediationActionType in
+// prisma/schema.prisma: a nullable String column, not a Prisma enum, chosen
+// for forward-compatibility of a still-young taxonomy — NOT weaker
+// validation). Deliberately minimal by PM decision: no verification flag, no
+// owner/assignee, no due date, no workflow status, no task id, no multiple
+// remediation steps, no free-form metadata bag. Remediation inherits the
+// parent issue's own evidenceRefs/evidence (see ParsedIssue below) — there is
+// no separate remediation-specific evidence snapshot.
+// ---------------------------------------------------------------------------
+
+export type RemediationActionType =
+  | "UPLOAD_DOCUMENT"
+  | "REVISE_DOCUMENT"
+  | "PROVIDE_INFORMATION"
+  | "RESOLVE_WITH_AHJ"
+  | "NO_ACTION";
+
+export type IssueRemediation = {
+  actionType: RemediationActionType;
+  action: string;
+  target?: string;
+};
 
 export type ArtifactMeta = {
   fileName: string;
@@ -117,6 +147,18 @@ export type ParsedIssue = {
   // (see runReview() below). Absent/undefined for results that bypass
   // validateAndNormalize() entirely (e.g. MOCK_REVIEWER's MOCK_RESULT).
   evidence?: EvidenceItem[];
+  // What the applicant/reviewer should do next about THIS issue, or null for
+  // a genuinely informational issue with no applicant correction required.
+  // See IssueRemediation above and validateRemediation() below for the
+  // validation/coercion contract; unlike evidenceRefs, a structurally
+  // invalid remediation object degrades to null rather than failing the
+  // whole review (matches this file's existing coercion behavior for other
+  // non-evidence fields like category/codeReference). Optional (like
+  // evidence above) so pre-existing ParsedIssue-shaped literals that predate
+  // this field (e.g. MOCK_REVIEWER-shaped test fixtures) keep compiling
+  // unchanged — persist-review.ts treats an absent remediation identically
+  // to an explicit null.
+  remediation?: IssueRemediation | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -569,6 +611,13 @@ function formatEvidenceCatalog(catalog: EvidenceItem[]): string {
 
 const VALID_VERDICTS = new Set<string>(["LIKELY_APPROVE", "CONDITIONAL", "LIKELY_REJECT"]);
 const VALID_SEVERITIES = new Set<string>(["CRITICAL", "MAJOR", "MINOR"]);
+const VALID_ACTION_TYPES = new Set<string>([
+  "UPLOAD_DOCUMENT",
+  "REVISE_DOCUMENT",
+  "PROVIDE_INFORMATION",
+  "RESOLVE_WITH_AHJ",
+  "NO_ACTION",
+]);
 
 // ---------------------------------------------------------------------------
 // Prompt builders
@@ -597,7 +646,12 @@ Respond with a single JSON object only. No markdown. No code fences. No commenta
       "category": "<short label, e.g. Egress, Setback, Fire Separation>",
       "description": "<what the issue is and why it matters>",
       "codeReference": "<code section string or null>",
-      "evidenceRefs": ["<evidence id from the EVIDENCE CATALOG>", ...]
+      "evidenceRefs": ["<evidence id from the EVIDENCE CATALOG>", ...],
+      "remediation": {
+        "actionType": "UPLOAD_DOCUMENT" | "REVISE_DOCUMENT" | "PROVIDE_INFORMATION" | "RESOLVE_WITH_AHJ" | "NO_ACTION",
+        "action": "<concrete next step for this issue>",
+        "target": "<exact DOCUMENT_REQUIREMENT value from the EVIDENCE CATALOG, or null>"
+      } | null
     }
   ]
 }
@@ -616,6 +670,18 @@ Evidence grounding (applies to every issue):
   - APPLICANT_ENTITLEMENT: an allowance or protection available to the applicant once applicability is established — do not present the protected allowance itself as a project deficiency. Only raise a finding when the submission establishes the applicant is entitled to the allowance and a stated requirement conflicts with or denies it.
   - PROCEDURAL_PROTECTION: may support a procedural or process finding only, never a substantive design deficiency.
   In every case, only raise a JURISDICTION_RULE-grounded finding when the rule's applicability conditions are actually established by the supplied facts — do not assume attached/detached status, transit proximity, multistory/multifamily context, or a conflicting local requirement that is not stated. The pilot rule set is intentionally incomplete: raising document-completeness, missing-document, or scope/document observations without a JURISDICTION_RULE citation remains fully valid.
+
+Remediation guidance (applies to every issue):
+- Each issue's "remediation" field answers one question: what should the applicant/reviewer do next about THIS issue? It must be concrete, issue-specific, and concise, and it must be supported by the issue's own facts and evidenceRefs — never a generic restatement of the issue description, and never a guarantee of an approval outcome.
+- Use "remediation": null only for a genuinely informational issue where no applicant correction is actually required. Do not use null merely to avoid recommending a step for an ordinary deficiency.
+- "actionType" must be exactly one of the five values below — never invent a new action type:
+  - UPLOAD_DOCUMENT: the next step is submitting a specifically required document that is currently missing. "action" states what to submit. "target" must be the exact DOCUMENT_REQUIREMENT value from the EVIDENCE CATALOG, copied verbatim, when one applies — never invent, abbreviate, or paraphrase a document name for "target"; use null for "target" if no exact catalog value applies.
+  - REVISE_DOCUMENT: an already-submitted document needs substantive correction or added information. Use this only when a document was actually submitted — not merely because a required document is absent (use UPLOAD_DOCUMENT for that).
+  - PROVIDE_INFORMATION: the applicant needs to clarify or supply a fact or supporting information, not necessarily a revision to a submitted document.
+  - RESOLVE_WITH_AHJ: the issue is administrative or jurisdictional and should be resolved with the authority having jurisdiction (AHJ) rather than by automatically changing the design.
+  - NO_ACTION: use only for a genuinely informational issue where no applicant correction is actually required.
+- For an issue grounded in an AGENCY_LIMIT or APPLICANT_ENTITLEMENT JURISDICTION_RULE, do not automatically instruct the applicant to revise the project to satisfy a stricter local threshold or to give up the protected entitlement — when the problem is a stated local requirement conflicting with the supplied rule, prefer RESOLVE_WITH_AHJ when the facts support it. A PROJECT_REQUIREMENT rule may still support a REVISE_DOCUMENT or UPLOAD_DOCUMENT remediation once applicability is established. A PROCEDURAL_PROTECTION rule should produce process-oriented remediation (e.g. RESOLVE_WITH_AHJ or PROVIDE_INFORMATION), not a design-change instruction.
+- Keep remediation wording conservative — never state or imply a guaranteed legal outcome (e.g. that a requirement "cannot be enforced" or that the agency "must" do something). Prefer language such as "confirm with the AHJ," "request clarification from the AHJ," or "resolve the cited requirement with the AHJ" over an unsupported command or a categorical legal conclusion.
 
 Severity definitions:
 - CRITICAL: causes automatic rejection; must be resolved before any approval
@@ -761,6 +827,52 @@ function validateEvidenceRefs(raw: unknown, validEvidenceIds: ReadonlySet<string
   return deduped;
 }
 
+// Validates and normalizes one issue's raw `remediation` field. Unlike
+// validateEvidenceRefs() above — which throws the ENTIRE review on a single
+// hallucinated evidence ref — a structurally invalid remediation object
+// degrades to a safe default (`null`) instead. This deliberately matches the
+// established coercion pattern this file already applies to other
+// non-evidence issue fields (category falls back to "General", codeReference
+// falls back to null — see the .map() in validateAndNormalize() below), per
+// explicit PM decision for this commit: remediation is purely additive
+// guidance, so losing it for one malformed issue is the conservative
+// outcome, never a reason to fail the whole review.
+//
+// `validDocumentTargets` is the exact canonical DOCUMENT_REQUIREMENT value
+// set for THIS call — input.profile.requiredDocuments, the same strings
+// buildEvidenceCatalog() uses verbatim as each DOCUMENT_REQUIREMENT catalog
+// entry's `label` — reused as-is; no new canonical representation invented.
+// Enforced ONLY for actionType "UPLOAD_DOCUMENT": a non-null `target` that
+// does not exactly match a value in this set is coerced to undefined (no
+// fuzzy matching) — the remediation's actionType/action are preserved, this
+// is a coercion of one field, never a review-failing throw. No equivalent
+// hard check exists yet for the other four action types (explicitly deferred
+// — see REVISE_DOCUMENT/RESOLVE_WITH_AHJ/PROVIDE_INFORMATION evidence-type
+// enforcement, not implemented in this commit).
+function validateRemediation(
+  raw: unknown,
+  validDocumentTargets: ReadonlySet<string>
+): IssueRemediation | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object") return null;
+
+  const r = raw as Record<string, unknown>;
+
+  if (!VALID_ACTION_TYPES.has(r.actionType as string)) return null;
+  const actionType = r.actionType as RemediationActionType;
+
+  const action = typeof r.action === "string" ? r.action.trim() : "";
+  if (!action) return null;
+
+  let target = typeof r.target === "string" && r.target.trim() ? r.target.trim() : undefined;
+
+  if (actionType === "UPLOAD_DOCUMENT" && target && !validDocumentTargets.has(target)) {
+    target = undefined;
+  }
+
+  return target ? { actionType, action, target } : { actionType, action };
+}
+
 // Exported for testability only (see buildSystemPrompt for the same v6/v7-era
 // precedent) — production code only reaches this via runReview() below.
 //
@@ -769,9 +881,16 @@ function validateEvidenceRefs(raw: unknown, validEvidenceIds: ReadonlySet<string
 // below) — never a cached, global, or cross-call set. Passing a stale or
 // foreign set would let a hallucinated-but-plausible-looking ID validate
 // against the wrong submission's evidence.
+//
+// `validDocumentTargets` is likewise scoped to THIS call — see
+// validateRemediation() above — and defaults to an empty set so pre-existing
+// call sites/tests that predate remediation's UPLOAD_DOCUMENT target check
+// keep compiling and behaving the same way (any target simply coerces to
+// undefined, since nothing validates against an empty set).
 export function validateAndNormalize(
   raw: unknown,
-  validEvidenceIds: ReadonlySet<string>
+  validEvidenceIds: ReadonlySet<string>,
+  validDocumentTargets: ReadonlySet<string> = new Set()
 ): ReviewResult {
   if (!raw || typeof raw !== "object") {
     throw new Error("Review parsing failed: response is not an object");
@@ -806,6 +925,7 @@ export function validateAndNormalize(
               ? i.codeReference
               : null,
           evidenceRefs: validateEvidenceRefs(i.evidenceRefs, validEvidenceIds),
+          remediation: validateRemediation(i.remediation, validDocumentTargets),
         }))
     : [];
 
@@ -846,6 +966,7 @@ const MOCK_RESULT: ReviewResult = {
         "The scope does not confirm compliance with required side and rear yard setbacks. Without a dimensioned site plan, the department cannot verify the structure meets zoning minimums.",
       codeReference: "CBC Section 1.8.1",
       evidenceRefs: ["scope:scopeOfWork"],
+      remediation: null,
     },
     {
       severity: "MAJOR",
@@ -854,6 +975,7 @@ const MOCK_RESULT: ReviewResult = {
         "No structural calculations or engineer's stamp provided. Any work affecting load-bearing elements requires wet-stamped drawings from a licensed structural engineer.",
       codeReference: "CBC Section 106.1.3",
       evidenceRefs: ["scope:scopeOfWork"],
+      remediation: null,
     },
     {
       severity: "MINOR",
@@ -862,6 +984,7 @@ const MOCK_RESULT: ReviewResult = {
         "Title 24 energy compliance forms are not referenced. If the scope includes changes to the building envelope, a CF1R and CF2R must be submitted.",
       codeReference: "Title 24 Part 6",
       evidenceRefs: ["scope:scopeOfWork"],
+      remediation: null,
     },
   ],
   rawPayload: { mock: true, note: "MOCK_REVIEWER=true — Anthropic was not called" },
@@ -967,7 +1090,10 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
   // validate here. See buildEvidenceCatalog()/validateAndNormalize() above.
   const evidenceCatalog = buildEvidenceCatalog(input);
   const validEvidenceIds = new Set(evidenceCatalog.map((item) => item.id));
-  const result = validateAndNormalize(parsed, validEvidenceIds);
+  // The exact canonical DOCUMENT_REQUIREMENT value set for THIS call — see
+  // validateRemediation()'s doc comment above.
+  const validDocumentTargets = new Set(input.profile.requiredDocuments);
+  const result = validateAndNormalize(parsed, validEvidenceIds, validDocumentTargets);
 
   // Resolve each issue's validated evidenceRefs to the actual EvidenceItem
   // objects, by looking them up against the SAME in-memory evidenceCatalog

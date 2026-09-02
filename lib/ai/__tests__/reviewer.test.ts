@@ -304,8 +304,8 @@ function prompt(): string {
 // ---------------------------------------------------------------------------
 
 describe("PROMPT_VERSION", () => {
-  it("is v8-jurisdiction-rules (v7r-evidence-docx + JURISDICTION_RULE evidence grounding)", () => {
-    expect(PROMPT_VERSION).toBe("v8-jurisdiction-rules");
+  it("is v9-remediation (v8-jurisdiction-rules + structured issue remediation guidance)", () => {
+    expect(PROMPT_VERSION).toBe("v9-remediation");
   });
 });
 
@@ -493,13 +493,13 @@ describe("buildSystemPrompt — existing sections are unchanged", () => {
     expect(text).not.toContain('"reviewChecks"');
   });
 
-  it("does not delete or duplicate sections — output length is in the expected range for the actual v8-jurisdiction-rules prompt", () => {
+  it("does not delete or duplicate sections — output length is in the expected range for the actual v9-remediation prompt", () => {
     const text = prompt();
     // Measured actual buildSystemPrompt(...) output for this profile after
-    // Commit 2 (jurisdiction rules)'s "Evidence grounding" wording update;
-    // bound set around that with slack.
-    expect(text.length).toBeGreaterThan(8500);
-    expect(text.length).toBeLessThan(9500);
+    // Commit 1 of the remediation milestone's "Remediation guidance" section
+    // addition; bound set around that with slack.
+    expect(text.length).toBeGreaterThan(11500);
+    expect(text.length).toBeLessThan(12500);
   });
 });
 
@@ -721,6 +721,7 @@ describe("validateAndNormalize — issues-only contract", () => {
         description: "Missing egress window in bedroom.",
         codeReference: "IRC R310.1",
         evidenceRefs: ["scope:scopeOfWork"],
+        remediation: null,
       },
     ]);
   });
@@ -1968,6 +1969,392 @@ describe("validateAndNormalize — JURISDICTION_RULE refs go through the SAME gr
       CA_CATALOG_IDS
     );
     expect(result.issues[0].evidenceRefs).toEqual(["scope:scopeOfWork", SETBACK_RULE_ID]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Remediation schema — Commit 1 of the remediation/correction-guidance
+// milestone. validateRemediation() is not exported directly (see reviewer.ts
+// — it's an internal helper of validateAndNormalize()); exercised here
+// through validateAndNormalize()'s third parameter, matching this file's
+// existing convention of testing internal validation only via its public
+// entry point.
+// ---------------------------------------------------------------------------
+
+describe("validateAndNormalize — remediation schema (Commit 1 of the remediation milestone)", () => {
+  const NO_EVIDENCE = new Set<string>(["scope:scopeOfWork"]);
+  const NO_DOC_TARGETS = new Set<string>();
+
+  function rawWithRemediation(remediation: unknown) {
+    return {
+      verdict: "LIKELY_APPROVE",
+      summary: "Looks fine.",
+      missingDocs: [],
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Egress",
+          description: "Missing egress window.",
+          codeReference: null,
+          evidenceRefs: ["scope:scopeOfWork"],
+          remediation,
+        },
+      ],
+    };
+  }
+
+  it("accepts an explicit null remediation", () => {
+    const result = validateAndNormalize(rawWithRemediation(null), NO_EVIDENCE, NO_DOC_TARGETS);
+    expect(result.issues[0].remediation).toBeNull();
+  });
+
+  it("accepts a raw payload with no remediation field at all — normalizes to null", () => {
+    const raw = rawWithRemediation(undefined);
+    // Simulate a model response that omits the key entirely (not merely
+    // `null`), matching what JSON.parse of a response lacking the field
+    // would produce.
+    delete (raw.issues[0] as Record<string, unknown>).remediation;
+    const result = validateAndNormalize(raw, NO_EVIDENCE, NO_DOC_TARGETS);
+    expect(result.issues[0].remediation).toBeNull();
+  });
+
+  it.each([
+    "UPLOAD_DOCUMENT",
+    "REVISE_DOCUMENT",
+    "PROVIDE_INFORMATION",
+    "RESOLVE_WITH_AHJ",
+    "NO_ACTION",
+  ])("accepts actionType %s with a nonblank action and no target", (actionType) => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType, action: "Do the next thing." }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({ actionType, action: "Do the next thing." });
+  });
+
+  it("rejects an unknown actionType — coerces the whole remediation to null (does not throw, does not fail the review)", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "DEMOLISH_AND_REBUILD", action: "Start over." }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toBeNull();
+    expect(result.verdict).toBe("LIKELY_APPROVE");
+  });
+
+  it("rejects a blank action (empty string) — coerces to null", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "PROVIDE_INFORMATION", action: "" }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toBeNull();
+  });
+
+  it("rejects an action that is only whitespace — coerces to null", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "PROVIDE_INFORMATION", action: "   " }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toBeNull();
+  });
+
+  it("rejects a missing action field — coerces to null", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "PROVIDE_INFORMATION" }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toBeNull();
+  });
+
+  it("trims whitespace from a valid action", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "PROVIDE_INFORMATION", action: "  Clarify the scope.  " }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "PROVIDE_INFORMATION",
+      action: "Clarify the scope.",
+    });
+  });
+
+  it("accepts an optional target for a non-UPLOAD_DOCUMENT actionType with no target-matching enforcement", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({
+        actionType: "RESOLVE_WITH_AHJ",
+        action: "Confirm the requirement with the AHJ.",
+        target: "Anything at all — not checked for this actionType",
+      }),
+      NO_EVIDENCE,
+      NO_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "RESOLVE_WITH_AHJ",
+      action: "Confirm the requirement with the AHJ.",
+      target: "Anything at all — not checked for this actionType",
+    });
+  });
+
+  it("a structurally invalid (non-object) remediation coerces to null rather than failing the review — matches the established coercion pattern for other non-evidence fields", () => {
+    const result = validateAndNormalize(rawWithRemediation("not an object"), NO_EVIDENCE, NO_DOC_TARGETS);
+    expect(result.issues[0].remediation).toBeNull();
+    expect(result.verdict).toBe("LIKELY_APPROVE");
+  });
+});
+
+describe("validateAndNormalize — UPLOAD_DOCUMENT target integrity (Commit 1 of the remediation milestone)", () => {
+  const NO_EVIDENCE = new Set<string>(["scope:scopeOfWork"]);
+  const REAL_TARGET = "Dimensioned site plan showing property lines, setbacks, and both structures";
+  const VALID_DOC_TARGETS = new Set<string>([REAL_TARGET]);
+
+  function rawWithRemediation(remediation: unknown) {
+    return {
+      verdict: "LIKELY_APPROVE",
+      summary: "Looks fine.",
+      missingDocs: [REAL_TARGET],
+      issues: [
+        {
+          severity: "MAJOR",
+          category: "Documentation",
+          description: "Site plan is missing.",
+          codeReference: null,
+          evidenceRefs: ["scope:scopeOfWork"],
+          remediation,
+        },
+      ],
+    };
+  }
+
+  it("retains an exact real missing-document target", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "UPLOAD_DOCUMENT", action: "Submit the site plan.", target: REAL_TARGET }),
+      NO_EVIDENCE,
+      VALID_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the site plan.",
+      target: REAL_TARGET,
+    });
+  });
+
+  it("coerces an invented target to absent (undefined) — no fuzzy matching — while the remediation action/actionType survive", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({
+        actionType: "UPLOAD_DOCUMENT",
+        action: "Submit the site plan.",
+        target: "A completely invented document name",
+      }),
+      NO_EVIDENCE,
+      VALID_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the site plan.",
+    });
+  });
+
+  it("does not fuzzy-match a target that is merely a substring/case-variant of a real requirement", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({
+        actionType: "UPLOAD_DOCUMENT",
+        action: "Submit the site plan.",
+        target: "dimensioned site plan showing property lines, setbacks, and both structures", // lowercase variant
+      }),
+      NO_EVIDENCE,
+      VALID_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the site plan.",
+    });
+  });
+
+  it("a mismatched target does not fail the review — the review's verdict/other issues are unaffected", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({
+        actionType: "UPLOAD_DOCUMENT",
+        action: "Submit the site plan.",
+        target: "Invented",
+      }),
+      NO_EVIDENCE,
+      VALID_DOC_TARGETS
+    );
+    expect(result.verdict).toBe("LIKELY_APPROVE");
+    expect(result.issues).toHaveLength(1);
+  });
+
+  it("accepts an UPLOAD_DOCUMENT remediation with no target at all", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "UPLOAD_DOCUMENT", action: "Submit the site plan." }),
+      NO_EVIDENCE,
+      VALID_DOC_TARGETS
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the site plan.",
+    });
+  });
+
+  it("defaults validDocumentTargets to an empty set when the caller omits the third parameter — any UPLOAD_DOCUMENT target coerces to undefined", () => {
+    const result = validateAndNormalize(
+      rawWithRemediation({ actionType: "UPLOAD_DOCUMENT", action: "Submit the site plan.", target: REAL_TARGET }),
+      NO_EVIDENCE
+      // validDocumentTargets omitted
+    );
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the site plan.",
+    });
+  });
+});
+
+describe("runReview — remediation target validated against the real per-call profile.requiredDocuments (Commit 1 of the remediation milestone)", () => {
+  it("retains a target matching this call's actual profile.requiredDocuments", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Missing a document.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Documentation",
+              description: "A required document is missing.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork"],
+              remediation: {
+                actionType: "UPLOAD_DOCUMENT",
+                action: "Submit the missing document.",
+                target: TEST_INPUT.profile.requiredDocuments[0] ?? "Site plan",
+              },
+            },
+          ],
+        }),
+      })
+    );
+
+    const input: ReviewInput = {
+      ...TEST_INPUT,
+      profile: { ...TEST_INPUT.profile, requiredDocuments: ["Site plan"] },
+    };
+
+    const result = await runReview(input);
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the missing document.",
+      target: "Site plan",
+    });
+  });
+
+  it("coerces a target that is not in this call's profile.requiredDocuments, even if it looks plausible", async () => {
+    mockCreate.mockResolvedValue(
+      mockResponse({
+        text: JSON.stringify({
+          verdict: "CONDITIONAL",
+          summary: "Missing a document.",
+          missingDocs: [],
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Documentation",
+              description: "A required document is missing.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork"],
+              remediation: {
+                actionType: "UPLOAD_DOCUMENT",
+                action: "Submit the missing document.",
+                target: "A document not in this profile's requiredDocuments",
+              },
+            },
+          ],
+        }),
+      })
+    );
+
+    const input: ReviewInput = {
+      ...TEST_INPUT,
+      profile: { ...TEST_INPUT.profile, requiredDocuments: ["Site plan"] },
+    };
+
+    const result = await runReview(input);
+    expect(result.issues[0].remediation).toEqual({
+      actionType: "UPLOAD_DOCUMENT",
+      action: "Submit the missing document.",
+    });
+  });
+});
+
+describe("buildSystemPrompt — remediation guidance (Commit 1 of the remediation milestone)", () => {
+  it("describes all five action types", () => {
+    const text = prompt();
+    expect(text).toContain(
+      "UPLOAD_DOCUMENT: the next step is submitting a specifically required document that is currently missing."
+    );
+    expect(text).toContain(
+      "REVISE_DOCUMENT: an already-submitted document needs substantive correction or added information."
+    );
+    expect(text).toContain(
+      "PROVIDE_INFORMATION: the applicant needs to clarify or supply a fact or supporting information"
+    );
+    expect(text).toContain(
+      "RESOLVE_WITH_AHJ: the issue is administrative or jurisdictional and should be resolved with the authority having jurisdiction (AHJ) rather than by automatically changing the design."
+    );
+    expect(text).toContain(
+      "NO_ACTION: use only for a genuinely informational issue where no applicant correction is actually required."
+    );
+  });
+
+  it("forbids inventing a document name for UPLOAD_DOCUMENT's target", () => {
+    expect(prompt()).toContain(
+      "never invent, abbreviate, or paraphrase a document name for \"target\""
+    );
+  });
+
+  it("forbids automatically driving a project revision from an AGENCY_LIMIT or APPLICANT_ENTITLEMENT rule", () => {
+    expect(prompt()).toContain(
+      "For an issue grounded in an AGENCY_LIMIT or APPLICANT_ENTITLEMENT JURISDICTION_RULE, do not automatically instruct the applicant to revise the project to satisfy a stricter local threshold or to give up the protected entitlement"
+    );
+  });
+
+  it("prefers RESOLVE_WITH_AHJ when a conflicting local requirement is established", () => {
+    expect(prompt()).toContain(
+      "prefer RESOLVE_WITH_AHJ when the facts support it"
+    );
+  });
+
+  it("instructs conservative, non-categorical legal wording for remediation text", () => {
+    const text = prompt();
+    expect(text).toContain(
+      "Keep remediation wording conservative — never state or imply a guaranteed legal outcome"
+    );
+    expect(text).toContain(
+      "Prefer language such as \"confirm with the AHJ,\" \"request clarification from the AHJ,\" or \"resolve the cited requirement with the AHJ\""
+    );
+  });
+
+  it("places the remediation guidance section after Evidence grounding and before Severity definitions", () => {
+    const text = prompt();
+    const groundingIdx = text.indexOf("Evidence grounding (applies to every issue):");
+    const remediationIdx = text.indexOf("Remediation guidance (applies to every issue):");
+    const severityIdx = text.indexOf("Severity definitions:");
+
+    expect(groundingIdx).toBeGreaterThan(-1);
+    expect(remediationIdx).toBeGreaterThan(groundingIdx);
+    expect(remediationIdx).toBeLessThan(severityIdx);
+  });
+
+  it("the JSON schema block includes the remediation field with all five actionType values", () => {
+    const text = prompt();
+    expect(text).toContain('"remediation": {');
+    expect(text).toContain(
+      '"actionType": "UPLOAD_DOCUMENT" | "REVISE_DOCUMENT" | "PROVIDE_INFORMATION" | "RESOLVE_WITH_AHJ" | "NO_ACTION",'
+    );
   });
 });
 

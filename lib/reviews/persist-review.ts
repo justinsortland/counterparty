@@ -131,12 +131,20 @@ async function persistReviewCore(
                 // text. Defaults to [] when a result predates/bypasses evidence
                 // resolution (e.g. MOCK_REVIEWER), matching the column default
                 // for historical rows.
+                // remediation (Commit 1 of the remediation milestone): a
+                // valid remediation maps its three fields to the three
+                // parallel nullable columns; `remediation: null` (or a
+                // result predating this field) maps all three to null —
+                // never partially populated by this write path.
                 create: result.issues.map((issue) => ({
                   severity: issue.severity,
                   category: issue.category,
                   description: issue.description,
                   codeReference: issue.codeReference,
                   evidence: (issue.evidence ?? []) as Prisma.InputJsonValue,
+                  remediationActionType: issue.remediation?.actionType ?? null,
+                  remediationAction: issue.remediation?.action ?? null,
+                  remediationTarget: issue.remediation?.target ?? null,
                 })),
               },
             },

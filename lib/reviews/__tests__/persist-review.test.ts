@@ -220,6 +220,9 @@ describe("persistReviewResult — Review snapshot + provenance fields", () => {
                 description: "Missing egress window.",
                 codeReference: "IRC R310.1",
                 evidence: [],
+                remediationActionType: null,
+                remediationAction: null,
+                remediationTarget: null,
               },
             ],
           },
@@ -385,6 +388,9 @@ describe("persistReviewResult — evidence persistence", () => {
                 description: "Missing egress window.",
                 codeReference: "IRC R310.1",
                 evidence: [EVIDENCE_A],
+                remediationActionType: null,
+                remediationAction: null,
+                remediationTarget: null,
               },
             ],
           },
@@ -458,6 +464,213 @@ describe("persistReviewResult — evidence persistence", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           issues: { create: [expect.objectContaining({ evidence: [EVIDENCE_A] })] },
+        }),
+      })
+    );
+  });
+});
+
+describe("persistReviewResult — remediation persistence (Commit 1 of the remediation milestone)", () => {
+  it("maps a valid remediation's three fields to the three parallel nullable columns", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Documentation",
+            description: "Site plan is missing.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            remediation: {
+              actionType: "UPLOAD_DOCUMENT",
+              action: "Submit a dimensioned site plan showing property lines and setbacks.",
+              target: "Dimensioned site plan showing property lines, setbacks, and both structures",
+            },
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({
+                remediationActionType: "UPLOAD_DOCUMENT",
+                remediationAction: "Submit a dimensioned site plan showing property lines and setbacks.",
+                remediationTarget:
+                  "Dimensioned site plan showing property lines, setbacks, and both structures",
+              }),
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("persists a valid remediation with no target as remediationTarget: null", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MAJOR",
+            category: "Setback",
+            description: "Local requirement conflicts with the state maximum.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            remediation: {
+              actionType: "RESOLVE_WITH_AHJ",
+              action: "Confirm the applicable setback with the AHJ.",
+            },
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({
+                remediationActionType: "RESOLVE_WITH_AHJ",
+                remediationAction: "Confirm the applicable setback with the AHJ.",
+                remediationTarget: null,
+              }),
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("persists remediation: null as all three columns null", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MINOR",
+            category: "Energy Compliance",
+            description: "Title 24 forms not referenced.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            remediation: null,
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({
+                remediationActionType: null,
+                remediationAction: null,
+                remediationTarget: null,
+              }),
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("defaults to all three columns null when an issue has no remediation field at all (e.g. a MOCK_REVIEWER-shaped result)", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith({
+        issues: [
+          {
+            severity: "MINOR",
+            category: "Energy Compliance",
+            description: "Title 24 forms not referenced.",
+            codeReference: null,
+            evidenceRefs: ["scope:scopeOfWork"],
+            // no `remediation` field — matches MOCK_RESULT's shape
+          },
+        ],
+      }),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({
+                remediationActionType: null,
+                remediationAction: null,
+                remediationTarget: null,
+              }),
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("persists remediation identically via persistReviewResultAndCompleteJob (worker path), through the same shared core", async () => {
+    await persistReviewResultAndCompleteJob(
+      {
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
+        result: resultWith({
+          issues: [
+            {
+              severity: "MAJOR",
+              category: "Documentation",
+              description: "Site plan is missing.",
+              codeReference: null,
+              evidenceRefs: ["scope:scopeOfWork"],
+              remediation: {
+                actionType: "UPLOAD_DOCUMENT",
+                action: "Submit a dimensioned site plan.",
+                target: "Dimensioned site plan",
+              },
+            },
+          ],
+        }),
+      },
+      CLAIMED_JOB
+    );
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issues: {
+            create: [
+              expect.objectContaining({
+                remediationActionType: "UPLOAD_DOCUMENT",
+                remediationAction: "Submit a dimensioned site plan.",
+                remediationTarget: "Dimensioned site plan",
+              }),
+            ],
+          },
         }),
       })
     );

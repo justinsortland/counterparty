@@ -610,3 +610,44 @@ describe("computeDelta — issueTopicKey: description fallback (regression)", ()
     expect(r.persisted).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Regression (structured issue remediation milestone, Commit 1): DeltaIssue
+// carries no remediation fields — issue identity/matching must be driven
+// solely by severity/category/description/codeReference, exactly as before.
+// review-delta.ts itself has zero diff for this milestone; this test proves
+// a remediation-shaped extra property riding along on an otherwise-identical
+// issue object (e.g. a caller passing a raw ReviewIssue row rather than a
+// narrowed DeltaIssue) cannot change matching behavior.
+// ---------------------------------------------------------------------------
+
+describe("computeDelta — remediation fields do not affect issue identity/matching (regression)", () => {
+  it("two otherwise-identical issues with different remediation-shaped extra fields still match as the same issue (persisted, not resolved+introduced)", () => {
+    const withRemediationA = {
+      ...issue(),
+      remediation: { actionType: "UPLOAD_DOCUMENT", action: "Submit calculations.", target: "Structural calcs" },
+    };
+    const withRemediationB = {
+      ...issue(),
+      remediation: { actionType: "RESOLVE_WITH_AHJ", action: "Confirm with the AHJ." },
+    };
+
+    const r = issueDelta([withRemediationB], [withRemediationA]);
+    expect(r.resolved).toHaveLength(0);
+    expect(r.introduced).toHaveLength(0);
+    expect(r.persisted).toHaveLength(1);
+  });
+
+  it("an issue with remediation: null and one with a populated remediation, otherwise identical, still match", () => {
+    const withNull = { ...issue(), remediation: null };
+    const withRemediation = {
+      ...issue(),
+      remediation: { actionType: "NO_ACTION", action: "No action needed." },
+    };
+
+    const r = issueDelta([withRemediation], [withNull]);
+    expect(r.persisted).toHaveLength(1);
+    expect(r.resolved).toHaveLength(0);
+    expect(r.introduced).toHaveLength(0);
+  });
+});
