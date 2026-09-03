@@ -5,6 +5,8 @@ import {
   FIXTURE_DUPLICATE_HUMAN_REVIEWED_MAPPING,
   FIXTURE_PROVISIONAL_MAPPING,
   MARINA_DEL_REY_GEOGRAPHY,
+  MARINA_DEL_REY_GEOGRAPHY_WRONG_CDP_FIPS,
+  MARINA_DEL_REY_GEOGRAPHY_WRONG_COUNTY_FIPS,
   OTHER_STATE_GEOGRAPHY,
   SANTA_MONICA_GEOGRAPHY,
   WRONG_CDP_GEOGRAPHY,
@@ -12,7 +14,7 @@ import {
 } from "./fixtures";
 
 describe("resolveMappedJurisdiction — Marina del Rey pilot mapping", () => {
-  it("resolves the confirmed Marina del Rey geography to the LA County canonical jurisdiction id", () => {
+  it("resolves the confirmed Marina del Rey geography (exact FIPS match) to the LA County canonical jurisdiction id", () => {
     const result = resolveMappedJurisdiction(MARINA_DEL_REY_GEOGRAPHY);
     expect(result).toEqual({
       status: "RESOLVED",
@@ -21,16 +23,20 @@ describe("resolveMappedJurisdiction — Marina del Rey pilot mapping", () => {
     });
   });
 
-  it("does not match when the geography carries an incorporated-place match (unincorporated invariant)", () => {
-    const geography = { ...MARINA_DEL_REY_GEOGRAPHY, incorporatedPlaceName: "Some City" };
+  it("does not match when the geography carries an incorporated-place FIPS (unincorporated invariant)", () => {
+    const geography = {
+      ...MARINA_DEL_REY_GEOGRAPHY,
+      incorporatedPlaceName: "Some City",
+      incorporatedPlaceFips: "99999",
+    };
     expect(resolveMappedJurisdiction(geography)).toEqual({ status: "NONE" });
   });
 
-  it("does not match the wrong county", () => {
+  it("does not match the wrong county FIPS", () => {
     expect(resolveMappedJurisdiction(WRONG_COUNTY_GEOGRAPHY)).toEqual({ status: "NONE" });
   });
 
-  it("does not match the wrong CDP identifier", () => {
+  it("does not match the wrong CDP FIPS", () => {
     expect(resolveMappedJurisdiction(WRONG_CDP_GEOGRAPHY)).toEqual({ status: "NONE" });
   });
 
@@ -39,35 +45,67 @@ describe("resolveMappedJurisdiction — Marina del Rey pilot mapping", () => {
   });
 });
 
+describe("resolveMappedJurisdiction — names cannot rescue wrong identifiers", () => {
+  it("correct names + wrong countyFips does not match", () => {
+    // All human-readable name fields (state/county/CDP) are the real,
+    // correct Marina del Rey names — only the load-bearing countyFips is
+    // wrong (synthetic sentinel, not a real FIPS code).
+    expect(MARINA_DEL_REY_GEOGRAPHY_WRONG_COUNTY_FIPS.countyName).toBe("Los Angeles County");
+    expect(MARINA_DEL_REY_GEOGRAPHY_WRONG_COUNTY_FIPS.stateName).toBe("California");
+    expect(MARINA_DEL_REY_GEOGRAPHY_WRONG_COUNTY_FIPS.censusDesignatedPlaceName).toBe("Marina del Rey CDP");
+    expect(resolveMappedJurisdiction(MARINA_DEL_REY_GEOGRAPHY_WRONG_COUNTY_FIPS)).toEqual({ status: "NONE" });
+  });
+
+  it("correct names + wrong censusDesignatedPlaceFips does not match", () => {
+    expect(MARINA_DEL_REY_GEOGRAPHY_WRONG_CDP_FIPS.censusDesignatedPlaceName).toBe("Marina del Rey CDP");
+    expect(resolveMappedJurisdiction(MARINA_DEL_REY_GEOGRAPHY_WRONG_CDP_FIPS)).toEqual({ status: "NONE" });
+  });
+});
+
 describe("resolveMappedJurisdiction — Santa Monica control (incorporated place)", () => {
   it("does not resolve the incorporated Santa Monica geography to the LA County pilot mapping", () => {
     const result = resolveMappedJurisdiction(SANTA_MONICA_GEOGRAPHY);
     expect(result).toEqual({ status: "NONE" });
+  });
+
+  it("still does not resolve even if the incorporated place's display name is swapped away from 'Santa Monica' — proving rejection is driven by incorporatedPlaceFips presence, not the name string", () => {
+    const geographyWithSwappedName = {
+      ...SANTA_MONICA_GEOGRAPHY,
+      incorporatedPlaceName: "Totally Different City Name",
+    };
+    // Same FIPS facts as the real control (state 06, county 037,
+    // incorporatedPlaceFips 70000, no CDP FIPS) — only the display name
+    // changed. If names were load-bearing, changing the name away from
+    // "Santa Monica" might change matching behavior; it must not.
+    expect(resolveMappedJurisdiction(geographyWithSwappedName)).toEqual({ status: "NONE" });
   });
 });
 
 describe("resolveMappedJurisdiction — raw-string anti-regression", () => {
   // Critical safety test: a raw address/jurisdiction string containing
   // "Marina del Rey" must never, by itself, produce us-ca-los-angeles-
-  // county. The mapping function only accepts structured ResolvedGeography
-  // — there is no code path here that even accepts a raw string, so a
-  // free-text string built to merely look like it should match must not
-  // resolve anything through any structural coincidence either.
-  it("a raw address string containing 'Marina del Rey' as a substring of an otherwise-correct county does not match (no substring/.includes() matching)", () => {
+  // county. Matching is FIPS-only, so display-name fields (even ones built
+  // directly from raw address text) can never influence the result.
+  it("a raw address string used as the CDP display name does not match when the FIPS identifier is absent", () => {
     const spoofedGeography = {
       stateName: "California",
       countyName: "Los Angeles County",
-      // Deliberately NOT the exact confirmed CDP name "Marina del Rey CDP"
-      // — a raw address-derived string that merely contains the phrase.
+      stateFips: "06",
+      countyFips: "037",
+      // Deliberately raw address-looking text in the *display* name field,
+      // with no corresponding censusDesignatedPlaceFips — the selector
+      // requires the FIPS identifier, which is simply absent here.
       censusDesignatedPlaceName: "123 Main St, Marina del Rey, CA 90292",
     };
     expect(resolveMappedJurisdiction(spoofedGeography)).toEqual({ status: "NONE" });
   });
 
-  it("a stateName/countyName built directly from raw address text does not resolve", () => {
+  it("raw address text placed directly into the FIPS fields does not resolve (plain equality, no substring/.includes() matching)", () => {
     const spoofedGeography = {
       stateName: "123 Main St, Marina del Rey, CA 90292",
       countyName: "123 Main St, Marina del Rey, CA 90292",
+      stateFips: "123 Main St, Marina del Rey, CA 90292",
+      countyFips: "123 Main St, Marina del Rey, CA 90292",
     };
     expect(resolveMappedJurisdiction(spoofedGeography)).toEqual({ status: "NONE" });
   });
@@ -96,7 +134,7 @@ describe("resolveMappedJurisdiction — human-review gate", () => {
     const unrelatedMapping = {
       ...MARINA_DEL_REY_LA_COUNTY_MAPPING,
       id: "ahj:test-fixture:unrelated",
-      selector: { ...MARINA_DEL_REY_LA_COUNTY_MAPPING.selector, countyName: "Nowhere County" },
+      selector: { ...MARINA_DEL_REY_LA_COUNTY_MAPPING.selector, countyFips: "999" },
     };
     const result = resolveMappedJurisdiction(MARINA_DEL_REY_GEOGRAPHY, [FIXTURE_PROVISIONAL_MAPPING, unrelatedMapping]);
     expect(result).toEqual({ status: "NONE" });

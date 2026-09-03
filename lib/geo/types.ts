@@ -15,17 +15,28 @@ import type { JurisdictionId, RuleReviewStatus } from "../rules/types";
 // swapping providers later means writing a new parser into this same shape,
 // not touching AHJ mapping/state-resolution logic below.
 //
-// stateName/countyName are required: without them there is nothing usable
-// to match an AHJ mapping against, so a provider response missing either is
-// treated as a parse ERROR (see census-provider.ts), never a partial
-// ResolvedGeography.
+// FIPS convention: every *Fips field below is a Census COMPONENT-level FIPS
+// code taken verbatim from a provider response's STATE/COUNTY/PLACE fields
+// (never a full GEOID, and never invented/hardcoded by this codebase):
+//   stateFips                 2-digit state FIPS (California = "06")
+//   countyFips                3-digit county-within-state FIPS component
+//                              (Los Angeles County = "037", NOT the 5-digit
+//                              county GEOID "06037")
+//   censusDesignatedPlaceFips /
+//   incorporatedPlaceFips     5-digit place-within-state FIPS component
+//                              (Marina del Rey CDP = "45806", Santa Monica
+//                              city = "70000" — NOT the 7-digit place GEOID)
+// FIPS fields are the load-bearing, trusted identifiers for AHJ matching
+// (see resolve-mapped-jurisdiction.ts). stateName/countyName/
+// incorporatedPlaceName/censusDesignatedPlaceName are carried alongside for
+// diagnostics/display/provider-normalization only and must never determine
+// a trusted match — see the "names cannot rescue wrong identifiers" tests
+// in lib/geo/__tests__/resolve-mapped-jurisdiction.test.ts.
 //
-// FIPS fields are numeric geographic identifiers taken verbatim from a
-// provider response's STATE/COUNTY/PLACE fields when present — this
-// codebase never hardcodes/invents a FIPS value anywhere. Real numeric FIPS
-// for the Marina del Rey pilot mapping specifically were not available
-// during this milestone's research pass (name-only geography facts were
-// confirmed instead) — see mappings.ts for how that gap is handled today.
+// stateName/countyName/stateFips/countyFips are required: without them
+// there is nothing usable to match an AHJ mapping against, so a provider
+// response missing any of the four is treated as a parse ERROR (see
+// census-provider.ts), never a partial ResolvedGeography.
 //
 // incorporatedPlaceName/-Fips being `undefined` specifically models a real
 // confirmed structural fact about the Census Geocoder's response: for
@@ -35,8 +46,8 @@ import type { JurisdictionId, RuleReviewStatus } from "../rules/types";
 export type ResolvedGeography = {
   stateName: string;
   countyName: string;
-  stateFips?: string;
-  countyFips?: string;
+  stateFips: string;
+  countyFips: string;
   incorporatedPlaceName?: string;
   incorporatedPlaceFips?: string;
   censusDesignatedPlaceName?: string;
@@ -56,16 +67,19 @@ export type GeographyResolutionResult =
 // Checked-in AHJ mapping — geography -> canonical local jurisdiction identity
 // ---------------------------------------------------------------------------
 
-// Structured selector, matched against ResolvedGeography fields only — never
-// against raw address/postal-city/free-text jurisdiction strings. All
-// present fields must match. `requiresIncorporatedPlace` implements the
-// unincorporated invariant: `false` means the geography must NOT have an
-// incorporated-place match (the Marina del Rey/unincorporated-county case);
-// `true` means it must; `undefined` means this selector doesn't care.
+// Structured selector, matched against ResolvedGeography's FIPS identifiers
+// only (see the FIPS-convention note on ResolvedGeography above — this
+// selector uses the same component-level codes, never full GEOIDs) — never
+// against raw address/postal-city/free-text jurisdiction strings, and never
+// against the *Name display fields. All present fields must match.
+// `requiresIncorporatedPlace` implements the unincorporated invariant:
+// `false` means the geography must NOT have an incorporated-place FIPS
+// (the Marina del Rey/unincorporated-county case); `true` means it must;
+// `undefined` means this selector doesn't care.
 export type AhjGeographicSelector = {
-  stateName: string;
-  countyName: string;
-  censusDesignatedPlaceName?: string;
+  stateFips: string;
+  countyFips: string;
+  censusDesignatedPlaceFips?: string;
   requiresIncorporatedPlace?: boolean;
 };
 

@@ -1,27 +1,29 @@
 import type { AhjGeographicSelector, AhjMapping, MappedJurisdictionResult, ResolvedGeography } from "./types";
 import { AHJ_MAPPINGS } from "./mappings";
 
-// Matches structured geography fields only — never a raw address, postal
-// city, or free-text jurisdiction string (see the raw-string anti-regression
-// test in __tests__/resolve-mapped-jurisdiction.test.ts). All selector
-// fields that are present must match; requiresIncorporatedPlace encodes the
+// Matches structured FIPS geography identifiers only — never the *Name
+// display fields, and never a raw address, postal city, or free-text
+// jurisdiction string (see the raw-string and "names cannot rescue wrong
+// identifiers" anti-regression tests in
+// __tests__/resolve-mapped-jurisdiction.test.ts). All selector fields that
+// are present must match; requiresIncorporatedPlace encodes the
 // unincorporated invariant (false: geography must NOT have an
-// incorporated-place match).
+// incorporated-place FIPS).
 function matchesSelector(geography: ResolvedGeography, selector: AhjGeographicSelector): boolean {
-  if (geography.stateName !== selector.stateName) return false;
-  if (geography.countyName !== selector.countyName) return false;
+  if (geography.stateFips !== selector.stateFips) return false;
+  if (geography.countyFips !== selector.countyFips) return false;
 
   if (
-    selector.censusDesignatedPlaceName !== undefined &&
-    geography.censusDesignatedPlaceName !== selector.censusDesignatedPlaceName
+    selector.censusDesignatedPlaceFips !== undefined &&
+    geography.censusDesignatedPlaceFips !== selector.censusDesignatedPlaceFips
   ) {
     return false;
   }
 
-  if (selector.requiresIncorporatedPlace === true && geography.incorporatedPlaceName === undefined) {
+  if (selector.requiresIncorporatedPlace === true && geography.incorporatedPlaceFips === undefined) {
     return false;
   }
-  if (selector.requiresIncorporatedPlace === false && geography.incorporatedPlaceName !== undefined) {
+  if (selector.requiresIncorporatedPlace === false && geography.incorporatedPlaceFips !== undefined) {
     return false;
   }
 

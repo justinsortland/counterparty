@@ -35,11 +35,11 @@ export function validateAhjMapping(mapping: AhjMapping, options: ValidateAhjMapp
     errors.push(`${label}: unknown reviewStatus "${mapping.reviewStatus}"`);
   }
 
-  if (mapping.selector.stateName.trim().length === 0) {
-    errors.push(`${label}: selector.stateName must be non-empty`);
+  if (mapping.selector.stateFips.trim().length === 0) {
+    errors.push(`${label}: selector.stateFips must be non-empty`);
   }
-  if (mapping.selector.countyName.trim().length === 0) {
-    errors.push(`${label}: selector.countyName must be non-empty`);
+  if (mapping.selector.countyFips.trim().length === 0) {
+    errors.push(`${label}: selector.countyFips must be non-empty`);
   }
 
   return errors;

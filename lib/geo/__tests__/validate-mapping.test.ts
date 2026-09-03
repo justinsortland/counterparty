@@ -52,22 +52,22 @@ describe("validateAhjMapping — failure detection", () => {
     expect(validateAhjMapping(ok)).toEqual([]);
   });
 
-  it("flags a missing selector.stateName", () => {
+  it("flags a missing selector.stateFips", () => {
     const broken: AhjMapping = {
       ...MARINA_DEL_REY_LA_COUNTY_MAPPING,
-      selector: { ...MARINA_DEL_REY_LA_COUNTY_MAPPING.selector, stateName: "" },
+      selector: { ...MARINA_DEL_REY_LA_COUNTY_MAPPING.selector, stateFips: "" },
     };
     const errors = validateAhjMapping(broken);
-    expect(errors.some((e) => e.includes("selector.stateName must be non-empty"))).toBe(true);
+    expect(errors.some((e) => e.includes("selector.stateFips must be non-empty"))).toBe(true);
   });
 
-  it("flags a missing selector.countyName", () => {
+  it("flags a missing selector.countyFips", () => {
     const broken: AhjMapping = {
       ...MARINA_DEL_REY_LA_COUNTY_MAPPING,
-      selector: { ...MARINA_DEL_REY_LA_COUNTY_MAPPING.selector, countyName: "" },
+      selector: { ...MARINA_DEL_REY_LA_COUNTY_MAPPING.selector, countyFips: "" },
     };
     const errors = validateAhjMapping(broken);
-    expect(errors.some((e) => e.includes("selector.countyName must be non-empty"))).toBe(true);
+    expect(errors.some((e) => e.includes("selector.countyFips must be non-empty"))).toBe(true);
   });
 });
 

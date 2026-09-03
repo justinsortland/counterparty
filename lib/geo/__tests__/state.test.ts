@@ -15,7 +15,13 @@ describe("resolveStateJurisdiction", () => {
     expect(resolveStateJurisdiction(OTHER_STATE_GEOGRAPHY)).toBeNull();
   });
 
-  it("does not resolve an unknown/empty state name", () => {
-    expect(resolveStateJurisdiction({ stateName: "", countyName: "" })).toBeNull();
+  it("does not resolve an unknown/empty state FIPS", () => {
+    expect(resolveStateJurisdiction({ stateName: "", countyName: "", stateFips: "", countyFips: "" })).toBeNull();
+  });
+
+  it("does not resolve a California-named geography if the stateFips is wrong (name is not a trusted selector)", () => {
+    expect(
+      resolveStateJurisdiction({ stateName: "California", countyName: "Los Angeles County", stateFips: "99", countyFips: "037" })
+    ).toBeNull();
   });
 });

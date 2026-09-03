@@ -8,39 +8,78 @@ import type { AhjMapping, ResolvedGeography } from "../types";
 // completed research pass, reduced to the ResolvedGeography contract this
 // codebase actually consumes — not raw provider JSON, not real request
 // data.
+//
+// FIPS values below use the same component-level convention as
+// ResolvedGeography/AhjGeographicSelector (see types.ts): 2-digit state,
+// 3-digit county-within-state, 5-digit place-within-state. California
+// "06", Los Angeles County "037", Marina del Rey CDP "45806", and Santa
+// Monica city "70000" are the verified, authoritative values for this
+// milestone. "Wrong" fixtures below use obviously-synthetic sentinel codes
+// (e.g. "99"/"999"/"99999") that are deliberately fake, not asserted real
+// FIPS for any other place.
 
 // Confirmed real geography facts for the Marina del Rey pilot (see
 // lib/geo/mappings.ts for full source citations).
 export const MARINA_DEL_REY_GEOGRAPHY: ResolvedGeography = {
   stateName: "California",
   countyName: "Los Angeles County",
+  stateFips: "06",
+  countyFips: "037",
   censusDesignatedPlaceName: "Marina del Rey CDP",
-  // incorporatedPlaceName intentionally omitted — models the confirmed
-  // ABSENT "Incorporated Places" key for genuinely unincorporated territory.
+  censusDesignatedPlaceFips: "45806",
+  // incorporatedPlaceName/-Fips intentionally omitted — models the
+  // confirmed ABSENT "Incorporated Places" key for genuinely unincorporated
+  // territory.
 };
 
 // Control case: same county, WITH a confirmed incorporated-place match.
 export const SANTA_MONICA_GEOGRAPHY: ResolvedGeography = {
   stateName: "California",
   countyName: "Los Angeles County",
+  stateFips: "06",
+  countyFips: "037",
   incorporatedPlaceName: "Santa Monica city",
+  incorporatedPlaceFips: "70000",
+};
+
+// Same names as the real Marina del Rey pilot mapping, but a deliberately
+// wrong (synthetic, non-real) countyFips — proves the selector cannot be
+// rescued by correct display names when the load-bearing FIPS is wrong.
+export const MARINA_DEL_REY_GEOGRAPHY_WRONG_COUNTY_FIPS: ResolvedGeography = {
+  ...MARINA_DEL_REY_GEOGRAPHY,
+  countyFips: "999",
+};
+
+// Same names as the real Marina del Rey pilot mapping, but a deliberately
+// wrong (synthetic, non-real) censusDesignatedPlaceFips.
+export const MARINA_DEL_REY_GEOGRAPHY_WRONG_CDP_FIPS: ResolvedGeography = {
+  ...MARINA_DEL_REY_GEOGRAPHY,
+  censusDesignatedPlaceFips: "99999",
 };
 
 export const WRONG_COUNTY_GEOGRAPHY: ResolvedGeography = {
   stateName: "California",
   countyName: "Orange County",
+  stateFips: "06",
+  countyFips: "999",
   censusDesignatedPlaceName: "Marina del Rey CDP",
+  censusDesignatedPlaceFips: "45806",
 };
 
 export const WRONG_CDP_GEOGRAPHY: ResolvedGeography = {
   stateName: "California",
   countyName: "Los Angeles County",
+  stateFips: "06",
+  countyFips: "037",
   censusDesignatedPlaceName: "Some Other CDP",
+  censusDesignatedPlaceFips: "99999",
 };
 
 export const OTHER_STATE_GEOGRAPHY: ResolvedGeography = {
   stateName: "Texas",
   countyName: "Travis County",
+  stateFips: "99",
+  countyFips: "999",
 };
 
 // Test-only PROVISIONAL mapping fixture — clearly synthetic, not real LA
@@ -51,9 +90,9 @@ export const FIXTURE_PROVISIONAL_MAPPING: AhjMapping = {
   jurisdictionId: "us-ca-los-angeles-county",
   displayName: "Test Fixture Mapping — Provisional (not real LA County content)",
   selector: {
-    stateName: "California",
-    countyName: "Los Angeles County",
-    censusDesignatedPlaceName: "Marina del Rey CDP",
+    stateFips: "06",
+    countyFips: "037",
+    censusDesignatedPlaceFips: "45806",
     requiresIncorporatedPlace: false,
   },
   sourceName: "Test Fixture Source",
@@ -69,9 +108,9 @@ export const FIXTURE_DUPLICATE_HUMAN_REVIEWED_MAPPING: AhjMapping = {
   jurisdictionId: "us-ca",
   displayName: "Test Fixture Mapping — Duplicate Human Reviewed (not real content)",
   selector: {
-    stateName: "California",
-    countyName: "Los Angeles County",
-    censusDesignatedPlaceName: "Marina del Rey CDP",
+    stateFips: "06",
+    countyFips: "037",
+    censusDesignatedPlaceFips: "45806",
     requiresIncorporatedPlace: false,
   },
   sourceName: "Test Fixture Source",

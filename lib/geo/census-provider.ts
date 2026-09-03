@@ -72,17 +72,21 @@ export function parseCensusGeocoderResponse(raw: unknown): GeographyResolutionRe
 
   const stateName = stateEntry ? stringField(stateEntry, "NAME") : undefined;
   const countyName = countyEntry ? stringField(countyEntry, "NAME") : undefined;
+  const stateFips = stateEntry ? stringField(stateEntry, "STATE") : undefined;
+  const countyFips = countyEntry ? stringField(countyEntry, "COUNTY") : undefined;
 
-  // Without a usable state/county name there is nothing safe to match an
-  // AHJ mapping against — treated as a parse error, never a partial
-  // ResolvedGeography (see the "missing state"/"missing county" tests).
-  if (!stateName || !countyName) return { status: "ERROR" };
+  // Without a usable state/county name AND FIPS component there is nothing
+  // safe to match an AHJ mapping against — treated as a parse error, never
+  // a partial ResolvedGeography (see the "missing state"/"missing county"
+  // tests). FIPS is the load-bearing identifier for matching; the names are
+  // required alongside it for diagnostics/display only.
+  if (!stateName || !countyName || !stateFips || !countyFips) return { status: "ERROR" };
 
   const geography: ResolvedGeography = {
     stateName,
     countyName,
-    stateFips: stateEntry ? stringField(stateEntry, "STATE") : undefined,
-    countyFips: countyEntry ? stringField(countyEntry, "COUNTY") : undefined,
+    stateFips,
+    countyFips,
     incorporatedPlaceName: incorporatedPlaceEntry ? stringField(incorporatedPlaceEntry, "NAME") : undefined,
     incorporatedPlaceFips: incorporatedPlaceEntry ? stringField(incorporatedPlaceEntry, "PLACE") : undefined,
     censusDesignatedPlaceName: cdpEntry ? stringField(cdpEntry, "NAME") : undefined,

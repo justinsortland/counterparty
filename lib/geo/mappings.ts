@@ -9,22 +9,17 @@ import { validateAhjMappingRegistry } from "./validate-mapping";
 // wired into submission create/edit or the worker yet (Commit 2).
 //
 // Selector strategy — Marina del Rey pilot mapping (read before editing):
-// Numeric Census FIPS codes for California / Los Angeles County / the
-// Marina del Rey CDP specifically were NOT available during this
-// milestone's research pass (only structured NAME-level geography facts
-// were confirmed via a completed, real Census Geocoder query, plus official
-// LA County source documents). Per explicit data-availability guidance for
-// this milestone, this mapping's selector therefore uses the confirmed
-// NAME-based structured fields below — county name, CDP name, and the
-// confirmed ABSENCE of an incorporated-place match — rather than inventing
-// numeric FIPS values. These are still server-controlled, structured
-// geography facts returned by the provider's parsed response object
-// (ResolvedGeography), not the user's raw address/postal-city input string,
-// so this satisfies the "prefer identifiers over display-string matching"
-// intent even without numeric FIPS enrichment. Numeric FIPS enrichment
-// (adding stateFips/countyFips/censusDesignatedPlaceFips to the selector
-// once sourced) is a documented future improvement, not a blocker for this
-// pilot mapping.
+// This mapping's selector uses verified numeric Census FIPS component codes
+// for California / Los Angeles County / the Marina del Rey CDP as the
+// load-bearing match — never the *Name display fields (see the FIPS
+// convention note on ResolvedGeography/AhjGeographicSelector in types.ts:
+// these are component-level codes, e.g. county "037" not full GEOID
+// "06037"). California state FIPS "06", Los Angeles County FIPS "037", and
+// Marina del Rey CDP FIPS "45806" have been verified against official U.S.
+// Census sources, together with the confirmed ABSENCE of an
+// incorporated-place match for this address (requiresIncorporatedPlace:
+// false below). The county/CDP NAME fields elsewhere on ResolvedGeography
+// remain useful for diagnostics/display but play no role in this selector.
 // ---------------------------------------------------------------------------
 
 // Los Angeles County, CA -> canonical local AHJ identity `us-ca-los-angeles-
@@ -41,9 +36,9 @@ export const MARINA_DEL_REY_LA_COUNTY_MAPPING: AhjMapping = {
   jurisdictionId: "us-ca-los-angeles-county",
   displayName: "Los Angeles County (unincorporated — Marina del Rey)",
   selector: {
-    stateName: "California",
-    countyName: "Los Angeles County",
-    censusDesignatedPlaceName: "Marina del Rey CDP",
+    stateFips: "06",
+    countyFips: "037",
+    censusDesignatedPlaceFips: "45806",
     requiresIncorporatedPlace: false,
   },
   sourceName: "Los Angeles County Public Works — Building and Safety",

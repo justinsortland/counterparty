@@ -108,6 +108,22 @@ describe("parseCensusGeocoderResponse — malformed/error responses", () => {
     });
     expect(parseCensusGeocoderResponse(raw)).toEqual({ status: "ERROR" });
   });
+
+  it("returns ERROR when the state NAME is present but the STATE FIPS component is missing", () => {
+    const raw = matchedResponse({
+      States: [{ NAME: "California" }],
+      Counties: [{ NAME: "Los Angeles County", COUNTY: "TEST-COUNTY" }],
+    });
+    expect(parseCensusGeocoderResponse(raw)).toEqual({ status: "ERROR" });
+  });
+
+  it("returns ERROR when the county NAME is present but the COUNTY FIPS component is missing", () => {
+    const raw = matchedResponse({
+      States: [{ NAME: "California", STATE: "TEST-CA" }],
+      Counties: [{ NAME: "Los Angeles County" }],
+    });
+    expect(parseCensusGeocoderResponse(raw)).toEqual({ status: "ERROR" });
+  });
 });
 
 describe("resolveGeographyFromAddress — adapter behavior (mocked fetch, no live network)", () => {
