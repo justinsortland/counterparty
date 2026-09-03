@@ -1,0 +1,92 @@
+// ---------------------------------------------------------------------------
+// Address -> jurisdiction/AHJ resolution — provider-independent geography
+// contract. lib/geo/ is a distinct concept from lib/rules/ (rule-pack
+// applicability): this directory resolves an address to a canonical
+// JurisdictionId (lib/rules/types.ts) via structured geography facts and a
+// checked-in, human-reviewed AHJ mapping — it does not select or gate any
+// rule-pack content.
+// ---------------------------------------------------------------------------
+
+import type { JurisdictionId, RuleReviewStatus } from "../rules/types";
+
+// Small, provider-independent geography contract. A real provider's raw
+// response shape (see census-provider.ts for the US Census Geocoder) is
+// parsed into this shape and never leaks further into the application —
+// swapping providers later means writing a new parser into this same shape,
+// not touching AHJ mapping/state-resolution logic below.
+//
+// stateName/countyName are required: without them there is nothing usable
+// to match an AHJ mapping against, so a provider response missing either is
+// treated as a parse ERROR (see census-provider.ts), never a partial
+// ResolvedGeography.
+//
+// FIPS fields are numeric geographic identifiers taken verbatim from a
+// provider response's STATE/COUNTY/PLACE fields when present — this
+// codebase never hardcodes/invents a FIPS value anywhere. Real numeric FIPS
+// for the Marina del Rey pilot mapping specifically were not available
+// during this milestone's research pass (name-only geography facts were
+// confirmed instead) — see mappings.ts for how that gap is handled today.
+//
+// incorporatedPlaceName/-Fips being `undefined` specifically models a real
+// confirmed structural fact about the Census Geocoder's response: for
+// genuinely unincorporated territory, the "Incorporated Places" key is
+// OMITTED from the response entirely (not present-with-an-empty-array) —
+// see the unincorporated-invariant tests in lib/geo/__tests__/.
+export type ResolvedGeography = {
+  stateName: string;
+  countyName: string;
+  stateFips?: string;
+  countyFips?: string;
+  incorporatedPlaceName?: string;
+  incorporatedPlaceFips?: string;
+  censusDesignatedPlaceName?: string;
+  censusDesignatedPlaceFips?: string;
+};
+
+// A provider outage/parse failure must never be indistinguishable from a
+// trusted "no address match" or a trusted resolution — callers (Commit 2)
+// need to tell these apart to decide whether to retry, mark AMBIGUOUS-safe
+// UNRESOLVED, etc.
+export type GeographyResolutionResult =
+  | { status: "MATCHED"; geography: ResolvedGeography }
+  | { status: "NO_MATCH" }
+  | { status: "ERROR" };
+
+// ---------------------------------------------------------------------------
+// Checked-in AHJ mapping — geography -> canonical local jurisdiction identity
+// ---------------------------------------------------------------------------
+
+// Structured selector, matched against ResolvedGeography fields only — never
+// against raw address/postal-city/free-text jurisdiction strings. All
+// present fields must match. `requiresIncorporatedPlace` implements the
+// unincorporated invariant: `false` means the geography must NOT have an
+// incorporated-place match (the Marina del Rey/unincorporated-county case);
+// `true` means it must; `undefined` means this selector doesn't care.
+export type AhjGeographicSelector = {
+  stateName: string;
+  countyName: string;
+  censusDesignatedPlaceName?: string;
+  requiresIncorporatedPlace?: boolean;
+};
+
+export type AhjMapping = {
+  id: string;
+  jurisdictionId: JurisdictionId;
+  displayName: string;
+  selector: AhjGeographicSelector;
+  sourceName: string;
+  sourceUrl: string;
+  // Only HUMAN_REVIEWED mappings may ever produce a trusted resolution —
+  // reuses the same two-value taxonomy as lib/rules/types.ts's
+  // RuleReviewStatus (semantically identical "has a human actually checked
+  // this" gate), not a redefinition.
+  reviewStatus: RuleReviewStatus;
+};
+
+// Result shape designed to support Commit 2's lifecycle (RESOLVED candidate
+// / AMBIGUOUS / no mapping maps to UNRESOLVED) — resolveMappedJurisdiction()
+// itself is pure/read-only and persists nothing.
+export type MappedJurisdictionResult =
+  | { status: "RESOLVED"; jurisdictionId: JurisdictionId; mapping: AhjMapping }
+  | { status: "AMBIGUOUS"; candidates: readonly AhjMapping[] }
+  | { status: "NONE" };

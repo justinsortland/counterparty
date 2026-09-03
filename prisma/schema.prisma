@@ -70,6 +70,18 @@ enum ArtifactExtractionStatus {
   UNAVAILABLE
 }
 
+// Lifecycle status for Submission address -> AHJ (authority-having-
+// jurisdiction) resolution (lib/geo/). Foundation-only in this commit — no
+// lifecycle code sets anything other than the UNRESOLVED default yet; the
+// resolver/mapping logic that would produce RESOLVED/AMBIGUOUS, and the
+// confirmation flow that would produce USER_CONFIRMED, are later commits.
+enum ResolutionStatus {
+  UNRESOLVED
+  RESOLVED
+  USER_CONFIRMED
+  AMBIGUOUS
+}
+
 // Bounded, non-content failure categories only — never a raw parser message.
 // See lib/documents/extract-pdf.ts for how each is determined.
 //
@@ -175,8 +187,22 @@ model Submission {
   scopeOfWork   String
   reviewContext String? // optional: prior objections, focus areas, extra context for the reviewer
   status        SubmissionStatus @default(DRAFT)
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+
+  // Address -> AHJ (authority-having-jurisdiction) resolution (lib/geo/).
+  // Additive/nullable, foundation-only: not yet populated by any submission
+  // create/edit path or the worker (later commit). resolvedJurisdictionId
+  // is a canonical JurisdictionId (lib/rules/types.ts) when set, never an
+  // arbitrary string. resolutionSource is a narrow closed union
+  // (lib/geo/resolution.ts's ResolutionSource) identifying HOW resolution
+  // was obtained — never raw provider output, address text, or coordinates.
+  // The existing free-text `jurisdiction` field above is untouched and
+  // remains what current rule-pack selection/review behavior uses.
+  resolvedJurisdictionId String?
+  resolutionStatus       ResolutionStatus @default(UNRESOLVED)
+  resolutionSource       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   workspace  Workspace   @relation(fields: [workspaceId], references: [id])
   reviews    Review[]

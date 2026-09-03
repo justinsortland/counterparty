@@ -17,6 +17,23 @@ export type LegalEffect =
 // Grows only as real packs are added (this commit ships California only).
 export type JurisdictionCode = "CALIFORNIA";
 
+// ---------------------------------------------------------------------------
+// Canonical AHJ (authority-having-jurisdiction) identity — a DISTINCT concept
+// from JurisdictionCode above. JurisdictionCode drives rule-pack
+// applicability (selectRulePack()/isCaliforniaJurisdiction()) and is
+// unaffected by this registry. JurisdictionId is the trusted, stable
+// identity a resolved permit-authority record (lib/geo/) maps an address to
+// — used at trusted application boundaries (Submission.resolvedJurisdictionId,
+// AhjMapping.jurisdictionId), never an arbitrary string. Grows only as real,
+// human-reviewed AHJ mappings are added — see lib/geo/mappings.ts.
+export const JURISDICTION_IDS = ["us-ca", "us-ca-los-angeles-county"] as const;
+
+export type JurisdictionId = (typeof JURISDICTION_IDS)[number];
+
+export function isJurisdictionId(value: string): value is JurisdictionId {
+  return (JURISDICTION_IDS as readonly string[]).includes(value);
+}
+
 export type JurisdictionRule = {
   id: string;
   jurisdiction: JurisdictionCode;
