@@ -12,6 +12,7 @@ import type { PermitType, ProjectType, ReviewVerdict, IssueSeverity } from "@pri
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
 import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
+import { formatJurisdictionDisplay } from "@/lib/submissions/jurisdiction-display";
 import { PrintButton } from "./_components/print-button";
 
 // ---------------------------------------------------------------------------
@@ -213,6 +214,8 @@ const getReportData = cache(async (id: string) => {
       permitType: true,
       projectType: true,
       scopeOfWork: true,
+      resolvedJurisdictionId: true,
+      resolutionStatus: true,
       // Latest review only — explicit descending order by revisionNumber
       reviews: {
         orderBy: { revisionNumber: "desc" },
@@ -295,6 +298,23 @@ export default async function ReportPage({
   const profile = selectProfile(submission.permitType, submission.projectType);
   const coverage = computeCoverage(profile.requiredDocuments, snapshotArtifacts);
 
+  // Smallest truthful report presentation of the resolved AHJ (Commit 3):
+  // a USER_CONFIRMED local authority is shown as a confirmed fact; a
+  // RESOLVED-but-not-yet-confirmed local candidate is labeled explicitly as
+  // "Suggested" rather than presented as confirmed; state-level identity and
+  // every other resolution state are omitted from the report entirely to
+  // avoid implying a local determination that hasn't happened.
+  const jurisdictionDisplay = formatJurisdictionDisplay(
+    submission.resolvedJurisdictionId,
+    submission.resolutionStatus
+  );
+  const permittingAuthorityLabel =
+    jurisdictionDisplay.status === "LOCAL_CONFIRMED"
+      ? `Permitting authority: ${jurisdictionDisplay.displayName}`
+      : jurisdictionDisplay.status === "LOCAL_SUGGESTED"
+        ? `Suggested permitting authority: ${jurisdictionDisplay.displayName}`
+        : null;
+
   const criticalIssues = latestReview.issues.filter((i) => i.severity === "CRITICAL");
   const majorIssues   = latestReview.issues.filter((i) => i.severity === "MAJOR");
   const minorIssues   = latestReview.issues.filter((i) => i.severity === "MINOR");
@@ -331,6 +351,7 @@ export default async function ReportPage({
             <span>{submission.jurisdiction}</span>
             <span>{PERMIT_TYPE_LABELS[submission.permitType]}</span>
             <span>{PROJECT_TYPE_LABELS[submission.projectType]}</span>
+            {permittingAuthorityLabel && <span>{permittingAuthorityLabel}</span>}
           </div>
         </div>
 

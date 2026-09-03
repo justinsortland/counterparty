@@ -66,3 +66,24 @@ const mappingErrors = validateAhjMappingRegistry(AHJ_MAPPINGS);
 if (mappingErrors.length > 0) {
   throw new Error(`Invalid AHJ mapping registry: ${mappingErrors.join("; ")}`);
 }
+
+// ---------------------------------------------------------------------------
+// Confirmable-local-AHJ semantics (Commit 3) — a JurisdictionId is
+// user-confirmable via the local confirmation action
+// (lib/submissions/confirm-jurisdiction.ts) iff it appears as a mapping's
+// jurisdictionId in THIS checked-in registry — deliberately not a generic
+// "contains county" string test on the id itself. State-level identities
+// (e.g. "us-ca", produced by lib/geo/state.ts, which never draws from this
+// registry) are therefore never confirmable through this path. A future
+// local JurisdictionId becomes confirmable simply by adding a mapping entry
+// here — no other code needs to change.
+export function isConfirmableLocalJurisdiction(jurisdictionId: string): boolean {
+  return AHJ_MAPPINGS.some((mapping) => mapping.jurisdictionId === jurisdictionId);
+}
+
+// Looked up by jurisdictionId (not mapping id) — used by display/source-link
+// helpers (lib/submissions/jurisdiction-display.ts) that only ever have a
+// Submission's resolvedJurisdictionId on hand, never the mapping's own id.
+export function findAhjMappingByJurisdictionId(jurisdictionId: string): AhjMapping | undefined {
+  return AHJ_MAPPINGS.find((mapping) => mapping.jurisdictionId === jurisdictionId);
+}

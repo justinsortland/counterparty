@@ -21,6 +21,7 @@ Counterparty is built for homeowners planning a renovation or addition, and smal
 ## Features
 
 - Create permit submissions with title, address, jurisdiction, permit type, project type, scope of work, and optional reviewer context
+- Address-based jurisdiction/AHJ (authority-having-jurisdiction) resolution with a reviewed California pilot (state identity plus one human-reviewed Los Angeles County mapping) — not nationwide coverage, and does not by itself enable local-code checking
 - Upload and label documents and plan sets as artifacts attached to a submission
 - Request an AI review powered by Claude, acting as a residential plan checker for the specified jurisdiction
 - Receive a structured verdict (Likely Approve, Conditional, or Likely Reject), a written summary, flagged issues, and a list of missing documents
@@ -214,6 +215,7 @@ Click "New Submission" from the dashboard or submissions list. Select a template
 - AI review findings and code citations are intended as review assistance. They should be verified against the applicable code before use in a real permit submission. Code references are best-effort and should be verified against current local requirements before use in a real submission.
 - Document uploads attach file metadata to the submission and provide document labels to the AI reviewer. PDF uploads get their text layer extracted and cached, falling back to OCR (capped at 150 pages) when no text layer is present; DOCX uploads get their text extracted and cached locally (capped at a 10 MB compressed upload size). The reviewer can cite short excerpts of that text as evidence — shown as page-numbered excerpts for PDFs and as numbered excerpts (no page numbers) for DOCX. Other file types, or a scanned PDF above the OCR page limit, contribute metadata only.
 - Jurisdiction-grounded rule evidence currently covers a California accessory dwelling unit (ADU) pilot only: two human-reviewed state rules (setback, height) with official-source citations, matched conservatively by jurisdiction and permit profile. Outside that pilot, the AI reasons from training knowledge about the stated jurisdiction, and its code citations remain unverified suggestions, not official-source citations.
+- Address-based jurisdiction/AHJ resolution covers California state identity plus one human-reviewed local mapping (unincorporated Los Angeles County, via the Marina del Rey area). Every other address resolves to no local authority, not a guess. Resolving a local authority does not enable any local rule checking — no Los Angeles County rule pack exists yet, and the two-rule California ADU pilot above remains a separate, state-only capability.
 - The app is scoped to a single user per workspace in its current form. Multi-user and team workspace features are planned for a future version.
 
 ## Roadmap

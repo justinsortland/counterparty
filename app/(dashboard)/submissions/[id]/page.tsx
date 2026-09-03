@@ -6,6 +6,7 @@ import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
 import { requestReview } from "@/lib/actions/review";
 import { uploadArtifact, deleteArtifact, labelArtifact } from "@/lib/actions/artifact";
+import { confirmJurisdiction } from "@/lib/actions/jurisdiction";
 import { buttonVariants } from "@/lib/button-variants";
 import { UploadButton } from "./_components/upload-button";
 import { LabelSelect } from "./_components/label-select";
@@ -21,7 +22,19 @@ import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEviden
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
 import { formatReviewProfileLabel } from "@/lib/reviews/format-review-provenance";
-import type { PermitType, ProjectType, SubmissionStatus, ReviewVerdict, IssueSeverity } from "@prisma/client";
+import {
+  formatJurisdictionDisplay,
+  formatResolutionSourceLabel,
+  getJurisdictionSourceLink,
+} from "@/lib/submissions/jurisdiction-display";
+import type {
+  PermitType,
+  ProjectType,
+  SubmissionStatus,
+  ReviewVerdict,
+  IssueSeverity,
+  ResolutionStatus,
+} from "@prisma/client";
 
 // ---------------------------------------------------------------------------
 // Data
@@ -40,6 +53,9 @@ async function getSubmission(id: string, workspaceId: string) {
       scopeOfWork: true,
       reviewContext: true,
       status: true,
+      resolvedJurisdictionId: true,
+      resolutionStatus: true,
+      resolutionSource: true,
       createdAt: true,
       updatedAt: true,
       artifacts: {
@@ -229,6 +245,126 @@ function Section({
       </div>
       <div className="px-5">{children}</div>
     </div>
+  );
+}
+
+// Compact jurisdiction/AHJ metadata surface (Commit 3) — distinguishes the
+// user-entered free-text `jurisdiction` field (shown separately, in the
+// Details rows above) from Counterparty's server-controlled resolved
+// permitting authority. Renders one of five safe states via
+// formatJurisdictionDisplay(); never shows a raw JurisdictionId,
+// ResolutionStatus enum value, resolutionSource machine string, or FIPS
+// code. Deliberately does NOT claim local legal-rule coverage even when a
+// local authority is suggested/confirmed — no LA County rule pack exists.
+function JurisdictionResolutionDetail({
+  resolvedJurisdictionId,
+  resolutionStatus,
+  resolutionSource,
+  submissionId,
+  confirmError,
+}: {
+  resolvedJurisdictionId: string | null;
+  resolutionStatus: ResolutionStatus;
+  resolutionSource: string | null;
+  submissionId: string;
+  confirmError: boolean;
+}) {
+  const display = formatJurisdictionDisplay(resolvedJurisdictionId, resolutionStatus);
+  const sourceLabel = formatResolutionSourceLabel(resolutionSource);
+
+  let rowLabel = "Permitting authority";
+  let value: React.ReactNode;
+  let helper: string | null = null;
+  let showLocalCoverageNote = false;
+  let showConfirm = false;
+  let sourceLink: { sourceName: string; sourceUrl: string } | null = null;
+
+  switch (display.status) {
+    case "UNRESOLVED":
+      value = <span className="text-zinc-400">Not resolved</span>;
+      helper = "Counterparty could not determine a trusted permitting authority from this address.";
+      break;
+    case "STATE_RESOLVED":
+      rowLabel = "Jurisdiction";
+      value = display.displayName;
+      helper = sourceLabel ? `${sourceLabel} for this address.` : null;
+      break;
+    case "LOCAL_SUGGESTED":
+      rowLabel = "Suggested permitting authority";
+      value = display.displayName;
+      helper = "Not yet confirmed.";
+      showLocalCoverageNote = true;
+      showConfirm = true;
+      sourceLink = getJurisdictionSourceLink(display.jurisdictionId);
+      break;
+    case "LOCAL_CONFIRMED":
+      rowLabel = "Confirmed permitting authority";
+      value = display.displayName;
+      helper = "Confirmed by user.";
+      showLocalCoverageNote = true;
+      sourceLink = getJurisdictionSourceLink(display.jurisdictionId);
+      break;
+    case "AMBIGUOUS":
+      value = <span className="text-zinc-400">Needs confirmation</span>;
+      helper =
+        "Counterparty could not uniquely determine the local permitting authority for this address.";
+      break;
+    case "UNKNOWN":
+      value = <span className="text-zinc-400">Not resolved</span>;
+      break;
+  }
+
+  return (
+    <>
+      {confirmError && (
+        <div className="py-3 border-b border-zinc-100">
+          <p className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">
+            Could not confirm this authority — the submission may have changed. Refresh and try again.
+          </p>
+        </div>
+      )}
+      <DetailRow label={rowLabel}>{value}</DetailRow>
+      <div className="py-3 border-b border-zinc-100 last:border-0">
+        {helper && <p className="text-xs text-zinc-400">{helper}</p>}
+        {showLocalCoverageNote && (
+          <p className="mt-1 text-xs text-zinc-400">
+            Jurisdiction resolution identifies the permitting authority; local rule coverage may vary.
+          </p>
+        )}
+        {showConfirm && (
+          <form action={confirmJurisdiction} className="mt-2 flex flex-wrap items-center gap-2">
+            <input type="hidden" name="submissionId" value={submissionId} />
+            <button
+              type="submit"
+              className="text-xs font-medium text-zinc-700 underline underline-offset-2 hover:text-zinc-900"
+            >
+              Confirm authority
+            </button>
+            <span className="text-xs text-zinc-400">
+              Not correct? Edit the project address or leave this authority unconfirmed.
+            </span>
+          </form>
+        )}
+        {sourceLink && (
+          <p className="mt-1 text-xs text-zinc-400">
+            Authority source
+            <span className="mx-1 text-zinc-300">·</span>
+            <a
+              href={sourceLink.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:text-zinc-600"
+            >
+              {sourceLink.sourceName}
+            </a>
+          </p>
+        )}
+        <p className="mt-1.5 text-xs text-zinc-300">
+          This product uses the Census Bureau Data API but is not endorsed or certified by the Census
+          Bureau.
+        </p>
+      </div>
+    </>
   );
 }
 
@@ -730,7 +866,12 @@ export default async function SubmissionDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ review_error?: string; upload_error?: string; returnTo?: string }>;
+  searchParams: Promise<{
+    review_error?: string;
+    upload_error?: string;
+    confirm_error?: string;
+    returnTo?: string;
+  }>;
 }) {
   const supabase = await createClient();
   const {
@@ -739,7 +880,7 @@ export default async function SubmissionDetailPage({
   if (!user) redirect("/login");
 
   const { id } = await params;
-  const { review_error, upload_error, returnTo: rawReturnTo } = await searchParams;
+  const { review_error, upload_error, confirm_error, returnTo: rawReturnTo } = await searchParams;
   const backUrl = /^\/submissions(\?.*)?$/.test(rawReturnTo ?? "") ? rawReturnTo! : "/submissions";
   const workspaceId = await getWorkspaceId(user.id);
   const submission = await getSubmission(id, workspaceId);
@@ -845,6 +986,13 @@ export default async function SubmissionDetailPage({
           )}
           <DetailRow label="Created">{formatDate(submission.createdAt)}</DetailRow>
           <DetailRow label="Updated">{formatDate(submission.updatedAt)}</DetailRow>
+          <JurisdictionResolutionDetail
+            resolvedJurisdictionId={submission.resolvedJurisdictionId}
+            resolutionStatus={submission.resolutionStatus}
+            resolutionSource={submission.resolutionSource}
+            submissionId={submission.id}
+            confirmError={confirm_error === "1"}
+          />
         </Section>
 
         {/* Expected Documents */}

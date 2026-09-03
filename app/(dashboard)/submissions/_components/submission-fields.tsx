@@ -108,12 +108,16 @@ export function SubmissionFields({
           )}
         />
         <FieldError message={e.address} />
+        <p className="mt-1 text-xs text-zinc-400">
+          Address geography may be resolved using the US Census Bureau to help identify the permitting
+          authority.
+        </p>
       </div>
 
       {/* Jurisdiction */}
       <div>
         <label htmlFor="jurisdiction" className={labelClass}>
-          Jurisdiction <span className="text-red-500">*</span>
+          Jurisdiction (user-entered) <span className="text-red-500">*</span>
         </label>
         <input
           id="jurisdiction"
