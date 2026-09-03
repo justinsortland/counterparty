@@ -6,12 +6,16 @@ import {
 } from "../resolution";
 
 describe("RESOLUTION_SOURCES / isResolutionSource", () => {
-  it("contains exactly the two expected closed-union values", () => {
-    expect(RESOLUTION_SOURCES).toEqual(["census+curated-mapping", "user-confirmed"]);
+  it("contains exactly the three expected closed-union values", () => {
+    expect(RESOLUTION_SOURCES).toEqual(["census+curated-mapping", "census", "user-confirmed"]);
   });
 
   it("accepts 'census+curated-mapping'", () => {
     expect(isResolutionSource("census+curated-mapping")).toBe(true);
+  });
+
+  it("accepts 'census' (Commit 2: automatic state-only resolution, no curated mapping participated)", () => {
+    expect(isResolutionSource("census")).toBe(true);
   });
 
   it("accepts 'user-confirmed'", () => {

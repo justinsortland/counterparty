@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { PermitType, ProjectType } from "@prisma/client";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
-import { db } from "@/lib/db";
+import { createSubmissionRecord } from "@/lib/submissions/create-submission";
 
 type FormErrors = Partial<
   Record<"title" | "address" | "jurisdiction" | "permitType" | "projectType" | "scopeOfWork" | "form", string>
@@ -77,18 +77,15 @@ export async function createSubmission(
   let submissionId: string;
 
   try {
-    const submission = await db.submission.create({
-      data: {
-        workspaceId,
-        title,
-        address,
-        jurisdiction,
-        permitType,
-        projectType,
-        scopeOfWork,
-        reviewContext,
-      },
-      select: { id: true },
+    const submission = await createSubmissionRecord({
+      workspaceId,
+      title,
+      address,
+      jurisdiction,
+      permitType,
+      projectType,
+      scopeOfWork,
+      reviewContext,
     });
     submissionId = submission.id;
   } catch {

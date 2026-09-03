@@ -5,6 +5,7 @@ import { PermitType, ProjectType } from "@prisma/client";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
+import { updateSubmissionRecord } from "@/lib/submissions/update-submission";
 import type { SubmissionFieldErrors } from "../../_components/submission-fields";
 
 type FormErrors = SubmissionFieldErrors & { form?: string };
@@ -43,7 +44,7 @@ export async function updateSubmission(
 
   const existing = await db.submission.findFirst({
     where: { id: submissionId, workspaceId },
-    select: { id: true },
+    select: { id: true, address: true },
   });
   if (!existing) return { errors: { form: "Submission not found." }, values: { title: "", address: "", jurisdiction: "", permitType: "", projectType: "", scopeOfWork: "", reviewContext: "" } };
 
@@ -80,8 +81,9 @@ export async function updateSubmission(
   if (Object.keys(errors).length > 0) return { errors, values };
 
   try {
-    await db.submission.update({
-      where: { id: submissionId },
+    await updateSubmissionRecord({
+      submissionId,
+      previousAddress: existing.address,
       data: { title, address, jurisdiction, permitType, projectType, scopeOfWork, reviewContext },
     });
   } catch {
