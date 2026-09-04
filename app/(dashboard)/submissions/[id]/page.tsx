@@ -9,6 +9,7 @@ import { uploadArtifact, deleteArtifact, labelArtifact } from "@/lib/actions/art
 import { confirmJurisdiction } from "@/lib/actions/jurisdiction";
 import { buttonVariants } from "@/lib/button-variants";
 import { UploadButton } from "./_components/upload-button";
+import { ConfirmAuthorityButton } from "./_components/confirm-authority-button";
 import { LabelSelect } from "./_components/label-select";
 import { DeleteButton } from "../_components/delete-button";
 import { DuplicateButton } from "../_components/duplicate-button";
@@ -334,12 +335,7 @@ function JurisdictionResolutionDetail({
         {showConfirm && (
           <form action={confirmJurisdiction} className="mt-2 flex flex-wrap items-center gap-2">
             <input type="hidden" name="submissionId" value={submissionId} />
-            <button
-              type="submit"
-              className="text-xs font-medium text-zinc-700 underline underline-offset-2 hover:text-zinc-900"
-            >
-              Confirm authority
-            </button>
+            <ConfirmAuthorityButton />
             <span className="text-xs text-zinc-400">
               Not correct? Edit the project address or leave this authority unconfirmed.
             </span>
