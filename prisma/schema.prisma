@@ -127,6 +127,17 @@ enum ExtractionMethod {
   DOCX_TEXT
 }
 
+// Layer of a rule pack applied to a Review, recorded per-row on
+// ReviewRulePack (see that model). STATE is the only layer any pack
+// currently occupies (selectRulePack()'s free-text California path) — LOCAL
+// is forward-looking, for a future AHJ-scoped local pack layered on top of a
+// state pack. Not a hierarchy enforced by the DB; layer + position together
+// just record what was actually applied and in what order.
+enum RulePackLayer {
+  STATE
+  LOCAL
+}
+
 // ---------------------------------------------------------------------------
 // Workspace + User + Membership
 // ---------------------------------------------------------------------------
@@ -252,6 +263,13 @@ model Review {
   // no inference) and for any review where no pack was applicable. Not yet
   // populated anywhere — this is schema-only foundation; wiring is a later
   // commit.
+  //
+  // Single-pack legacy fields — now a TEMPORARY compatibility mirror during
+  // the migration to multi-pack provenance. The `rulePacks` relation below
+  // (ReviewRulePack) is the authoritative, order-preserving model going
+  // forward. These two columns are unchanged in nullability/behavior by that
+  // migration and are not yet dual-written or read from ReviewRulePack —
+  // that wiring is a later commit.
   rulePackId      String?
   rulePackVersion String?
 
@@ -265,9 +283,10 @@ model Review {
 
   createdAt DateTime @default(now())
 
-  workspace  Workspace     @relation(fields: [workspaceId], references: [id])
-  submission Submission    @relation(fields: [submissionId], references: [id])
+  workspace  Workspace        @relation(fields: [workspaceId], references: [id])
+  submission Submission       @relation(fields: [submissionId], references: [id])
   issues     ReviewIssue[]
+  rulePacks  ReviewRulePack[]
 
   @@unique([submissionId, revisionNumber])
   @@index([workspaceId])
@@ -367,6 +386,62 @@ model ReviewIssue {
 
   @@index([reviewId])
   @@map("review_issues")
+}
+
+// Per-Review, per-applied-pack provenance row — the authoritative multi-pack
+// model this table introduces (see Review.rulePackId/rulePackVersion above
+// for the legacy single-pack mirror this supersedes going forward). One row
+// per rule pack actually applied to a Review, in deterministic `position`
+// order. Schema/migration foundation only in this commit — nothing writes
+// or reads this table yet; see Review.rulePacks' doc comment and the sibling
+// migration for the historical backfill this table was seeded with.
+model ReviewRulePack {
+  id       String @id @default(cuid())
+  reviewId String
+
+  // Identity of the applied pack (lib/rules/types.ts's RulePack.id/version)
+  // — never re-derived from current registry state, always what was
+  // actually supplied to that review's execution.
+  rulePackId      String
+  rulePackVersion String
+
+  // Canonical AHJ identity (lib/rules/types.ts's JurisdictionId) the pack
+  // was selected for, ONLY when truthfully known to have come from the
+  // trusted resolver (Submission.resolvedJurisdictionId/resolutionStatus —
+  // lib/geo/). Null whenever the pack was actually selected by the legacy
+  // free-text jurisdiction path (selectRulePack()'s isCaliforniaJurisdiction()
+  // check) — including every STATE row backfilled/written as of this commit
+  // — since that path never consulted the trusted resolver and writing a
+  // canonical id here would misattribute the selection. Not a Prisma enum:
+  // deliberately a free string so it can hold any current/future
+  // JurisdictionId without a schema change, while application code is
+  // expected to validate against isJurisdictionId() before writing it.
+  jurisdictionId String?
+
+  // STATE vs. LOCAL layer this pack occupies for this review — see
+  // RulePackLayer's doc comment. Not a DB-enforced hierarchy; combined with
+  // `position` below to record what was applied and in what order.
+  layer RulePackLayer
+
+  // Deterministic application order among this Review's packs, 0-indexed.
+  position Int
+
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  // One Review must never apply two versions of the same logical pack
+  // simultaneously — versioned duplicates are rejected, not just exact
+  // duplicates.
+  @@unique([reviewId, rulePackId])
+  // Duplicate order positions within one Review are invalid.
+  @@unique([reviewId, position])
+  // Kept alongside the two unique constraints above: neither leads with a
+  // bare (reviewId) prefix usable for an unqualified "all packs for this
+  // review" lookup (the first is (reviewId, rulePackId), the second is
+  // (reviewId, position) — both still usable as a reviewId-prefix index in
+  // Postgres, but an explicit single-column index documents the intent and
+  // is safe/cheap to keep regardless).
+  @@index([reviewId])
+  @@map("review_rule_packs")
 }
 
 // ---------------------------------------------------------------------------
