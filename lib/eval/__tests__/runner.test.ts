@@ -97,6 +97,26 @@ describe("runBenchmark — multi-pack provenance plumbing (Commit 3): resolvedJu
   });
 });
 
+describe("runBenchmark — Coastal Zone gating plumbing: applicabilityFacts pass-through", () => {
+  it("passes a case's synthetic applicabilityFacts straight through onto the ReviewInput given to runReview()", async () => {
+    mockRunReview.mockResolvedValue(reviewResult());
+
+    await runBenchmark([makeCase({ applicabilityFacts: { "coastal-zone": "OUTSIDE" } })], { repeats: 1 });
+
+    expect(mockRunReview).toHaveBeenCalledWith(
+      expect.objectContaining({ applicabilityFacts: { "coastal-zone": "OUTSIDE" } })
+    );
+  });
+
+  it("passes undefined when a case omits applicabilityFacts (same 'nothing fabricated' default as resolvedJurisdictionId/resolutionStatus)", async () => {
+    mockRunReview.mockResolvedValue(reviewResult());
+
+    await runBenchmark([makeCase()], { repeats: 1 });
+
+    expect(mockRunReview).toHaveBeenCalledWith(expect.objectContaining({ applicabilityFacts: undefined }));
+  });
+});
+
 describe("runBenchmark — case selection", () => {
   it("runs only the matching case when options.caseId is provided", async () => {
     mockRunReview.mockResolvedValue(reviewResult());

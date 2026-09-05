@@ -237,6 +237,35 @@ describe("processReviewJob — multi-pack rule-pack provenance (Commit 2)", () =
       job
     );
   });
+
+  it("reads a persisted coastal-zone INSIDE fact without error and still yields an empty appliedRulePacks array (no LOCAL pack registered in production) — Coastal Zone gating commit", async () => {
+    mockFindUnique.mockResolvedValue({
+      ...SUBMISSION_ROW,
+      jurisdiction: "Example County",
+      resolvedJurisdictionId: "us-ca-los-angeles-county",
+      resolutionStatus: "USER_CONFIRMED",
+      applicabilityFacts: [{ factKey: "coastal-zone", factValue: "INSIDE", source: "government-gis" }],
+    });
+    mockSelectProfile.mockReturnValue({ id: "building-adu" });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
+      expect.objectContaining({ appliedRulePacks: [] }),
+      job
+    );
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+  });
+
+  it("reads a submission with no applicabilityFacts rows without error (Prisma returns an empty array, not undefined, for an empty relation)", async () => {
+    mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, applicabilityFacts: [] });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+  });
 });
 
 describe("processReviewJob — missing Submission → job ends FAILED", () => {

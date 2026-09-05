@@ -1905,6 +1905,51 @@ describe("buildJurisdictionRuleItems fallback — STATE+LOCAL composition via th
     const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
     expect(ruleIds).not.toContain(FIXTURE_LOCAL_RULE.id);
   });
+
+  // Coastal Zone gating commit — proves ReviewInput.applicabilityFacts
+  // actually reaches selectRulePacks()'s LOCAL branch through
+  // defaultJurisdictionRules()'s fallback, using the SAME real
+  // selectRulePacks() (via vi.importActual — no reimplemented gating logic).
+  it("selects a coastal-zone-gated local pack only when applicabilityFacts reports OUTSIDE", async () => {
+    const { FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE, FIXTURE_LOCAL_RULE } = await import(
+      "../../rules/__tests__/fixtures"
+    );
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithGatedLocal } = await mockSelectPackWithFixtureLocalRegistry(
+      FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE
+    );
+
+    const outsideCatalog = buildEvidenceCatalogWithGatedLocal(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
+      })
+    );
+    expect(outsideCatalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id)).toContain(
+      FIXTURE_LOCAL_RULE.id
+    );
+
+    const insideCatalog = buildEvidenceCatalogWithGatedLocal(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+        applicabilityFacts: { "coastal-zone": "INSIDE" },
+      })
+    );
+    expect(insideCatalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id)).not.toContain(
+      FIXTURE_LOCAL_RULE.id
+    );
+
+    const missingFactCatalog = buildEvidenceCatalogWithGatedLocal(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+      })
+    );
+    expect(missingFactCatalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id)).not.toContain(
+      FIXTURE_LOCAL_RULE.id
+    );
+  });
 });
 
 describe("validateAndNormalize — evidenceRefs grounding contract", () => {

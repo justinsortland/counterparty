@@ -44,6 +44,36 @@ function stringField(entry: Record<string, unknown>, key: string): string | unde
   return typeof value === "string" ? value : undefined;
 }
 
+function numberField(entry: Record<string, unknown>, key: string): number | undefined {
+  const value = entry[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+// Parses the Census Geocoder onelineaddress match's own `coordinates: {x, y}`
+// field (x = longitude, y = latitude, per the documented Census Geocoder
+// response format — a sibling of `geographies` on the same addressMatches[0]
+// entry, not nested inside it) into the small transient Coordinates shape
+// this codebase actually consumes (lib/geo/coastal-zone-provider.ts). Purely
+// additive: this function's result is optional and never affects the
+// existing required-field ERROR behavior for stateName/countyName/stateFips/
+// countyFips above. Returns undefined (never a partial/invalid coordinate)
+// for: a missing/malformed `coordinates` object, a non-finite x/y, or a
+// finite value outside the valid lat/lon range — fails closed rather than
+// passing a nonsensical coordinate on to the Coastal Zone GIS query.
+function parseCoordinates(firstMatch: Record<string, unknown>): { latitude: number; longitude: number } | undefined {
+  const coordinatesEntry = firstMatch.coordinates;
+  if (!isRecord(coordinatesEntry)) return undefined;
+
+  const longitude = numberField(coordinatesEntry, "x");
+  const latitude = numberField(coordinatesEntry, "y");
+  if (longitude === undefined || latitude === undefined) return undefined;
+
+  if (latitude < -90 || latitude > 90) return undefined;
+  if (longitude < -180 || longitude > 180) return undefined;
+
+  return { latitude, longitude };
+}
+
 // Pure parser — no network access, safe to unit test directly against
 // mocked/synthetic fixture objects shaped like the real documented Census
 // Geocoder response. Exported for testability (mirrors the export-site
@@ -91,6 +121,7 @@ export function parseCensusGeocoderResponse(raw: unknown): GeographyResolutionRe
     incorporatedPlaceFips: incorporatedPlaceEntry ? stringField(incorporatedPlaceEntry, "PLACE") : undefined,
     censusDesignatedPlaceName: cdpEntry ? stringField(cdpEntry, "NAME") : undefined,
     censusDesignatedPlaceFips: cdpEntry ? stringField(cdpEntry, "PLACE") : undefined,
+    coordinates: parseCoordinates(firstMatch),
   };
 
   return { status: "MATCHED", geography };

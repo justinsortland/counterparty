@@ -115,6 +115,9 @@ export async function runCase(
         // and matches ReviewInput's own documented default.
         resolvedJurisdictionId: benchCase.resolvedJurisdictionId ?? null,
         resolutionStatus: benchCase.resolutionStatus ?? "UNRESOLVED",
+        // Multi-pack composition + Coastal Zone gating (Commit 2) — same
+        // pass-through convention as the two trusted-resolver fields above.
+        applicabilityFacts: benchCase.applicabilityFacts,
       });
       repeatOutcomes.push({
         repeatIndex: i,

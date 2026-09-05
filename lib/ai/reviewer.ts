@@ -15,6 +15,7 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 // where the eval harness (the only real caller of this fallback) never
 // exercised multi-pack composition.
 import { selectRulePacks } from "../rules/select-pack";
+import type { NormalizedApplicabilityFacts } from "../rules/select-pack";
 import { composeReviewedRules } from "../rules/reviewed-rules";
 import type { JurisdictionRule } from "../rules/types";
 // Type-only import — erased at compile time, no runtime dependency on
@@ -163,6 +164,17 @@ export type ReviewInput = {
   // same trust boundary selectRulePacks() already enforces at runtime.
   resolvedJurisdictionId?: string | null;
   resolutionStatus?: ResolutionStatus;
+  // Commit 2 (Coastal Zone applicability-fact gating) — same fallback-only
+  // consumption as resolvedJurisdictionId/resolutionStatus above: read ONLY
+  // by defaultJurisdictionRules()'s fallback to build the
+  // SelectRulePacksContext selectRulePacks()'s LOCAL branch needs. Absent
+  // defaults to selectRulePacks() seeing no applicability facts at all
+  // (every fact effectively UNKNOWN) — the same fail-closed default the
+  // production runtime path already applies for a submission with no fact
+  // rows. Never populated from raw model output or a live GIS call here —
+  // only ever synthetic, test-authored facts (lib/eval/types.ts's
+  // BenchmarkCase).
+  applicabilityFacts?: NormalizedApplicabilityFacts;
 };
 
 export type ParsedIssue = {
@@ -553,6 +565,7 @@ function defaultJurisdictionRules(input: ReviewInput): JurisdictionRule[] {
     reviewProfileId: input.profile.id,
     resolvedJurisdictionId: input.resolvedJurisdictionId ?? null,
     resolutionStatus: input.resolutionStatus ?? "UNRESOLVED",
+    applicabilityFacts: input.applicabilityFacts,
   });
   return composeReviewedRules(applied);
 }

@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { RULE_PACKS, selectRulePack, selectRulePacks } from "../select-pack";
 import type { SelectRulePacksContext } from "../select-pack";
 import { validateRulePackRegistry } from "../validate-pack";
-import { FIXTURE_LOCAL_RULE_PACK, FIXTURE_PROVISIONAL_LOCAL_RULE_PACK } from "./fixtures";
+import {
+  FIXTURE_LOCAL_RULE_PACK,
+  FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE,
+  FIXTURE_PROVISIONAL_LOCAL_RULE_PACK,
+} from "./fixtures";
 
 describe("selectRulePack", () => {
   it("selects the California building-adu pack for California + building-adu", () => {
@@ -157,6 +161,119 @@ describe("selectRulePacks — LOCAL branch with an injected test-only fixture re
       LOCAL_REGISTRY
     );
     expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Coastal Zone applicability-fact gating — Commit 2 of the geographic-
+// applicability-facts milestone. All cases use the test-only
+// FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE registry — never
+// production-reachable (see the "production LOCAL branch" and "RULE_PACKS
+// registry" describe blocks above/below, which assert the real registry has
+// zero LOCAL packs regardless of this fixture's existence).
+// ---------------------------------------------------------------------------
+describe("selectRulePacks — Coastal Zone applicability-fact gating (injected fixture only)", () => {
+  const GATED_LOCAL_REGISTRY = [FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE];
+  const CONFIRMED_LA_COUNTY = {
+    resolvedJurisdictionId: "us-ca-los-angeles-county" as const,
+    resolutionStatus: "USER_CONFIRMED" as const,
+  };
+
+  it("selects the LOCAL pack when USER_CONFIRMED + LA County + coastal-zone OUTSIDE", () => {
+    const applied = selectRulePacks(
+      contextFor({ ...CONFIRMED_LA_COUNTY, applicabilityFacts: { "coastal-zone": "OUTSIDE" } }),
+      GATED_LOCAL_REGISTRY
+    );
+    const local = applied.find((a) => a.layer === "LOCAL");
+    expect(local).toBeDefined();
+    expect(local?.pack.id).toBe(FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE.id);
+  });
+
+  it("omits the LOCAL pack when USER_CONFIRMED + LA County + coastal-zone INSIDE", () => {
+    const applied = selectRulePacks(
+      contextFor({ ...CONFIRMED_LA_COUNTY, applicabilityFacts: { "coastal-zone": "INSIDE" } }),
+      GATED_LOCAL_REGISTRY
+    );
+    expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+
+  it("omits the LOCAL pack when USER_CONFIRMED + LA County + the fact is missing entirely (effectively UNKNOWN)", () => {
+    const applied = selectRulePacks(contextFor(CONFIRMED_LA_COUNTY), GATED_LOCAL_REGISTRY);
+    expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+
+  it("omits the LOCAL pack for a malformed/unrecognized normalized fact value (fails closed, not treated as a wildcard match)", () => {
+    const applied = selectRulePacks(
+      contextFor({
+        ...CONFIRMED_LA_COUNTY,
+        applicabilityFacts: { "coastal-zone": "SOMETHING_ELSE" as never },
+      }),
+      GATED_LOCAL_REGISTRY
+    );
+    expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+
+  it("omits the LOCAL pack when RESOLVED but not USER_CONFIRMED, even with coastal-zone OUTSIDE", () => {
+    const applied = selectRulePacks(
+      contextFor({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "RESOLVED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
+      }),
+      GATED_LOCAL_REGISTRY
+    );
+    expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+
+  it("omits the LOCAL pack when the confirmed jurisdiction id does not match the pack's, even with coastal-zone OUTSIDE", () => {
+    const applied = selectRulePacks(
+      contextFor({
+        resolvedJurisdictionId: "us-ca",
+        resolutionStatus: "USER_CONFIRMED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
+      }),
+      GATED_LOCAL_REGISTRY
+    );
+    expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+
+  it("omits a PROVISIONAL local pack even with USER_CONFIRMED + LA County + coastal-zone OUTSIDE", () => {
+    const provisionalGatedPack = { ...FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE, reviewStatus: "PROVISIONAL" as const };
+    const applied = selectRulePacks(
+      contextFor({ ...CONFIRMED_LA_COUNTY, applicabilityFacts: { "coastal-zone": "OUTSIDE" } }),
+      [provisionalGatedPack]
+    );
+    expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
+  });
+
+  it("does not affect the unconditional FIXTURE_LOCAL_RULE_PACK (no applicabilityFacts requirement) even when applicabilityFacts is absent from context", () => {
+    const applied = selectRulePacks(contextFor(CONFIRMED_LA_COUNTY), [FIXTURE_LOCAL_RULE_PACK]);
+    const local = applied.find((a) => a.layer === "LOCAL");
+    expect(local?.pack.id).toBe(FIXTURE_LOCAL_RULE_PACK.id);
+  });
+});
+
+describe("selectRulePacks — California STATE no-regression under Coastal Zone gating (Commit 2)", () => {
+  it("the real California STATE pack applies identically regardless of applicabilityFacts on the context", () => {
+    const withoutFacts = selectRulePacks(contextFor());
+    const withFacts = selectRulePacks(
+      contextFor({ applicabilityFacts: { "coastal-zone": "INSIDE" } })
+    );
+    const stateWithout = withoutFacts.find((a) => a.layer === "STATE");
+    const stateWith = withFacts.find((a) => a.layer === "STATE");
+
+    expect(stateWith).toBeDefined();
+    expect(stateWith?.pack.id).toBe(stateWithout?.pack.id);
+    expect(stateWith?.pack.version).toBe(stateWithout?.pack.version);
+    expect(stateWith?.pack.rules).toEqual(stateWithout?.pack.rules);
+    expect(stateWith?.position).toBe(0);
+    expect(stateWith?.jurisdictionId).toBeNull();
+  });
+
+  it("the real California STATE pack declares no applicabilityFacts requirement", () => {
+    const applied = selectRulePacks(contextFor());
+    const statePack = applied.find((a) => a.layer === "STATE")?.pack;
+    expect(statePack?.applicabilityFacts).toBeUndefined();
   });
 });
 

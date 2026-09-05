@@ -1,5 +1,6 @@
 import type { IssueSeverity, PermitType, ProjectType, ResolutionStatus, ReviewVerdict } from "@prisma/client";
 import type { ArtifactMeta, ReviewResult } from "../ai/reviewer";
+import type { NormalizedApplicabilityFacts } from "../rules/select-pack";
 import type {
   EvidenceConsistencyResult,
   EvidenceCoverageResult,
@@ -153,6 +154,19 @@ export type BenchmarkCase = {
    */
   resolvedJurisdictionId?: string | null;
   resolutionStatus?: ResolutionStatus;
+  /**
+   * Synthetic, normalized Submission applicability facts (Commit 2 —
+   * Coastal Zone gating) for deterministic LOCAL rule-pack eligibility
+   * testing only — see lib/rules/select-pack.ts's SelectRulePacksContext.
+   * applicabilityFacts and lib/ai/reviewer.ts's ReviewInput.applicabilityFacts.
+   * Optional; absent means every fact is effectively UNKNOWN inside
+   * runner.ts's runCase() — same default selectRulePacks() itself treats as
+   * unsatisfied for any pack that declares an applicabilityFacts
+   * requirement. Never populated from a live GIS call or human label — pure
+   * synthetic test data, exactly like resolvedJurisdictionId/
+   * resolutionStatus above.
+   */
+  applicabilityFacts?: NormalizedApplicabilityFacts;
   expected: {
     verdict: ReviewVerdict;
     verdictLabelStatus: LabelStatus;

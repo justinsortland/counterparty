@@ -7,10 +7,12 @@ import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer
 import type { ExtractedChunk, ExtractedPage } from "@/lib/documents/extract-pdf";
 import { selectProfile, REVIEW_PROFILES_VERSION } from "@/lib/ai/review-profiles";
 import { selectRulePacks } from "../rules/select-pack";
+import type { NormalizedApplicabilityFacts } from "../rules/select-pack";
 import { composeReviewedRules } from "../rules/reviewed-rules";
 import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
 import { failReviewJob } from "@/lib/jobs/review-jobs";
 import { ensureArtifactExtraction } from "@/lib/documents/ensure-artifact-extraction";
+import { getCoastalZoneStatus } from "../geo/applicability-facts";
 
 type ErrorClassification = { retryable: boolean; message: string };
 
@@ -97,6 +99,10 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
       // columns.
       resolvedJurisdictionId: true,
       resolutionStatus: true,
+      // Read here (Commit 2) ONLY to build SelectRulePacksContext's
+      // applicabilityFacts map below, via getCoastalZoneStatus() (lib/geo/
+      // applicability-facts.ts) — never exposed to the model, never logged.
+      applicabilityFacts: { select: { factKey: true, factValue: true, source: true } },
       permitType: true,
       projectType: true,
       scopeOfWork: true,
@@ -132,11 +138,22 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
     // AND the ReviewRulePack provenance persisted by
     // persistReviewResultAndCompleteJob() — never independently
     // recomputed after the model call.
+    // Normalized ONCE here from this same DB read's raw
+    // SubmissionApplicabilityFact rows — via the SAME getCoastalZoneStatus()
+    // helper the fact registry itself defines, never a reimplementation.
+    // "UNKNOWN" (including "no coastal-zone row") is represented by simply
+    // omitting the key, matching NormalizedApplicabilityFacts's own
+    // "absence means UNKNOWN" contract.
+    const coastalZoneStatus = getCoastalZoneStatus(submission.applicabilityFacts ?? []);
+    const applicabilityFacts: NormalizedApplicabilityFacts =
+      coastalZoneStatus === "UNKNOWN" ? {} : { "coastal-zone": coastalZoneStatus };
+
     const appliedRulePacks = selectRulePacks({
       jurisdiction: submission.jurisdiction,
       reviewProfileId: profile.id,
       resolvedJurisdictionId: submission.resolvedJurisdictionId,
       resolutionStatus: submission.resolutionStatus,
+      applicabilityFacts,
     });
     const jurisdictionRules = composeReviewedRules(appliedRulePacks);
 

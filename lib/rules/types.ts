@@ -63,6 +63,21 @@ export type JurisdictionRule = {
 // dependency). Not a hierarchy: see AppliedRulePack below.
 export type RulePackLayer = "STATE" | "LOCAL";
 
+// One required Submission applicability fact (lib/geo/applicability-facts.ts)
+// a pack's eligibility depends on — Commit 2 of the geographic-applicability-
+// facts/Coastal Zone gating milestone. Deliberately minimal: a flat
+// key/equals pair, no OR/NOT/expression trees, no callbacks, no ranges, no
+// custom operators. `key` is currently always "coastal-zone" (the only
+// registered ApplicabilityFactKey); `equals` is one of the two trusted
+// persisted CoastalZoneFactValue values — never "UNKNOWN", which is only
+// ever the absence of a fact (see getCoastalZoneStatus()). A missing fact or
+// an effective "UNKNOWN" status means the requirement is UNSATISFIED (fails
+// closed), never treated as a wildcard match.
+export type ApplicabilityFactRequirement = {
+  key: "coastal-zone";
+  equals: "INSIDE" | "OUTSIDE";
+};
+
 export type RulePack = {
   id: string;
   version: string;
@@ -94,6 +109,15 @@ export type RulePack = {
   // PROVISIONAL pack (e.g. a test-only fixture) is excluded entirely,
   // regardless of whether its applicability conditions otherwise match.
   reviewStatus: RuleReviewStatus;
+  // Cumulative Submission-applicability-fact requirements this pack depends
+  // on, in addition to the existing jurisdictionId/resolutionStatus/profile
+  // gates below (select-pack.ts's selectLocalPack()) — ALL entries must be
+  // satisfied (ANDed); there are no OR semantics. Optional and MUST stay
+  // optional: the current California STATE pack declares none and its
+  // applicability/selection behavior is completely unaffected by this
+  // field's existence (see select-pack.test.ts's STATE no-regression
+  // coverage). Only ever consulted for a LOCAL pack in this milestone.
+  applicabilityFacts?: ApplicabilityFactRequirement[];
   rules: JurisdictionRule[];
 };
 

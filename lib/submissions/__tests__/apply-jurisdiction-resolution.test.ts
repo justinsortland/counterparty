@@ -4,13 +4,25 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 // following the same convention as lib/reviews/__tests__/persist-review.test.ts
 // (vi.hoisted mocks + vi.mock("@/lib/db")).
 
-const { mockUpdateMany, mockResolveSubmissionJurisdiction } = vi.hoisted(() => ({
+const {
+  mockUpdateMany,
+  mockResolveSubmissionJurisdiction,
+  mockTransaction,
+  mockTxFindUnique,
+  mockTxUpsert,
+} = vi.hoisted(() => ({
   mockUpdateMany: vi.fn(),
   mockResolveSubmissionJurisdiction: vi.fn(),
+  mockTransaction: vi.fn(),
+  mockTxFindUnique: vi.fn(),
+  mockTxUpsert: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
-  db: { submission: { updateMany: mockUpdateMany } },
+  db: {
+    submission: { updateMany: mockUpdateMany },
+    $transaction: mockTransaction,
+  },
 }));
 
 vi.mock("@/lib/geo/resolve-submission-jurisdiction", () => ({
@@ -18,6 +30,15 @@ vi.mock("@/lib/geo/resolve-submission-jurisdiction", () => ({
 }));
 
 const { applySubmissionJurisdictionResolution } = await import("../apply-jurisdiction-resolution");
+
+function makeTx(currentAddress: string | null) {
+  return {
+    submission: {
+      findUnique: mockTxFindUnique.mockResolvedValue(currentAddress === null ? null : { address: currentAddress }),
+    },
+    submissionApplicabilityFact: { upsert: mockTxUpsert },
+  };
+}
 
 const RESOLVED_OUTCOME = {
   resolvedJurisdictionId: "us-ca-los-angeles-county",
@@ -28,8 +49,19 @@ const RESOLVED_OUTCOME = {
 beforeEach(() => {
   mockUpdateMany.mockReset();
   mockResolveSubmissionJurisdiction.mockReset();
+  mockTransaction.mockReset();
+  mockTxFindUnique.mockReset();
+  mockTxUpsert.mockReset();
+
   mockUpdateMany.mockResolvedValue({ count: 1 });
   mockResolveSubmissionJurisdiction.mockResolvedValue(RESOLVED_OUTCOME);
+  mockTxUpsert.mockResolvedValue(undefined);
+  // Default: the transaction sees the SAME address the caller resolved for
+  // (no concurrent address change) — individual tests override this to
+  // simulate a stale/raced result.
+  mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
+    await callback(makeTx("1 Example Way"));
+  });
 });
 
 describe("applySubmissionJurisdictionResolution — successful outcome", () => {
@@ -105,5 +137,115 @@ describe("applySubmissionJurisdictionResolution — stale-result / race protecti
     expect(row.resolvedJurisdictionId).toBeNull();
     expect(row.resolutionStatus).toBe("UNRESOLVED");
     expect(row.resolutionSource).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Coastal Zone applicability-fact persistence (Coastal Zone gating commit).
+// ---------------------------------------------------------------------------
+
+describe("applySubmissionJurisdictionResolution — coastal-zone fact, trusted INSIDE/OUTSIDE", () => {
+  it("upserts an INSIDE fact inside a transaction guarded by the resolved address", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue({
+      ...RESOLVED_OUTCOME,
+      coastalZoneFact: { factValue: "INSIDE", source: "government-gis" },
+    });
+
+    await applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "1 Example Way" });
+
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    expect(mockTxFindUnique).toHaveBeenCalledWith({ where: { id: "sub-1" }, select: { address: true } });
+    expect(mockTxUpsert).toHaveBeenCalledWith({
+      where: { submissionId_factKey: { submissionId: "sub-1", factKey: "coastal-zone" } },
+      create: { submissionId: "sub-1", factKey: "coastal-zone", factValue: "INSIDE", source: "government-gis" },
+      update: { factValue: "INSIDE", source: "government-gis" },
+    });
+  });
+
+  it("upserts an OUTSIDE fact the same way", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue({
+      ...RESOLVED_OUTCOME,
+      coastalZoneFact: { factValue: "OUTSIDE", source: "government-gis" },
+    });
+
+    await applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "1 Example Way" });
+
+    expect(mockTxUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ factValue: "OUTSIDE" }),
+        update: expect.objectContaining({ factValue: "OUTSIDE" }),
+      })
+    );
+  });
+});
+
+describe("applySubmissionJurisdictionResolution — coastal-zone fact, no trusted result", () => {
+  it("writes no fact row when the outcome carries no coastalZoneFact (UNKNOWN/ERROR)", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue(RESOLVED_OUTCOME);
+
+    await applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "1 Example Way" });
+
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockTxUpsert).not.toHaveBeenCalled();
+  });
+
+  it("never throws when the fact transaction itself rejects", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue({
+      ...RESOLVED_OUTCOME,
+      coastalZoneFact: { factValue: "INSIDE", source: "government-gis" },
+    });
+    mockTransaction.mockRejectedValue(new Error("db unavailable"));
+
+    await expect(
+      applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "1 Example Way" })
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("applySubmissionJurisdictionResolution — coastal-zone fact stale-write protection", () => {
+  it("discards a stale GIS result for address A when the submission's CURRENT address has since changed to B — never upserts", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue({
+      ...RESOLVED_OUTCOME,
+      coastalZoneFact: { factValue: "INSIDE", source: "government-gis" },
+    });
+    // The re-read inside the transaction sees address "B" — a newer edit
+    // has already landed by the time this (slow) GIS result is ready to
+    // persist for the OLD address "A".
+    mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
+      await callback(makeTx("B"));
+    });
+
+    await applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "A" });
+
+    expect(mockTxFindUnique).toHaveBeenCalledWith({ where: { id: "sub-1" }, select: { address: true } });
+    expect(mockTxUpsert).not.toHaveBeenCalled();
+  });
+
+  it("does not re-create a fact row for a submission that no longer exists (deleted/race)", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue({
+      ...RESOLVED_OUTCOME,
+      coastalZoneFact: { factValue: "OUTSIDE", source: "government-gis" },
+    });
+    mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
+      await callback(makeTx(null));
+    });
+
+    await applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "1 Example Way" });
+
+    expect(mockTxUpsert).not.toHaveBeenCalled();
+  });
+
+  it("upserts when the transaction confirms the address still matches (no race)", async () => {
+    mockResolveSubmissionJurisdiction.mockResolvedValue({
+      ...RESOLVED_OUTCOME,
+      coastalZoneFact: { factValue: "OUTSIDE", source: "government-gis" },
+    });
+    mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
+      await callback(makeTx("1 Example Way"));
+    });
+
+    await applySubmissionJurisdictionResolution({ submissionId: "sub-1", address: "1 Example Way" });
+
+    expect(mockTxUpsert).toHaveBeenCalledTimes(1);
   });
 });

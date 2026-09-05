@@ -1,7 +1,7 @@
 import { CALIFORNIA_BUILDING_ADU_PACK } from "./california-building-adu";
 import { isCaliforniaJurisdiction } from "./jurisdiction";
 import { isJurisdictionId } from "./types";
-import type { AppliedRulePack, JurisdictionId, RulePack } from "./types";
+import type { ApplicabilityFactRequirement, AppliedRulePack, JurisdictionId, RulePack } from "./types";
 // Type-only import — erased at compile time, no runtime dependency on
 // Prisma/the DB (same convention as lib/ai/reviewer.ts's PermitType/
 // ProjectType/etc. type-only imports from "@prisma/client"). Reused here
@@ -48,11 +48,25 @@ export function selectRulePack(jurisdiction: string, reviewProfileId: string): R
 // unchanged selectRulePack() above) — resolvedJurisdictionId/
 // resolutionStatus play no role in STATE applicability and never will under
 // this contract.
+// Normalized fact map, not raw Prisma SubmissionApplicabilityFact rows —
+// the caller (process-review-job.ts) loads/normalizes facts once (via
+// lib/geo/applicability-facts.ts's getCoastalZoneStatus(), narrowed to
+// exclude "UNKNOWN") in the same DB read that already fetches
+// resolvedJurisdictionId/resolutionStatus below. selectRulePacks() itself
+// never queries the database — this stays a plain in-memory context object.
+// Absence of a key means UNKNOWN for that fact (fails closed — see
+// applicabilityFactsSatisfied() below), exactly like the absence of a
+// SubmissionApplicabilityFact row.
+export type NormalizedApplicabilityFacts = {
+  "coastal-zone"?: "INSIDE" | "OUTSIDE";
+};
+
 export type SelectRulePacksContext = {
   jurisdiction: string;
   reviewProfileId: string;
   resolvedJurisdictionId: string | null;
   resolutionStatus: ResolutionStatus;
+  applicabilityFacts?: NormalizedApplicabilityFacts;
 };
 
 // Pack-level trust gate — see RulePack.reviewStatus's doc comment in
@@ -64,12 +78,31 @@ function isTrustedPack(pack: RulePack): boolean {
   return pack.reviewStatus === "HUMAN_REVIEWED";
 }
 
-// LOCAL trust gate: USER_CONFIRMED resolution + a canonical resolved local
-// jurisdiction id + a HUMAN_REVIEWED LOCAL pack in `registry` that declares
-// applicability to that exact jurisdictionId and the given reviewProfileId.
-// Deliberately never consults Submission.address, Submission.jurisdiction
-// (free text), Census place/county names, or a RESOLVED-but-not-confirmed
-// candidate — only the trusted resolvedJurisdictionId/resolutionStatus pair.
+// Cumulative applicability-fact gate for a LOCAL pack's optional
+// `applicabilityFacts` requirements (RulePack.applicabilityFacts — see
+// types.ts). ALL requirements must be satisfied (ANDed); a pack with no
+// requirements trivially passes (the current California STATE pack has none
+// and never reaches this function at all — see selectRulePacks() below).
+// Missing/UNKNOWN fails closed: an absent key on `facts` never satisfies a
+// requirement, regardless of the requirement's `equals` value.
+function applicabilityFactsSatisfied(
+  requirements: readonly ApplicabilityFactRequirement[] | undefined,
+  facts: NormalizedApplicabilityFacts | undefined
+): boolean {
+  if (!requirements || requirements.length === 0) return true;
+  return requirements.every((requirement) => facts?.[requirement.key] === requirement.equals);
+}
+
+// LOCAL trust gate — ALL of the following, cumulative: USER_CONFIRMED
+// resolution + a canonical resolved local jurisdiction id + a HUMAN_REVIEWED
+// LOCAL pack in `registry` that declares applicability to that exact
+// jurisdictionId and the given reviewProfileId + (Commit 2) every one of
+// that pack's own optional applicabilityFacts requirements, if any, actually
+// satisfied by context.applicabilityFacts (see applicabilityFactsSatisfied()
+// above). Deliberately never consults Submission.address, Submission.
+// jurisdiction (free text), Census place/county names, or a
+// RESOLVED-but-not-confirmed candidate — only the trusted
+// resolvedJurisdictionId/resolutionStatus pair plus the normalized fact map.
 //
 // `registry` defaults to the real RULE_PACKS in selectRulePacks() below,
 // which currently contains zero LOCAL packs — so production LOCAL selection
@@ -92,6 +125,7 @@ function selectLocalPack(
   );
 
   if (!candidate || !isTrustedPack(candidate)) return null;
+  if (!applicabilityFactsSatisfied(candidate.applicabilityFacts, context.applicabilityFacts)) return null;
   return { pack: candidate, jurisdictionId };
 }
 

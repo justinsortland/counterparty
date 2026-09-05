@@ -89,3 +89,20 @@ export const FIXTURE_PROVISIONAL_LOCAL_RULE_PACK: RulePack = {
   id: "test-fixture-local-pack-provisional",
   reviewStatus: "PROVISIONAL",
 };
+
+// ---------------------------------------------------------------------------
+// Synthetic LOCAL fixture with an applicabilityFacts requirement — Commit 2
+// (Coastal Zone gating). Same jurisdiction/reviewProfileId/reviewStatus as
+// FIXTURE_LOCAL_RULE_PACK above (deliberately NOT retrofitted onto that
+// fixture, so every existing FIXTURE_LOCAL_RULE_PACK test — which supplies
+// no applicabilityFacts context at all — keeps passing unchanged). Requires
+// the Submission's coastal-zone fact to be OUTSIDE, mirroring the real
+// candidate future LA County local-rule scenario this milestone exists to
+// support (a rule carved out of Coastal Zone parcels). Synthetic/fixture
+// content only — not real legal content, never registered in the real
+// RULE_PACKS registry.
+export const FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE: RulePack = {
+  ...FIXTURE_LOCAL_RULE_PACK,
+  id: "test-fixture-local-pack-requires-coastal-outside",
+  applicabilityFacts: [{ key: "coastal-zone", equals: "OUTSIDE" }],
+};

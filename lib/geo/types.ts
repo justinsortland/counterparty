@@ -43,6 +43,19 @@ import type { JurisdictionId, RuleReviewStatus } from "../rules/types";
 // genuinely unincorporated territory, the "Incorporated Places" key is
 // OMITTED from the response entirely (not present-with-an-empty-array) —
 // see the unincorporated-invariant tests in lib/geo/__tests__/.
+//
+// Plain lat/lon pair — no CRS field, since every producer/consumer in this
+// codebase fixes WGS84 (EPSG:4326) implicitly (the Census Geocoder's
+// documented coordinate system, and the GIS query's own `inSR=4326` — see
+// lib/geo/coastal-zone-provider.ts). Transient only: never persisted
+// anywhere (not on Submission, not on SubmissionApplicabilityFact), never
+// logged, and not itself a geography-matching identifier (unlike the FIPS
+// fields above, nothing in this codebase matches against a coordinate).
+export type Coordinates = {
+  latitude: number;
+  longitude: number;
+};
+
 export type ResolvedGeography = {
   stateName: string;
   countyName: string;
@@ -52,6 +65,13 @@ export type ResolvedGeography = {
   incorporatedPlaceFips?: string;
   censusDesignatedPlaceName?: string;
   censusDesignatedPlaceFips?: string;
+  // Commit 2 (Coastal Zone applicability fact) — the Census Geocoder match's
+  // own coordinate, when present and structurally valid (finite, in-range
+  // lat/lon — see census-provider.ts's parser). Optional: absent whenever
+  // the provider response omits it or it fails validation; every existing
+  // required-field behavior above (stateName/countyName/stateFips/
+  // countyFips) is completely unaffected by this field's presence/absence.
+  coordinates?: Coordinates;
 };
 
 // A provider outage/parse failure must never be indistinguishable from a

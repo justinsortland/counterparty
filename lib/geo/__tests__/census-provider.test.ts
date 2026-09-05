@@ -6,18 +6,24 @@ import { parseCensusGeocoderResponse, resolveGeographyFromAddress } from "../cen
 // requests, no real addresses (a public-park-style placeholder label is
 // used where a value is needed), no raw provider payloads dumped anywhere.
 
-function matchedResponse(geographies: Record<string, unknown>) {
+function matchedResponse(geographies: Record<string, unknown>, coordinates?: unknown) {
   return {
     result: {
       addressMatches: [
         {
           matchedAddress: "TEST FIXTURE ADDRESS, PLACEHOLDER, ST 00000",
           geographies,
+          ...(coordinates !== undefined ? { coordinates } : {}),
         },
       ],
     },
   };
 }
+
+const VALID_GEOGRAPHIES = {
+  States: [{ NAME: "California", STATE: "TEST-CA" }],
+  Counties: [{ NAME: "Los Angeles County", COUNTY: "TEST-COUNTY" }],
+};
 
 describe("parseCensusGeocoderResponse — successful matches", () => {
   it("parses a matched response with state, county, and an incorporated place", () => {
@@ -123,6 +129,83 @@ describe("parseCensusGeocoderResponse — malformed/error responses", () => {
       Counties: [{ NAME: "Los Angeles County" }],
     });
     expect(parseCensusGeocoderResponse(raw)).toEqual({ status: "ERROR" });
+  });
+});
+
+describe("parseCensusGeocoderResponse — coordinates (Coastal Zone gating commit)", () => {
+  it("parses valid, in-range coordinates", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES, { x: -118.4517, y: 33.9803 });
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toEqual({ latitude: 33.9803, longitude: -118.4517 });
+    }
+  });
+
+  it("leaves coordinates undefined when the field is missing entirely", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES);
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toBeUndefined();
+    }
+  });
+
+  it("leaves coordinates undefined for a malformed (non-object) coordinates field", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES, "not an object");
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toBeUndefined();
+    }
+  });
+
+  it("leaves coordinates undefined when x/y are missing or non-numeric", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES, { x: "not a number", y: 33.9803 });
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toBeUndefined();
+    }
+  });
+
+  it("leaves coordinates undefined for non-finite x/y", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES, { x: Number.POSITIVE_INFINITY, y: 33.9803 });
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toBeUndefined();
+    }
+  });
+
+  it("leaves coordinates undefined for an out-of-range latitude", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES, { x: -118.4517, y: 95 });
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toBeUndefined();
+    }
+  });
+
+  it("leaves coordinates undefined for an out-of-range longitude", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES, { x: -200, y: 33.9803 });
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.coordinates).toBeUndefined();
+    }
+  });
+
+  it("does not affect required-field (stateName/countyName/stateFips/countyFips) behavior when coordinates are missing", () => {
+    const raw = matchedResponse(VALID_GEOGRAPHIES);
+    const result = parseCensusGeocoderResponse(raw);
+    expect(result.status).toBe("MATCHED");
+    if (result.status === "MATCHED") {
+      expect(result.geography.stateName).toBe("California");
+      expect(result.geography.countyName).toBe("Los Angeles County");
+      expect(result.geography.stateFips).toBe("TEST-CA");
+      expect(result.geography.countyFips).toBe("TEST-COUNTY");
+    }
   });
 });
 
