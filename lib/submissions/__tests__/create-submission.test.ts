@@ -94,4 +94,22 @@ describe("createSubmissionRecord — server-controlled resolution fields", () =>
     expect(dataArg).not.toHaveProperty("resolutionStatus");
     expect(dataArg).not.toHaveProperty("resolutionSource");
   });
+
+  it("a client-shaped payload attempting to inject factKey/factValue/source/applicabilityFacts never reaches db.submission.create's data — new submissions start with zero applicability fact rows", async () => {
+    const maliciousData = {
+      ...BASE_DATA,
+      factKey: "coastal-zone",
+      factValue: "INSIDE",
+      source: "government-gis",
+      applicabilityFacts: [{ factKey: "coastal-zone", factValue: "INSIDE", source: "government-gis" }],
+    };
+
+    await createSubmissionRecord(maliciousData as unknown as typeof BASE_DATA);
+
+    const dataArg = mockCreate.mock.calls[0][0].data;
+    expect(dataArg).not.toHaveProperty("factKey");
+    expect(dataArg).not.toHaveProperty("factValue");
+    expect(dataArg).not.toHaveProperty("source");
+    expect(dataArg).not.toHaveProperty("applicabilityFacts");
+  });
 });

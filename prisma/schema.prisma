@@ -215,14 +215,45 @@ model Submission {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  workspace  Workspace   @relation(fields: [workspaceId], references: [id])
-  reviews    Review[]
-  artifacts  Artifact[]
-  reviewJobs ReviewJob[]
+  workspace          Workspace                     @relation(fields: [workspaceId], references: [id])
+  reviews            Review[]
+  artifacts          Artifact[]
+  reviewJobs         ReviewJob[]
+  applicabilityFacts SubmissionApplicabilityFact[]
 
   @@index([workspaceId])
   @@index([workspaceId, status])
   @@map("submissions")
+}
+
+// Per-Submission geographic applicability fact — e.g. whether the parcel is
+// inside the Coastal Zone, needed because a future local rule candidate is
+// carved out of Coastal Zone parcels and the current selector has no way to
+// express that (see lib/geo/applicability-facts.ts for the registry and
+// application semantics). Schema/migration foundation only in this commit:
+// no resolver populates any row yet, and nothing consults this table yet.
+//
+// factKey/factValue/source are deliberately plain Strings, not Prisma enums
+// — mirrors Submission.resolutionSource's precedent so the fact registry can
+// grow without a migration, while application code enforces a closed union
+// via lib/geo/applicability-facts.ts's type guards.
+//
+// UNKNOWN is represented by the ABSENCE of a row for a given factKey, never
+// a persisted value — only trusted resolved values (e.g. "INSIDE"/"OUTSIDE"
+// for "coastal-zone") are ever written here. One row per (submissionId,
+// factKey): a fact is superseded by overwriting, not by appending history.
+model SubmissionApplicabilityFact {
+  id           String @id @default(cuid())
+  submissionId String
+  factKey      String
+  factValue    String
+  source       String
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, factKey])
+  @@index([submissionId])
+  @@map("submission_applicability_facts")
 }
 
 // ---------------------------------------------------------------------------
