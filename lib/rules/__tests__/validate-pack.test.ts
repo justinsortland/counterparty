@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { validateRulePack, validateRulePackRegistry } from "../validate-pack";
 import { CALIFORNIA_BUILDING_ADU_PACK } from "../california-building-adu";
-import { FIXTURE_RULE_PACK } from "./fixtures";
+import { FIXTURE_LOCAL_RULE_PACK, FIXTURE_RULE_PACK } from "./fixtures";
 import type { RulePack } from "../types";
 
 describe("validateRulePack — real pilot pack", () => {
@@ -98,6 +98,53 @@ describe("validateRulePack — failure detection", () => {
   });
 });
 
+describe("validateRulePack — pack-level layer/jurisdictionId/reviewStatus (Commit 2)", () => {
+  const knownOptions = { knownReviewProfileIds: ["test-fixture", "building-adu"] };
+
+  it("flags an unknown pack.layer value", () => {
+    const broken = { ...FIXTURE_RULE_PACK, layer: "NATIONAL" } as unknown as RulePack;
+    const errors = validateRulePack(broken, knownOptions);
+    expect(errors.some((e) => e.includes('pack.layer "NATIONAL" is not a known layer'))).toBe(true);
+  });
+
+  it("flags an unknown pack.reviewStatus value", () => {
+    const broken = { ...FIXTURE_RULE_PACK, reviewStatus: "NOT_A_REAL_STATUS" } as unknown as RulePack;
+    const errors = validateRulePack(broken, knownOptions);
+    expect(errors.some((e) => e.includes("pack.reviewStatus") && e.includes("is not a known review status"))).toBe(
+      true
+    );
+  });
+
+  it("flags a LOCAL pack missing jurisdictionId", () => {
+    const broken: RulePack = { ...FIXTURE_LOCAL_RULE_PACK, jurisdictionId: undefined };
+    const errors = validateRulePack(broken, knownOptions);
+    expect(errors.some((e) => e.includes("pack.jurisdictionId is required for a LOCAL pack"))).toBe(true);
+  });
+
+  it("flags a LOCAL pack with an unknown jurisdictionId", () => {
+    const broken = {
+      ...FIXTURE_LOCAL_RULE_PACK,
+      jurisdictionId: "not-a-real-jurisdiction-id",
+    } as unknown as RulePack;
+    const errors = validateRulePack(broken, knownOptions);
+    expect(errors.some((e) => e.includes("is not a known JurisdictionId"))).toBe(true);
+  });
+
+  it("flags a STATE pack that declares a jurisdictionId", () => {
+    const broken = { ...FIXTURE_RULE_PACK, jurisdictionId: "us-ca" } as unknown as RulePack;
+    const errors = validateRulePack(broken, knownOptions);
+    expect(errors.some((e) => e.includes("must not be set for a STATE pack"))).toBe(true);
+  });
+
+  it("is valid with zero errors for the real California STATE pack", () => {
+    expect(validateRulePack(CALIFORNIA_BUILDING_ADU_PACK)).toEqual([]);
+  });
+
+  it("is valid with zero errors for the synthetic LOCAL fixture pack", () => {
+    expect(validateRulePack(FIXTURE_LOCAL_RULE_PACK, knownOptions)).toEqual([]);
+  });
+});
+
 describe("validateRulePackRegistry", () => {
   it("flags duplicate pack ids across a registry", () => {
     const errors = validateRulePackRegistry([CALIFORNIA_BUILDING_ADU_PACK, CALIFORNIA_BUILDING_ADU_PACK]);
@@ -106,5 +153,21 @@ describe("validateRulePackRegistry", () => {
 
   it("passes for a registry with unique pack ids", () => {
     expect(validateRulePackRegistry([CALIFORNIA_BUILDING_ADU_PACK, FIXTURE_RULE_PACK])).toEqual([]);
+  });
+
+  it("flags a duplicate rule id across two DIFFERENT packs (cross-registry uniqueness, Commit 2)", () => {
+    const collidingPack: RulePack = {
+      ...FIXTURE_LOCAL_RULE_PACK,
+      id: "another-pack-with-a-colliding-rule-id",
+      rules: [CALIFORNIA_BUILDING_ADU_PACK.rules[0]],
+    };
+    const errors = validateRulePackRegistry([CALIFORNIA_BUILDING_ADU_PACK, collidingPack]);
+    expect(
+      errors.some((e) => e.includes(`duplicate rule id "${CALIFORNIA_BUILDING_ADU_PACK.rules[0].id}"`))
+    ).toBe(true);
+  });
+
+  it("passes for a registry whose packs have no rule id overlap", () => {
+    expect(validateRulePackRegistry([CALIFORNIA_BUILDING_ADU_PACK, FIXTURE_LOCAL_RULE_PACK])).toEqual([]);
   });
 });

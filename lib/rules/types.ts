@@ -57,10 +57,46 @@ export type JurisdictionRule = {
   reviewStatus: RuleReviewStatus;
 };
 
+// STATE vs. LOCAL layer a pack occupies — mirrors prisma/schema.prisma's
+// RulePackLayer enum exactly (kept as our own string union, not a Prisma
+// import, so this DB-free foundation module stays free of any Prisma
+// dependency). Not a hierarchy: see AppliedRulePack below.
+export type RulePackLayer = "STATE" | "LOCAL";
+
 export type RulePack = {
   id: string;
   version: string;
   jurisdiction: JurisdictionCode;
   reviewProfileId: string;
+  // Commit 2 (multi-pack composition) additions below.
+  layer: RulePackLayer;
+  // Canonical AHJ identity this pack is scoped to — required for a LOCAL
+  // pack, always absent for a STATE pack. The California STATE pack does
+  // NOT claim "us-ca" here: its selection path (select-pack.ts's
+  // selectRulePack()) is still the free-text isCaliforniaJurisdiction()
+  // check, which never truthfully knows a canonical jurisdiction identity.
+  jurisdictionId?: JurisdictionId;
+  // Pack-level human-review gate, distinct from each individual rule's own
+  // reviewStatus (checked separately by reviewed-rules.ts's
+  // getReviewedRules()). Only a HUMAN_REVIEWED pack may ever be returned as
+  // an applied/trusted pack by select-pack.ts's selectRulePacks() — a
+  // PROVISIONAL pack (e.g. a test-only fixture) is excluded entirely,
+  // regardless of whether its applicability conditions otherwise match.
+  reviewStatus: RuleReviewStatus;
   rules: JurisdictionRule[];
+};
+
+// One deterministic, ordered applied-pack entry — the runtime unit
+// select-pack.ts's selectRulePacks() returns and lib/reviews/persist-
+// review.ts persists one ReviewRulePack row per entry from. `position`
+// controls deterministic processing/presentation order only (STATE = 0,
+// LOCAL = 1 in the current two-layer contract) — it is NOT a legal
+// supremacy/precedence signal. `jurisdictionId` is null for a STATE entry
+// (see RulePack.jurisdictionId's comment above) and the trusted canonical
+// JurisdictionId for a LOCAL entry.
+export type AppliedRulePack = {
+  pack: RulePack;
+  layer: RulePackLayer;
+  position: number;
+  jurisdictionId: JurisdictionId | null;
 };

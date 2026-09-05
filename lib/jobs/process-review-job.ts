@@ -6,7 +6,8 @@ import { runReview, buildReviewInput, ReviewParseError } from "@/lib/ai/reviewer
 // same note on this import in lib/ai/reviewer.ts).
 import type { ExtractedChunk, ExtractedPage } from "@/lib/documents/extract-pdf";
 import { selectProfile, REVIEW_PROFILES_VERSION } from "@/lib/ai/review-profiles";
-import { selectRulePack } from "../rules/select-pack";
+import { selectRulePacks } from "../rules/select-pack";
+import { composeReviewedRules } from "../rules/reviewed-rules";
 import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review";
 import { failReviewJob } from "@/lib/jobs/review-jobs";
 import { ensureArtifactExtraction } from "@/lib/documents/ensure-artifact-extraction";
@@ -89,6 +90,13 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
       title: true,
       address: true,
       jurisdiction: true,
+      // Trusted resolver output (lib/geo/) — read here (Commit 2) ONLY to
+      // build SelectRulePacksContext for selectRulePacks()'s LOCAL branch
+      // below. Never logged, never exposed to the model, never treated as
+      // client input — see prisma/schema.prisma's doc comments on these two
+      // columns.
+      resolvedJurisdictionId: true,
+      resolutionStatus: true,
       permitType: true,
       projectType: true,
       scopeOfWork: true,
@@ -114,14 +122,23 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
 
   try {
     const profile = selectProfile(submission.permitType, submission.projectType);
-    // Same (jurisdiction, profile.id) pair used to build the ReviewInput
-    // passed to runReview() below (via buildReviewInput()/buildEvidenceCatalog()
-    // in lib/ai/reviewer.ts, which independently calls selectRulePack() the
-    // same way) — computed once here so the Review row's rulePackId/
-    // rulePackVersion provenance always reflects the pack actually supplied
-    // to THIS specific model call, never re-derived after the fact. null
-    // when no pack applies to this jurisdiction/profile.
-    const rulePack = selectRulePack(submission.jurisdiction, profile.id);
+    // Computed ONCE here via selectRulePacks() — the deterministic ordered
+    // set of packs actually applicable to this submission/profile (Commit
+    // 2: zero-or-one STATE pack + zero-or-one LOCAL pack; no LOCAL pack
+    // exists in production yet, so this is currently always [] or a single
+    // STATE entry, exactly matching the pre-Commit-2 selectRulePack()
+    // result). This SAME appliedRulePacks value drives BOTH the composed
+    // rule list threaded into the ReviewInput passed to runReview() below
+    // AND the ReviewRulePack provenance persisted by
+    // persistReviewResultAndCompleteJob() — never independently
+    // recomputed after the model call.
+    const appliedRulePacks = selectRulePacks({
+      jurisdiction: submission.jurisdiction,
+      reviewProfileId: profile.id,
+      resolvedJurisdictionId: submission.resolvedJurisdictionId,
+      resolutionStatus: submission.resolutionStatus,
+    });
+    const jurisdictionRules = composeReviewedRules(appliedRulePacks);
 
     // Phase 2: ensure a cached text-extraction result exists for each PDF
     // artifact before building the review input. One artifact's extraction
@@ -171,7 +188,7 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
         extractedPages: extractedPagesByArtifactId.get(a.id),
       })),
     };
-    const input = buildReviewInput(submissionForReview, profile);
+    const input = buildReviewInput(submissionForReview, profile, jurisdictionRules);
     const result = await runReview(input);
 
     await persistReviewResultAndCompleteJob(
@@ -184,8 +201,10 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
         // runReview() above — not re-derived here.
         reviewProfileId: profile.id,
         reviewProfileVersion: REVIEW_PROFILES_VERSION,
-        rulePackId: rulePack?.id ?? null,
-        rulePackVersion: rulePack?.version ?? null,
+        // Same appliedRulePacks computed above — persist-review.ts derives
+        // BOTH the legacy rulePackId/rulePackVersion mirror AND the
+        // ReviewRulePack child rows from this one value.
+        appliedRulePacks,
       },
       job
     );

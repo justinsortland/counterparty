@@ -1,4 +1,5 @@
-import type { JurisdictionCode, LegalEffect, RulePack, RuleReviewStatus } from "./types";
+import type { JurisdictionCode, LegalEffect, RulePack, RulePackLayer, RuleReviewStatus } from "./types";
+import { isJurisdictionId } from "./types";
 import { ALLOWED_SOURCE_URL_DOMAINS, isAllowedSourceUrl } from "./source-url";
 
 const LEGAL_EFFECTS: readonly LegalEffect[] = [
@@ -11,6 +12,8 @@ const LEGAL_EFFECTS: readonly LegalEffect[] = [
 const REVIEW_STATUSES: readonly RuleReviewStatus[] = ["PROVISIONAL", "HUMAN_REVIEWED"];
 
 const KNOWN_JURISDICTIONS: readonly JurisdictionCode[] = ["CALIFORNIA"];
+
+const KNOWN_LAYERS: readonly RulePackLayer[] = ["STATE", "LOCAL"];
 
 export type ValidateRulePackOptions = {
   allowedSourceUrlDomains?: readonly string[];
@@ -39,6 +42,21 @@ export function validateRulePack(pack: RulePack, options: ValidateRulePackOption
   }
   if (!knownProfileIds.includes(pack.reviewProfileId)) {
     errors.push(`pack.reviewProfileId "${pack.reviewProfileId}" is not a known review profile id`);
+  }
+  if (!KNOWN_LAYERS.includes(pack.layer)) {
+    errors.push(`pack.layer "${pack.layer}" is not a known layer`);
+  }
+  if (!REVIEW_STATUSES.includes(pack.reviewStatus)) {
+    errors.push(`pack.reviewStatus "${pack.reviewStatus}" is not a known review status`);
+  }
+  if (pack.layer === "LOCAL") {
+    if (!pack.jurisdictionId) {
+      errors.push("pack.jurisdictionId is required for a LOCAL pack");
+    } else if (!isJurisdictionId(pack.jurisdictionId)) {
+      errors.push(`pack.jurisdictionId "${pack.jurisdictionId}" is not a known JurisdictionId`);
+    }
+  } else if (pack.layer === "STATE" && pack.jurisdictionId) {
+    errors.push(`pack.jurisdictionId must not be set for a STATE pack (got "${pack.jurisdictionId}")`);
   }
 
   const idPattern = new RegExp(
@@ -89,12 +107,28 @@ export function validateRulePack(pack: RulePack, options: ValidateRulePackOption
   return errors;
 }
 
+// Checks identity safety ACROSS the whole registry — not merely within one
+// pack (validateRulePack() above already checks duplicate rule ids within a
+// single pack). A rule id must be globally unique across every registered
+// pack: two different packs declaring the same rule id is a hard failure,
+// since a future multi-pack composition (lib/rules/reviewed-rules.ts's
+// composeReviewedRules()) concatenates every applied pack's rules without
+// namespacing or merging — a cross-pack collision there would be silently
+// ambiguous evidence otherwise.
 export function validateRulePackRegistry(packs: readonly RulePack[]): string[] {
   const errors: string[] = [];
   const seenIds = new Set<string>();
+  const seenRuleIds = new Set<string>();
   for (const pack of packs) {
     if (seenIds.has(pack.id)) errors.push(`duplicate pack id "${pack.id}"`);
     seenIds.add(pack.id);
+
+    for (const rule of pack.rules) {
+      if (seenRuleIds.has(rule.id)) {
+        errors.push(`duplicate rule id "${rule.id}" across rule packs in registry`);
+      }
+      seenRuleIds.add(rule.id);
+    }
   }
   return errors;
 }

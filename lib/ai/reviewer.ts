@@ -10,6 +10,7 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 // used — reused as-is, never reimplemented.
 import { selectRulePack } from "../rules/select-pack";
 import { getReviewedRules } from "../rules/reviewed-rules";
+import type { JurisdictionRule } from "../rules/types";
 // Type-only import — erased at compile time, no runtime dependency on
 // pdfjs-dist or any extraction logic. reviewer.ts only ever CONSUMES
 // Commit 1's already-extracted/cached ExtractedPage[] shape (threaded
@@ -124,6 +125,19 @@ export type ReviewInput = {
   reviewContext: string | null;
   artifacts: ArtifactMeta[];
   profile: ReviewProfile;
+  // Commit 2 (multi-pack composition): the exact, already-composed ordered
+  // rule list actually supplied to this review — computed ONCE by the
+  // caller via lib/rules/select-pack.ts's selectRulePacks() +
+  // lib/rules/reviewed-rules.ts's composeReviewedRules(), so that same
+  // computation drives both this evidence catalog AND the caller's
+  // persisted ReviewRulePack provenance (see lib/reviews/persist-review.ts)
+  // — never independently re-derived here. Optional/undefined for callers
+  // that predate multi-pack wiring (e.g. the eval harness's synthetic
+  // ReviewInput fixtures, and reviewer.test.ts's existing single-pack
+  // coverage) — buildJurisdictionRuleItems() below falls back to the
+  // original single-pack selectRulePack()/getReviewedRules() path in that
+  // case, preserving its exact prior behavior byte-for-byte.
+  jurisdictionRules?: JurisdictionRule[];
 };
 
 export type ParsedIssue = {
@@ -231,7 +245,12 @@ export type ReviewInputSubmission = {
 // defaults, no derivation logic changed.
 export function buildReviewInput(
   submission: ReviewInputSubmission,
-  profile: ReviewProfile
+  profile: ReviewProfile,
+  // Optional third param — see ReviewInput.jurisdictionRules's doc comment.
+  // Omitted entirely by every pre-existing call site (unaffected); the
+  // worker (process-review-job.ts) is the only caller that passes it,
+  // having computed it once via selectRulePacks()/composeReviewedRules().
+  jurisdictionRules?: JurisdictionRule[]
 ): ReviewInput {
   return {
     title: submission.title,
@@ -243,6 +262,7 @@ export function buildReviewInput(
     reviewContext: submission.reviewContext,
     artifacts: submission.artifacts,
     profile,
+    jurisdictionRules,
   };
 }
 
@@ -482,11 +502,20 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
 // ever asking the model to see, return, or reconstruct a URL — the model
 // receives only the rule's stable id/title/section/statement text below,
 // never sourceUrl itself.
-function buildJurisdictionRuleItems(input: ReviewInput): EvidenceItem[] {
+//
+// Commit 2 (multi-pack composition): this description now describes the
+// FALLBACK path only, used when the caller hasn't supplied an
+// already-composed input.jurisdictionRules — see defaultJurisdictionRules()
+// and ReviewInput's own doc comment.
+function defaultJurisdictionRules(input: ReviewInput): JurisdictionRule[] {
   const pack = selectRulePack(input.jurisdiction, input.profile.id);
-  if (!pack) return [];
+  return pack ? getReviewedRules(pack) : [];
+}
 
-  return getReviewedRules(pack).map((rule) => ({
+function buildJurisdictionRuleItems(input: ReviewInput): EvidenceItem[] {
+  const rules = input.jurisdictionRules ?? defaultJurisdictionRules(input);
+
+  return rules.map((rule) => ({
     id: rule.id,
     type: "JURISDICTION_RULE",
     label: `${rule.title} — ${rule.sourceSection}`,

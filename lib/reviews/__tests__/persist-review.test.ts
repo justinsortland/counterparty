@@ -28,6 +28,27 @@ const { persistReviewResult, persistReviewResultAndCompleteJob, ReviewJobOwnersh
   "../persist-review"
 );
 import type { ReviewResult, ArtifactMeta } from "@/lib/ai/reviewer";
+import type { AppliedRulePack } from "../../rules/types";
+import { CALIFORNIA_BUILDING_ADU_PACK } from "../../rules/california-building-adu";
+import { FIXTURE_LOCAL_RULE_PACK } from "../../rules/__tests__/fixtures";
+
+// Reused across the multi-pack provenance describe block below — mirrors
+// exactly what select-pack.ts's selectRulePacks() would produce for a
+// California STATE-only review, and (injected fixture only, never
+// production-reachable) a STATE+LOCAL composition.
+const STATE_APPLIED: AppliedRulePack = {
+  pack: CALIFORNIA_BUILDING_ADU_PACK,
+  layer: "STATE",
+  position: 0,
+  jurisdictionId: null,
+};
+
+const LOCAL_APPLIED: AppliedRulePack = {
+  pack: FIXTURE_LOCAL_RULE_PACK,
+  layer: "LOCAL",
+  position: 1,
+  jurisdictionId: "us-ca-los-angeles-county",
+};
 
 function makeTx() {
   return {
@@ -760,16 +781,15 @@ describe("persistReviewResult — status derivation", () => {
   });
 });
 
-describe("persistReviewResult / persistReviewResultAndCompleteJob — rule-pack provenance (Commit 2)", () => {
-  it("persists the given rulePackId/rulePackVersion on the Review row", async () => {
+describe("persistReviewResult / persistReviewResultAndCompleteJob — multi-pack rule-pack provenance (Commit 2)", () => {
+  it("persists the legacy rulePackId/rulePackVersion mirror AND a single STATE ReviewRulePack child row for a STATE-only appliedRulePacks", async () => {
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
       reviewProfileId: "building-adu",
       reviewProfileVersion: "v1",
-      rulePackId: "california-building-adu",
-      rulePackVersion: "v1",
+      appliedRulePacks: [STATE_APPLIED],
       result: resultWith(),
     });
 
@@ -778,31 +798,39 @@ describe("persistReviewResult / persistReviewResultAndCompleteJob — rule-pack 
         data: expect.objectContaining({
           rulePackId: "california-building-adu",
           rulePackVersion: "v1",
+          rulePacks: {
+            create: [
+              { rulePackId: "california-building-adu", rulePackVersion: "v1", layer: "STATE", position: 0, jurisdictionId: null },
+            ],
+          },
         }),
       })
     );
   });
 
-  it("persists null/null when the caller passes rulePackId/rulePackVersion as null (unsupported jurisdiction/profile)", async () => {
+  it("persists null/null legacy fields and zero ReviewRulePack rows when appliedRulePacks is []", async () => {
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
       submission: SUBMISSION,
       reviewProfileId: "building-adu",
       reviewProfileVersion: "v1",
-      rulePackId: null,
-      rulePackVersion: null,
+      appliedRulePacks: [],
       result: resultWith(),
     });
 
     expect(mockReviewCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+        data: expect.objectContaining({
+          rulePackId: null,
+          rulePackVersion: null,
+          rulePacks: { create: [] },
+        }),
       })
     );
   });
 
-  it("defaults to null/null when the caller omits rulePackId/rulePackVersion entirely (historical/pre-wiring call shape)", async () => {
+  it("defaults to null/null legacy fields and zero ReviewRulePack rows when the caller omits appliedRulePacks entirely (historical/pre-wiring call shape)", async () => {
     await persistReviewResult({
       workspaceId: "ws-1",
       submissionId: "sub-1",
@@ -814,7 +842,7 @@ describe("persistReviewResult / persistReviewResultAndCompleteJob — rule-pack 
 
     expect(mockReviewCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+        data: expect.objectContaining({ rulePackId: null, rulePackVersion: null, rulePacks: { create: [] } }),
       })
     );
   });
@@ -827,8 +855,7 @@ describe("persistReviewResult / persistReviewResultAndCompleteJob — rule-pack 
         submission: SUBMISSION,
         reviewProfileId: "building-adu",
         reviewProfileVersion: "v1",
-        rulePackId: "california-building-adu",
-        rulePackVersion: "v1",
+        appliedRulePacks: [STATE_APPLIED],
         result: resultWith(),
       },
       CLAIMED_JOB
@@ -839,9 +866,134 @@ describe("persistReviewResult / persistReviewResultAndCompleteJob — rule-pack 
         data: expect.objectContaining({
           rulePackId: "california-building-adu",
           rulePackVersion: "v1",
+          rulePacks: {
+            create: [
+              { rulePackId: "california-building-adu", rulePackVersion: "v1", layer: "STATE", position: 0, jurisdictionId: null },
+            ],
+          },
         }),
       })
     );
+  });
+
+  it("persists a STATE + LOCAL appliedRulePacks set as two ReviewRulePack child rows, in position order, with the legacy mirror carrying ONLY the STATE pack", async () => {
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      appliedRulePacks: [STATE_APPLIED, LOCAL_APPLIED],
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          rulePackId: "california-building-adu",
+          rulePackVersion: "v1",
+          rulePacks: {
+            create: [
+              { rulePackId: "california-building-adu", rulePackVersion: "v1", layer: "STATE", position: 0, jurisdictionId: null },
+              {
+                rulePackId: FIXTURE_LOCAL_RULE_PACK.id,
+                rulePackVersion: FIXTURE_LOCAL_RULE_PACK.version,
+                layer: "LOCAL",
+                position: 1,
+                jurisdictionId: "us-ca-los-angeles-county",
+              },
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("legacy fields remain null for a LOCAL-only appliedRulePacks set (no STATE pack applies) — LOCAL provenance is never stuffed into the legacy singular fields", async () => {
+    const localOnly: AppliedRulePack = { ...LOCAL_APPLIED, position: 0 };
+    await persistReviewResult({
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      appliedRulePacks: [localOnly],
+      result: resultWith(),
+    });
+
+    expect(mockReviewCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          rulePackId: null,
+          rulePackVersion: null,
+          rulePacks: {
+            create: [
+              {
+                rulePackId: FIXTURE_LOCAL_RULE_PACK.id,
+                rulePackVersion: FIXTURE_LOCAL_RULE_PACK.version,
+                layer: "LOCAL",
+                position: 0,
+                jurisdictionId: "us-ca-los-angeles-county",
+              },
+            ],
+          },
+        }),
+      })
+    );
+  });
+
+  it("throws before ever calling tx.review.create() when appliedRulePacks has a duplicate rulePackId (constraint-safe construction)", async () => {
+    await expect(
+      persistReviewResult({
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
+        appliedRulePacks: [STATE_APPLIED, { ...STATE_APPLIED, position: 1 }],
+        result: resultWith(),
+      })
+    ).rejects.toThrow(/duplicate rule pack id/);
+
+    expect(mockReviewCreate).not.toHaveBeenCalled();
+  });
+
+  it("throws before ever calling tx.review.create() when appliedRulePacks has a duplicate position (constraint-safe construction)", async () => {
+    await expect(
+      persistReviewResult({
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
+        appliedRulePacks: [STATE_APPLIED, { ...LOCAL_APPLIED, position: 0 }],
+        result: resultWith(),
+      })
+    ).rejects.toThrow(/duplicate applied-pack position/);
+
+    expect(mockReviewCreate).not.toHaveBeenCalled();
+  });
+
+  it("rolls back the whole transaction (never calls tx.submission.update()) when the nested ReviewRulePack create fails at the DB level (atomicity)", async () => {
+    const dbConstraintError = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+      code: "P2002",
+      clientVersion: "test",
+    });
+    mockReviewCreate.mockRejectedValue(dbConstraintError);
+
+    await expect(
+      persistReviewResult({
+        workspaceId: "ws-1",
+        submissionId: "sub-1",
+        submission: SUBMISSION,
+        reviewProfileId: "building-adu",
+        reviewProfileVersion: "v1",
+        appliedRulePacks: [STATE_APPLIED],
+        result: resultWith(),
+      })
+    ).rejects.toBe(dbConstraintError);
+
+    expect(mockSubmissionUpdate).not.toHaveBeenCalled();
   });
 });
 
@@ -863,8 +1015,7 @@ describe("persistReviewResult — JURISDICTION_RULE evidence persistence (Commit
       submission: SUBMISSION,
       reviewProfileId: "building-adu",
       reviewProfileVersion: "v1",
-      rulePackId: "california-building-adu",
-      rulePackVersion: "v1",
+      appliedRulePacks: [STATE_APPLIED],
       result: resultWith({
         issues: [
           {
@@ -895,8 +1046,7 @@ describe("persistReviewResult — JURISDICTION_RULE evidence persistence (Commit
       submission: SUBMISSION,
       reviewProfileId: "building-adu",
       reviewProfileVersion: "v1",
-      rulePackId: "california-building-adu",
-      rulePackVersion: "v1",
+      appliedRulePacks: [STATE_APPLIED],
       result: resultWith({
         issues: [
           {
@@ -946,8 +1096,7 @@ describe("persistReviewResult — JURISDICTION_RULE evidence persistence (Commit
       submission: SUBMISSION,
       reviewProfileId: "building-adu",
       reviewProfileVersion: "v1",
-      rulePackId: "california-building-adu",
-      rulePackVersion: "v1",
+      appliedRulePacks: [STATE_APPLIED],
       result: resultWith({
         issues: [
           {

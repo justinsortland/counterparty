@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import type { PermitType, ProjectType, ReviewJob, SubmissionStatus } from "@prisma/client";
 import { REVIEW_MODEL, PROMPT_VERSION } from "../ai/reviewer";
 import type { ArtifactMeta, ReviewResult } from "../ai/reviewer";
+import type { AppliedRulePack } from "../rules/types";
 
 // Plain-data shape of the submission fields snapshotted onto Review when a
 // review is persisted. Mirrors what requestReview() previously read directly
@@ -30,18 +31,79 @@ export type PersistReviewResultParams = {
   // — persistReviewCore() below must persist exactly what was passed in.
   reviewProfileId: string;
   reviewProfileVersion: string;
-  // The id/version of the jurisdiction rule pack (lib/rules/select-pack.ts's
-  // selectRulePack()) actually supplied to THIS specific runReview() call —
-  // mirroring reviewProfileId/reviewProfileVersion above: passed through as
-  // data from the caller, never re-derived here. null when no rule pack
-  // applied to this review's jurisdiction/profile. Optional (defaults to
-  // null below) purely so pre-existing call sites/tests that predate this
-  // commit's rule-pack wiring keep compiling unchanged; the one real
-  // production caller (lib/jobs/process-review-job.ts) always passes both
+  // Commit 2 (multi-pack composition) — the exact ordered set of rule packs
+  // ACTUALLY SUPPLIED to THIS specific runReview() call, computed ONCE by
+  // the caller via lib/rules/select-pack.ts's selectRulePacks() and reused
+  // as-is for the ReviewInput passed to runReview() — never independently
+  // recomputed here. This is now the single source of truth persistReviewCore()
+  // derives BOTH (a) the temporary legacy Review.rulePackId/rulePackVersion
+  // mirror (STATE pack only) and (b) the authoritative per-pack
+  // ReviewRulePack child rows from — see deriveRulePackProvenance() below.
+  // Optional (defaults to [] below) purely so pre-existing call sites/tests
+  // that predate multi-pack rule-pack wiring keep compiling and behaving
+  // unchanged (legacy fields null/null, zero ReviewRulePack rows — the same
+  // "no pack applies" shape as before this field existed); the one real
+  // production caller (lib/jobs/process-review-job.ts) always passes it
   // explicitly.
-  rulePackId?: string | null;
-  rulePackVersion?: string | null;
+  appliedRulePacks?: AppliedRulePack[];
 };
+
+// Derives BOTH (a) the temporary legacy Review.rulePackId/rulePackVersion
+// mirror (STATE pack only — see prisma/schema.prisma's doc comment on those
+// columns) and (b) the nested ReviewRulePack create() input, from the SAME
+// AppliedRulePack[] the caller computed once via selectRulePacks(). This is
+// the ONLY place this translation happens — both persistReviewResult() and
+// persistReviewResultAndCompleteJob() (the two runtime write sites) share
+// this same persistReviewCore(), so there is no duplicated mapping between
+// them, and lib/jobs/process-review-job.ts (the other write-adjacent site)
+// does no mapping of its own — it only computes appliedRulePacks and passes
+// it straight through.
+//
+// Throws if appliedRulePacks itself is malformed (duplicate rulePackId or
+// duplicate position) — a defensive, fail-fast check so this application
+// layer never even attempts to hand Prisma a nested-create payload the DB's
+// own @@unique([reviewId, rulePackId])/@@unique([reviewId, position])
+// constraints would reject; selectRulePacks() never produces such a set by
+// construction, so this only guards against a caller-constructed value.
+function deriveRulePackProvenance(appliedRulePacks: AppliedRulePack[]): {
+  rulePackId: string | null;
+  rulePackVersion: string | null;
+  rulePacksCreate: {
+    rulePackId: string;
+    rulePackVersion: string;
+    layer: AppliedRulePack["layer"];
+    position: number;
+    jurisdictionId: string | null;
+  }[];
+} {
+  const seenPackIds = new Set<string>();
+  const seenPositions = new Set<number>();
+  for (const applied of appliedRulePacks) {
+    if (seenPackIds.has(applied.pack.id)) {
+      throw new Error(`persistReviewCore: duplicate rule pack id "${applied.pack.id}" in appliedRulePacks`);
+    }
+    seenPackIds.add(applied.pack.id);
+
+    if (seenPositions.has(applied.position)) {
+      throw new Error(`persistReviewCore: duplicate applied-pack position ${applied.position} in appliedRulePacks`);
+    }
+    seenPositions.add(applied.position);
+  }
+
+  const statePack = appliedRulePacks.find((applied) => applied.layer === "STATE");
+
+  return {
+    rulePackId: statePack?.pack.id ?? null,
+    rulePackVersion: statePack?.pack.version ?? null,
+    rulePacksCreate: appliedRulePacks.map((applied) => ({
+      rulePackId: applied.pack.id,
+      rulePackVersion: applied.pack.version,
+      layer: applied.layer,
+      position: applied.position,
+      jurisdictionId: applied.jurisdictionId,
+    })),
+  };
+}
 
 const MAX_SERIALIZABLE_ATTEMPTS = 3;
 
@@ -78,9 +140,13 @@ async function persistReviewCore(
     result,
     reviewProfileId,
     reviewProfileVersion,
-    rulePackId = null,
-    rulePackVersion = null,
+    appliedRulePacks = [],
   } = params;
+
+  // Computed once here, outside the SERIALIZABLE retry loop below — a pure
+  // derivation from `appliedRulePacks`, not DB state, so it's safe to reuse
+  // across retried attempts without recomputing.
+  const { rulePackId, rulePackVersion, rulePacksCreate } = deriveRulePackProvenance(appliedRulePacks);
 
   const hasCritical = result.issues.some((i) => i.severity === "CRITICAL");
   const newStatus: SubmissionStatus = hasCritical ? "NEEDS_REVISION" : "REVIEWED";
@@ -120,6 +186,13 @@ async function persistReviewCore(
               reviewProfileVersion,
               rulePackId,
               rulePackVersion,
+              // Nested create in the SAME tx.review.create() call (same
+              // pattern as the `issues` nested create just below) — Review
+              // and its ReviewRulePack child rows are written atomically in
+              // one query, never as a separate best-effort write after the
+              // Review commits. An empty array (no pack applied) creates
+              // zero child rows, matching the "no pack applies" case.
+              rulePacks: { create: rulePacksCreate },
               rawPayload: result.rawPayload,
               verdict: result.verdict,
               summary: result.summary,

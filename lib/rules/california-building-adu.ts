@@ -27,6 +27,13 @@ export const CALIFORNIA_BUILDING_ADU_PACK: RulePack = {
   version: RULE_PACK_VERSION,
   jurisdiction: "CALIFORNIA",
   reviewProfileId: "building-adu",
+  // STATE layer, no jurisdictionId — selected via the free-text
+  // isCaliforniaJurisdiction() path (select-pack.ts), which never
+  // truthfully knows a canonical jurisdiction identity. Both rules below
+  // are HUMAN_REVIEWED, so this pack-level gate is a no-op today but keeps
+  // this pack subject to the same trusted-pack gate as any future pack.
+  layer: "STATE",
+  reviewStatus: "HUMAN_REVIEWED",
   rules: [
     {
       id: "rule:california:building-adu:setback",

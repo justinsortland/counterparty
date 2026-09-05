@@ -86,6 +86,11 @@ const SUBMISSION_ROW = {
   title: "New deck",
   address: "123 Main St",
   jurisdiction: "Example County",
+  // Trusted-resolver fields (lib/geo/) — Commit 2 (multi-pack composition).
+  // Default UNRESOLVED/null here so selectRulePacks()'s LOCAL branch never
+  // matches unless a test explicitly overrides these.
+  resolvedJurisdictionId: null as string | null,
+  resolutionStatus: "UNRESOLVED" as const,
   permitType: "BUILDING" as const,
   projectType: "DECK_PATIO" as const,
   scopeOfWork: "Build a deck.",
@@ -132,7 +137,7 @@ describe("processReviewJob — success path", () => {
       expect.objectContaining({ where: { id: "sub-1" } })
     );
     expect(mockSelectProfile).toHaveBeenCalledWith("BUILDING", "DECK_PATIO");
-    expect(mockBuildReviewInput).toHaveBeenCalledWith(SUBMISSION_ROW, PROFILE);
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(SUBMISSION_ROW, PROFILE, []);
     expect(mockRunReview).toHaveBeenCalledWith(INPUT);
     // persistReviewResultAndCompleteJob() now receives the full claimed job
     // (its ownership identity — id/lockedBy/attempts — is used for the
@@ -149,10 +154,9 @@ describe("processReviewJob — success path", () => {
         reviewProfileId: "generic",
         reviewProfileVersion: "v1",
         // SUBMISSION_ROW.jurisdiction is "Example County" — not California
-        // — so selectRulePack() (real, unmocked module) resolves to null
-        // and both provenance fields are null.
-        rulePackId: null,
-        rulePackVersion: null,
+        // — so selectRulePacks() (real, unmocked module) resolves to an
+        // empty applied-pack set.
+        appliedRulePacks: [],
       },
       job
     );
@@ -160,8 +164,8 @@ describe("processReviewJob — success path", () => {
   });
 });
 
-describe("processReviewJob — rule-pack provenance (Commit 2)", () => {
-  it("persists the real applicable pack's id/version when jurisdiction is California and the profile matches the pilot pack", async () => {
+describe("processReviewJob — multi-pack rule-pack provenance (Commit 2)", () => {
+  it("passes the real applicable STATE pack as the sole appliedRulePacks entry when jurisdiction is California and the profile matches the pilot pack", async () => {
     mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, jurisdiction: "Testville, CA" });
     mockSelectProfile.mockReturnValue({ id: "building-adu" });
     const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
@@ -170,14 +174,27 @@ describe("processReviewJob — rule-pack provenance (Commit 2)", () => {
 
     expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
       expect.objectContaining({
-        rulePackId: "california-building-adu",
-        rulePackVersion: "v1",
+        appliedRulePacks: [
+          {
+            pack: expect.objectContaining({ id: "california-building-adu", version: "v1" }),
+            layer: "STATE",
+            position: 0,
+            jurisdictionId: null,
+          },
+        ],
       }),
       job
     );
+    // Same computed value threaded into buildReviewInput()'s composed
+    // jurisdictionRules — never independently recomputed for provenance.
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(
+      expect.objectContaining({ jurisdiction: "Testville, CA" }),
+      { id: "building-adu" },
+      expect.arrayContaining([expect.objectContaining({ id: "rule:california:building-adu:setback" })])
+    );
   });
 
-  it("persists null/null when jurisdiction is California but the profile has no applicable pack", async () => {
+  it("passes an empty appliedRulePacks array when jurisdiction is California but the profile has no applicable pack", async () => {
     mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, jurisdiction: "Testville, CA" });
     mockSelectProfile.mockReturnValue({ id: "generic" });
     const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
@@ -185,12 +202,12 @@ describe("processReviewJob — rule-pack provenance (Commit 2)", () => {
     await processReviewJob(job as never);
 
     expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
-      expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+      expect.objectContaining({ appliedRulePacks: [] }),
       job
     );
   });
 
-  it("persists null/null when the profile matches the pilot pack but jurisdiction is not California", async () => {
+  it("passes an empty appliedRulePacks array when the profile matches the pilot pack but jurisdiction is not California", async () => {
     mockFindUnique.mockResolvedValue({ ...SUBMISSION_ROW, jurisdiction: "Example County" });
     mockSelectProfile.mockReturnValue({ id: "building-adu" });
     const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
@@ -198,7 +215,25 @@ describe("processReviewJob — rule-pack provenance (Commit 2)", () => {
     await processReviewJob(job as never);
 
     expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
-      expect.objectContaining({ rulePackId: null, rulePackVersion: null }),
+      expect.objectContaining({ appliedRulePacks: [] }),
+      job
+    );
+  });
+
+  it("passes an empty appliedRulePacks array when resolutionStatus is USER_CONFIRMED but no LOCAL pack is registered in production", async () => {
+    mockFindUnique.mockResolvedValue({
+      ...SUBMISSION_ROW,
+      jurisdiction: "Example County",
+      resolvedJurisdictionId: "us-ca-los-angeles-county",
+      resolutionStatus: "USER_CONFIRMED",
+    });
+    mockSelectProfile.mockReturnValue({ id: "building-adu" });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
+      expect.objectContaining({ appliedRulePacks: [] }),
       job
     );
   });
@@ -412,7 +447,8 @@ describe("processReviewJob — Phase 2 document extraction integration", () => {
           documentLabel: a.documentLabel,
         })),
       },
-      PROFILE
+      PROFILE,
+      []
     );
     expect(mockRunReview).toHaveBeenCalledWith(INPUT);
   });
@@ -454,7 +490,8 @@ describe("processReviewJob — Phase 2 document extraction integration", () => {
           },
         ],
       },
-      PROFILE
+      PROFILE,
+      []
     );
   });
 
@@ -501,7 +538,7 @@ describe("processReviewJob — Phase 2 document extraction integration", () => {
     await processReviewJob(job as never);
 
     expect(mockEnsureArtifactExtraction).not.toHaveBeenCalled();
-    expect(mockBuildReviewInput).toHaveBeenCalledWith(SUBMISSION_ROW, PROFILE);
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(SUBMISSION_ROW, PROFILE, []);
     expect(mockFailReviewJob).not.toHaveBeenCalled();
   });
 });

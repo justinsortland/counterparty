@@ -1675,6 +1675,46 @@ describe("buildEvidenceCatalog — JURISDICTION_RULE status gate (Commit 2, thro
   });
 });
 
+describe("buildEvidenceCatalog — input.jurisdictionRules pass-through (Commit 2 multi-pack composition)", () => {
+  const SYNTHETIC_RULE = {
+    id: "rule:california:building-adu:synthetic-composed-example",
+    jurisdiction: "CALIFORNIA" as const,
+    reviewProfileId: "building-adu",
+    title: "Synthetic Composed Rule",
+    sourceSection: "Test § 9",
+    sourceName: "Test Composed Source",
+    sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=TEST&sectionNum=9.",
+    ruleStatement: "Synthetic composed rule statement.",
+    applicability: "Test.",
+    caveats: "Test.",
+    legalEffect: "PROJECT_REQUIREMENT" as const,
+    reviewerGuidance: "Synthetic composed reviewer guidance.",
+    sourceContext: "Test.",
+    packVersion: "v1",
+    reviewStatus: "HUMAN_REVIEWED" as const,
+  };
+
+  it("uses input.jurisdictionRules verbatim when supplied, instead of calling selectRulePack() internally", () => {
+    // Jurisdiction/profile here would resolve to the REAL California pilot
+    // pack via the fallback path — proving that a supplied jurisdictionRules
+    // array takes precedence rather than being merged/ignored.
+    const catalog = buildEvidenceCatalog(ruleCatalogInput({ jurisdictionRules: [SYNTHETIC_RULE] }));
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual([SYNTHETIC_RULE.id]);
+  });
+
+  it("produces zero JURISDICTION_RULE items when input.jurisdictionRules is explicitly an empty array, even for an otherwise-matching California jurisdiction/profile", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput({ jurisdictionRules: [] }));
+    expect(catalog.filter((i) => i.type === "JURISDICTION_RULE")).toEqual([]);
+  });
+
+  it("falls back to selectRulePack()-derived rules when input.jurisdictionRules is undefined (unchanged pre-Commit-2 behavior)", () => {
+    const catalog = buildEvidenceCatalog(ruleCatalogInput());
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+  });
+});
+
 describe("validateAndNormalize — evidenceRefs grounding contract", () => {
   const CATALOG_IDS = new Set<string>(["scope:scopeOfWork", "scope:title", "artifact:artifact-cuid-1"]);
 
@@ -2930,5 +2970,34 @@ describe("buildReviewInput", () => {
   it("passes an empty artifacts array through unchanged", () => {
     const result = buildReviewInput({ ...submission, artifacts: [] }, profile);
     expect(result.artifacts).toEqual([]);
+  });
+
+  it("leaves jurisdictionRules undefined when the optional third argument is omitted (pre-Commit-2 call shape)", () => {
+    const result = buildReviewInput(submission, profile);
+    expect(result.jurisdictionRules).toBeUndefined();
+  });
+
+  it("threads a given jurisdictionRules array through onto ReviewInput unchanged (Commit 2 — worker call shape)", () => {
+    const rules = [
+      {
+        id: "rule:california:building-adu:setback",
+        jurisdiction: "CALIFORNIA" as const,
+        reviewProfileId: "building-adu",
+        title: "Test",
+        sourceSection: "Test § 1",
+        sourceName: "Test Source",
+        sourceUrl: "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=TEST&sectionNum=1.",
+        ruleStatement: "Test statement.",
+        applicability: "Test.",
+        caveats: "Test.",
+        legalEffect: "PROJECT_REQUIREMENT" as const,
+        reviewerGuidance: "Test guidance.",
+        sourceContext: "Test.",
+        packVersion: "v1",
+        reviewStatus: "HUMAN_REVIEWED" as const,
+      },
+    ];
+    const result = buildReviewInput(submission, profile, rules);
+    expect(result.jurisdictionRules).toBe(rules);
   });
 });
