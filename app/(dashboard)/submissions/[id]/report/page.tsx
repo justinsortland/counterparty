@@ -14,6 +14,7 @@ import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEviden
 import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
 import { formatJurisdictionDisplay } from "@/lib/submissions/jurisdiction-display";
 import { formatRulePacksLabel } from "@/lib/reviews/format-review-provenance";
+import { getCoastalZoneStatus } from "@/lib/geo/applicability-facts";
 import { PrintButton } from "./_components/print-button";
 
 // ---------------------------------------------------------------------------
@@ -217,6 +218,12 @@ const getReportData = cache(async (id: string) => {
       scopeOfWork: true,
       resolvedJurisdictionId: true,
       resolutionStatus: true,
+      // Server-controlled geographic applicability facts (Commit 3 —
+      // Coastal Zone gating closeout) — see the submission detail page's
+      // identical query comment for the fail-closed UNKNOWN contract.
+      applicabilityFacts: {
+        select: { factKey: true, factValue: true, source: true },
+      },
       // Latest review only — explicit descending order by revisionNumber
       reviews: {
         orderBy: { revisionNumber: "desc" },
@@ -325,6 +332,23 @@ export default async function ReportPage({
         ? `Suggested permitting authority: ${jurisdictionDisplay.displayName}`
         : null;
 
+  // Coastal Zone status (Commit 3 — Coastal Zone gating closeout). Included
+  // on the report only when a trusted INSIDE/OUTSIDE fact exists — an
+  // UNKNOWN fact is omitted here (same restrained "only show an affirmative
+  // resolution" convention permittingAuthorityLabel above already uses for
+  // UNRESOLVED/AMBIGUOUS) rather than adding an "Unknown" line to every
+  // printed report. This is the Submission's CURRENT fact, not a snapshot
+  // of what (if anything) this specific review actually relied on — no
+  // production LOCAL pack exists yet, so no review's applicability
+  // ever depends on this fact today.
+  const coastalZoneStatus = getCoastalZoneStatus(submission.applicabilityFacts);
+  const coastalZoneLabel =
+    coastalZoneStatus === "INSIDE"
+      ? "Coastal Zone: Inside"
+      : coastalZoneStatus === "OUTSIDE"
+        ? "Coastal Zone: Outside"
+        : null;
+
   // Based entirely on THIS review's own persisted rulePacks provenance —
   // never the current Submission's jurisdiction/resolution state (see
   // formatRulePacksLabel()'s doc comment). Neutral wording ("Rule packs"),
@@ -369,6 +393,7 @@ export default async function ReportPage({
             <span>{PERMIT_TYPE_LABELS[submission.permitType]}</span>
             <span>{PROJECT_TYPE_LABELS[submission.projectType]}</span>
             {permittingAuthorityLabel && <span>{permittingAuthorityLabel}</span>}
+            {coastalZoneLabel && <span>{coastalZoneLabel}</span>}
           </div>
         </div>
 

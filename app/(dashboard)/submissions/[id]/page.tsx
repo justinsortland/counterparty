@@ -28,6 +28,8 @@ import {
   formatResolutionSourceLabel,
   getJurisdictionSourceLink,
 } from "@/lib/submissions/jurisdiction-display";
+import { getCoastalZoneStatus } from "@/lib/geo/applicability-facts";
+import type { CoastalZoneStatus } from "@/lib/geo/applicability-facts";
 import type {
   PermitType,
   ProjectType,
@@ -59,6 +61,13 @@ async function getSubmission(id: string, workspaceId: string) {
       resolutionSource: true,
       createdAt: true,
       updatedAt: true,
+      // Server-controlled geographic applicability facts (Commit 3 —
+      // Coastal Zone gating closeout) — absence of a "coastal-zone" row is
+      // the trusted UNKNOWN signal, never fabricated (see
+      // lib/geo/applicability-facts.ts's getCoastalZoneStatus()).
+      applicabilityFacts: {
+        select: { factKey: true, factValue: true, source: true },
+      },
       artifacts: {
         orderBy: { createdAt: "asc" },
         select: {
@@ -196,6 +205,17 @@ const SEVERITY_STYLES: Record<IssueSeverity, string> = {
   CRITICAL: "bg-red-50 text-red-700",
   MAJOR: "bg-amber-50 text-amber-700",
   MINOR: "bg-zinc-100 text-zinc-600",
+};
+
+// Plain text only (no color-only signal) — a conservative screening
+// classification, never "Verified"/"Officially determined"/"Not coastal"/a
+// permit-required-or-not claim. UNKNOWN renders explicitly rather than being
+// omitted, so the fail-closed state (no fact row persisted) is visible
+// rather than silently read as "outside."
+const COASTAL_ZONE_STATUS_LABELS: Record<CoastalZoneStatus, string> = {
+  INSIDE: "Coastal Zone: Inside",
+  OUTSIDE: "Coastal Zone: Outside",
+  UNKNOWN: "Coastal Zone: Unknown",
 };
 
 function formatBytes(bytes: number): string {
@@ -370,6 +390,39 @@ function JurisdictionResolutionDetail({
           This product uses the Census Bureau Data API but is not endorsed or certified by the Census
           Bureau.
         </p>
+      </div>
+    </>
+  );
+}
+
+// Compact Coastal Zone applicability-fact display (Commit 3 — Coastal Zone
+// gating closeout). Reads the CURRENT Submission-level fact only, via the
+// SAME getCoastalZoneStatus() the LOCAL rule-pack gate consults (lib/rules/
+// select-pack.ts) — never a per-Review snapshot, and never implies a
+// historical Review actually applied a Coastal Zone-gated pack (no
+// production LOCAL pack exists yet). No edit/confirm control: this is a
+// server-resolved fact, never a user-assertable value. Source attribution
+// is a short static label deliberately kept in sync by hand with
+// COASTAL_ZONE_SOURCE.authority (lib/geo/coastal-zone-source.ts) — no raw
+// endpoint URL, coordinates, or ArcGIS field names are ever shown here.
+function CoastalZoneDetail({
+  facts,
+}: {
+  facts: { factKey: string; factValue: string; source: string }[];
+}) {
+  const status = getCoastalZoneStatus(facts);
+
+  return (
+    <>
+      <DetailRow label="Coastal Zone">{COASTAL_ZONE_STATUS_LABELS[status]}</DetailRow>
+      <div className="py-3 border-b border-zinc-100 last:border-0">
+        <p className="text-xs text-zinc-400">
+          Coastal Zone status is a screening result used for rule applicability; boundary-edge cases may
+          require authority review.
+        </p>
+        {status !== "UNKNOWN" && (
+          <p className="mt-1 text-xs text-zinc-400">Source: California Coastal Commission boundary data</p>
+        )}
       </div>
     </>
   );
@@ -1005,6 +1058,7 @@ export default async function SubmissionDetailPage({
             submissionId={submission.id}
             confirmError={confirm_error === "1"}
           />
+          <CoastalZoneDetail facts={submission.applicabilityFacts} />
         </Section>
 
         {/* Expected Documents */}
