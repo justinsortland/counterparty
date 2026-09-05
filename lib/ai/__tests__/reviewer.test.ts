@@ -1650,6 +1650,14 @@ describe("buildEvidenceCatalog — JURISDICTION_RULE status gate (Commit 2, thro
 
     vi.doMock("../../rules/select-pack", () => ({
       selectRulePack: () => FIXTURE_RULE_PACK,
+      // buildJurisdictionRuleItems()'s fallback now calls selectRulePacks()
+      // (Commit 3), not selectRulePack() — mocked here as a minimal STATE-
+      // only stub returning FIXTURE_RULE_PACK at position 0, matching what
+      // the real function would return for a matching STATE pack. The real,
+      // unmocked composeReviewedRules() (lib/rules/reviewed-rules.ts) still
+      // does the actual PROVISIONAL-filtering this test asserts on — this
+      // mock only stands in for pack SELECTION, not rule-status gating.
+      selectRulePacks: () => [{ pack: FIXTURE_RULE_PACK, layer: "STATE", position: 0, jurisdictionId: null }],
       RULE_PACKS: [FIXTURE_RULE_PACK],
     }));
     vi.resetModules();
@@ -1712,6 +1720,190 @@ describe("buildEvidenceCatalog — input.jurisdictionRules pass-through (Commit 
     const catalog = buildEvidenceCatalog(ruleCatalogInput());
     const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
     expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildJurisdictionRuleItems() fallback — closes the known eval gap by now
+// calling the SAME multi-pack selector/composer (selectRulePacks()/
+// composeReviewedRules()) the runtime worker path uses, instead of the old
+// single-pack selectRulePack()/getReviewedRules() pair (Commit 3, reader/
+// eval provenance milestone). This is the exact code path the eval harness
+// exercises (lib/eval/runner.ts's runCase() calls runReview() without a
+// precomputed jurisdictionRules list).
+// ---------------------------------------------------------------------------
+
+describe("buildJurisdictionRuleItems fallback — multi-pack selector/composer wiring (Commit 3)", () => {
+  it("STATE-only: matches composeReviewedRules(selectRulePacks(context)) exactly for the real California + building-adu case (closes the eval gap, no regression)", async () => {
+    const { selectRulePacks } = await import("../../rules/select-pack");
+    const { composeReviewedRules } = await import("../../rules/reviewed-rules");
+
+    const expected = composeReviewedRules(
+      selectRulePacks({
+        jurisdiction: "Springfield, CA",
+        reviewProfileId: "building-adu",
+        resolvedJurisdictionId: null,
+        resolutionStatus: "UNRESOLVED",
+      })
+    );
+
+    const catalog = buildEvidenceCatalog(ruleCatalogInput());
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual(expected.map((r) => r.id));
+    expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+  });
+
+  it("no pack: zero JURISDICTION_RULE items for a non-California jurisdiction, even with USER_CONFIRMED + a resolved id (no LOCAL pack registered in production)", () => {
+    const catalog = buildEvidenceCatalog(
+      ruleCatalogInput({
+        jurisdiction: "Example County",
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+      })
+    );
+    expect(catalog.filter((i) => i.type === "JURISDICTION_RULE")).toEqual([]);
+  });
+
+  it("USER_CONFIRMED + a resolved id against the REAL production registry stays STATE-only — no production LOCAL pack exists", () => {
+    const catalog = buildEvidenceCatalog(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+      })
+    );
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+  });
+
+  it("propagates RulePackCompositionError (rather than silently dropping a rule) when two applied packs share a rule id", async () => {
+    const { CALIFORNIA_BUILDING_ADU_PACK } = await import("../../rules/california-building-adu");
+    const { FIXTURE_LOCAL_RULE_PACK } = await import("../../rules/__tests__/fixtures");
+
+    const collidingLocalPack = {
+      ...FIXTURE_LOCAL_RULE_PACK,
+      id: "colliding-local-pack",
+      rules: [CALIFORNIA_BUILDING_ADU_PACK.rules[0]],
+    };
+
+    vi.doMock("../../rules/select-pack", async () => {
+      const actual =
+        await vi.importActual<typeof import("../../rules/select-pack")>("../../rules/select-pack");
+      return {
+        ...actual,
+        selectRulePacks: () => [
+          { pack: CALIFORNIA_BUILDING_ADU_PACK, layer: "STATE" as const, position: 0, jurisdictionId: null },
+          {
+            pack: collidingLocalPack,
+            layer: "LOCAL" as const,
+            position: 1,
+            jurisdictionId: "us-ca-los-angeles-county" as const,
+          },
+        ],
+      };
+    });
+    vi.resetModules();
+
+    // Imported AFTER vi.resetModules() so this is the SAME module instance
+    // (and therefore the same class identity) buildEvidenceCatalog below
+    // actually throws — vi.resetModules() re-instantiates every module,
+    // including lib/rules/reviewed-rules.ts, so an import from before the
+    // reset would be a different (non-matching) class identity.
+    const { RulePackCompositionError } = await import("../../rules/reviewed-rules");
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithCollision } = await import("../reviewer");
+
+    expect(() => buildEvidenceCatalogWithCollision(ruleCatalogInput())).toThrow(RulePackCompositionError);
+
+    vi.doUnmock("../../rules/select-pack");
+    vi.resetModules();
+  });
+});
+
+describe("buildJurisdictionRuleItems fallback — STATE+LOCAL composition via the REAL selectRulePacks() with an injected test-only registry (Commit 3)", () => {
+  afterEach(() => {
+    vi.doUnmock("../../rules/select-pack");
+    vi.resetModules();
+  });
+
+  // Wraps the REAL selectRulePacks() (via vi.importActual — no reimplemented
+  // gating logic) so its optional `localRegistry` parameter, which
+  // production callers never pass, can be exercised end-to-end through
+  // reviewer.ts's fallback for this test only. FIXTURE_LOCAL_RULE_PACK is
+  // never added to the real RULE_PACKS constant — this registry only exists
+  // inside this mocked module instance.
+  async function mockSelectPackWithFixtureLocalRegistry(localPack: unknown) {
+    vi.doMock("../../rules/select-pack", async () => {
+      const actual =
+        await vi.importActual<typeof import("../../rules/select-pack")>("../../rules/select-pack");
+      return {
+        ...actual,
+        selectRulePacks: (context: unknown) =>
+          // @ts-expect-error - test-only loosened typing across the mock boundary
+          actual.selectRulePacks(context, [...actual.RULE_PACKS, localPack]),
+      };
+    });
+    vi.resetModules();
+    return import("../reviewer");
+  }
+
+  it("includes both packs' rules, state before local, with source metadata preserved, when USER_CONFIRMED + a matching canonical id", async () => {
+    const { FIXTURE_LOCAL_RULE_PACK, FIXTURE_LOCAL_RULE } = await import("../../rules/__tests__/fixtures");
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithFixtureLocal } =
+      await mockSelectPackWithFixtureLocalRegistry(FIXTURE_LOCAL_RULE_PACK);
+
+    const catalog = buildEvidenceCatalogWithFixtureLocal(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+      })
+    );
+    const ruleItems = catalog.filter((i) => i.type === "JURISDICTION_RULE");
+    expect(ruleItems.map((i) => i.id)).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID, FIXTURE_LOCAL_RULE.id]);
+    const localItem = ruleItems.find((i) => i.id === FIXTURE_LOCAL_RULE.id);
+    expect(localItem?.sourceUrl).toBe(FIXTURE_LOCAL_RULE.sourceUrl);
+    expect(localItem?.sourceName).toBe(FIXTURE_LOCAL_RULE.sourceName);
+  });
+
+  it("omits the local pack when RESOLVED but not USER_CONFIRMED", async () => {
+    const { FIXTURE_LOCAL_RULE_PACK, FIXTURE_LOCAL_RULE } = await import("../../rules/__tests__/fixtures");
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithFixtureLocal } =
+      await mockSelectPackWithFixtureLocalRegistry(FIXTURE_LOCAL_RULE_PACK);
+
+    const catalog = buildEvidenceCatalogWithFixtureLocal(
+      ruleCatalogInput({ resolvedJurisdictionId: "us-ca-los-angeles-county", resolutionStatus: "RESOLVED" })
+    );
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+    expect(ruleIds).not.toContain(FIXTURE_LOCAL_RULE.id);
+  });
+
+  it("omits the local pack when USER_CONFIRMED but the resolved id doesn't match the pack's canonical id", async () => {
+    const { FIXTURE_LOCAL_RULE_PACK, FIXTURE_LOCAL_RULE } = await import("../../rules/__tests__/fixtures");
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithFixtureLocal } =
+      await mockSelectPackWithFixtureLocalRegistry(FIXTURE_LOCAL_RULE_PACK);
+
+    const catalog = buildEvidenceCatalogWithFixtureLocal(
+      ruleCatalogInput({ resolvedJurisdictionId: "us-ca", resolutionStatus: "USER_CONFIRMED" })
+    );
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).not.toContain(FIXTURE_LOCAL_RULE.id);
+  });
+
+  it("omits a PROVISIONAL local pack even when USER_CONFIRMED + a matching canonical id", async () => {
+    const { FIXTURE_PROVISIONAL_LOCAL_RULE_PACK, FIXTURE_LOCAL_RULE } = await import(
+      "../../rules/__tests__/fixtures"
+    );
+    const { buildEvidenceCatalog: buildEvidenceCatalogWithFixtureLocal } = await mockSelectPackWithFixtureLocalRegistry(
+      FIXTURE_PROVISIONAL_LOCAL_RULE_PACK
+    );
+
+    const catalog = buildEvidenceCatalogWithFixtureLocal(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+      })
+    );
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).not.toContain(FIXTURE_LOCAL_RULE.id);
   });
 });
 

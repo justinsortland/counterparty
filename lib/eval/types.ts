@@ -1,4 +1,4 @@
-import type { IssueSeverity, PermitType, ProjectType, ReviewVerdict } from "@prisma/client";
+import type { IssueSeverity, PermitType, ProjectType, ResolutionStatus, ReviewVerdict } from "@prisma/client";
 import type { ArtifactMeta, ReviewResult } from "../ai/reviewer";
 import type {
   EvidenceConsistencyResult,
@@ -137,6 +137,22 @@ export type BenchmarkCase = {
   scopeOfWork: string;
   reviewContext: string | null;
   artifacts: ArtifactMeta[];
+  /**
+   * Trusted-resolver fields (lib/geo/) for deterministic LOCAL rule-pack
+   * eligibility testing only (multi-pack composition, Commit 3) — see
+   * lib/ai/reviewer.ts's ReviewInput.resolvedJurisdictionId/resolutionStatus
+   * and lib/rules/select-pack.ts's selectRulePacks(). Optional; absent
+   * defaults to null/"UNRESOLVED" (no LOCAL pack eligible) inside
+   * runner.ts's runCase() — the same default selectRulePacks() itself
+   * treats as non-eligible. Never populated from raw address/jurisdiction
+   * text — same trust boundary runtime enforces. Since the real RULE_PACKS
+   * registry contains zero LOCAL packs, setting these fields on a case
+   * cannot itself cause a LOCAL pack to apply in a real eval run; they
+   * exist so the plumbing (case -> ReviewInput -> selectRulePacks()) is
+   * exercised end-to-end and remains provably inert without one.
+   */
+  resolvedJurisdictionId?: string | null;
+  resolutionStatus?: ResolutionStatus;
   expected: {
     verdict: ReviewVerdict;
     verdictLabelStatus: LabelStatus;

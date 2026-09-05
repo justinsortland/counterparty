@@ -37,6 +37,7 @@ export function validateRulePack(pack: RulePack, options: ValidateRulePackOption
 
   if (pack.id.trim().length === 0) errors.push("pack.id must be non-empty");
   if (pack.version.trim().length === 0) errors.push("pack.version must be non-empty");
+  if (pack.displayName.trim().length === 0) errors.push("pack.displayName must be non-empty");
   if (!KNOWN_JURISDICTIONS.includes(pack.jurisdiction)) {
     errors.push(`pack.jurisdiction "${pack.jurisdiction}" is not a known jurisdiction`);
   }

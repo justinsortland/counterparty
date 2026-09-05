@@ -68,6 +68,17 @@ export type RulePack = {
   version: string;
   jurisdiction: JurisdictionCode;
   reviewProfileId: string;
+  // Server-controlled friendly label for user-facing "Rule packs" provenance
+  // display (lib/reviews/format-review-provenance.ts) — e.g. "California
+  // Building ADU". Never the raw machine `id`. Distinct from every
+  // JurisdictionRule's own `title` (a per-rule label); this is the pack's
+  // own identity, shown once per applied pack, not per rule. Required so a
+  // pack still in the CURRENT registry always has a real display name to
+  // show — a pack no longer in the registry (a historical Review's
+  // provenance pointing at a retired id/version) is never looked up for
+  // this field at all; the display helper falls back to a plain
+  // "Rule pack <id> <version>" string in that case instead of inventing one.
+  displayName: string;
   // Commit 2 (multi-pack composition) additions below.
   layer: RulePackLayer;
   // Canonical AHJ identity this pack is scoped to — required for a LOCAL

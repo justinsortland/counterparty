@@ -22,7 +22,7 @@ import { computeDelta } from "@/lib/ai/review-delta";
 import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
-import { formatReviewProfileLabel } from "@/lib/reviews/format-review-provenance";
+import { formatReviewProfileLabel, formatRulePacksLabel } from "@/lib/reviews/format-review-provenance";
 import {
   formatJurisdictionDisplay,
   formatResolutionSourceLabel,
@@ -85,6 +85,17 @@ async function getSubmission(id: string, workspaceId: string) {
           reviewProfileId: true,
           reviewProfileVersion: true,
           createdAt: true,
+          // Authoritative multi-pack provenance (multi-pack provenance
+          // milestone) — ordered explicitly by `position` at the query
+          // level, never relying on relation insertion order. See
+          // lib/reviews/format-review-provenance.ts's formatRulePacksLabel()
+          // for how this drives the "Rule packs" metadata line below; the
+          // legacy singular rulePackId/rulePackVersion mirror is
+          // deliberately NOT read here.
+          rulePacks: {
+            orderBy: { position: "asc" },
+            select: { rulePackId: true, rulePackVersion: true, position: true },
+          },
           issues: {
             orderBy: { severity: "asc" },
             select: {
@@ -535,6 +546,10 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
   const parsedArtifacts = review.snapshotArtifacts
     .map(parseSnapshotArtifact)
     .filter((a): a is NonNullable<typeof a> => a !== null);
+  // Based entirely on THIS review's own persisted rulePacks provenance —
+  // never the current Submission's jurisdiction/resolution state. See
+  // formatRulePacksLabel()'s doc comment.
+  const rulePacksLabel = formatRulePacksLabel(review.rulePacks);
 
   return (
     <>
@@ -625,6 +640,7 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
         <span>
           Profile: {formatReviewProfileLabel(review.reviewProfileId, review.reviewProfileVersion)}
         </span>
+        {rulePacksLabel && <span>Rule packs: {rulePacksLabel}</span>}
         <span>Generated: {formatDate(review.createdAt)}</span>
       </div>
       {hasJurisdictionRuleEvidence(review.issues) && (

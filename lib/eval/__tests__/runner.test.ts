@@ -69,6 +69,34 @@ describe("runBenchmark — CaseResult profile provenance", () => {
   });
 });
 
+describe("runBenchmark — multi-pack provenance plumbing (Commit 3): resolvedJurisdictionId/resolutionStatus pass-through", () => {
+  it("passes a case's resolvedJurisdictionId/resolutionStatus straight through onto the ReviewInput given to runReview()", async () => {
+    mockRunReview.mockResolvedValue(reviewResult());
+
+    await runBenchmark(
+      [makeCase({ resolvedJurisdictionId: "us-ca-los-angeles-county", resolutionStatus: "USER_CONFIRMED" })],
+      { repeats: 1 }
+    );
+
+    expect(mockRunReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+      })
+    );
+  });
+
+  it("defaults to null/UNRESOLVED when a case omits resolvedJurisdictionId/resolutionStatus (no LOCAL-pack eligibility fabricated from raw case data)", async () => {
+    mockRunReview.mockResolvedValue(reviewResult());
+
+    await runBenchmark([makeCase()], { repeats: 1 });
+
+    expect(mockRunReview).toHaveBeenCalledWith(
+      expect.objectContaining({ resolvedJurisdictionId: null, resolutionStatus: "UNRESOLVED" })
+    );
+  });
+});
+
 describe("runBenchmark — case selection", () => {
   it("runs only the matching case when options.caseId is provided", async () => {
     mockRunReview.mockResolvedValue(reviewResult());

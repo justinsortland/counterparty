@@ -13,6 +13,7 @@ import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
 import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
 import { formatJurisdictionDisplay } from "@/lib/submissions/jurisdiction-display";
+import { formatRulePacksLabel } from "@/lib/reviews/format-review-provenance";
 import { PrintButton } from "./_components/print-button";
 
 // ---------------------------------------------------------------------------
@@ -227,6 +228,15 @@ const getReportData = cache(async (id: string) => {
           missingDocs: true,
           snapshotArtifacts: true,
           createdAt: true,
+          // Authoritative multi-pack provenance (multi-pack provenance
+          // milestone) — ordered explicitly by `position`, never relying on
+          // relation insertion order. See lib/reviews/format-review-
+          // provenance.ts's formatRulePacksLabel(); the legacy singular
+          // rulePackId/rulePackVersion mirror is deliberately NOT read here.
+          rulePacks: {
+            orderBy: { position: "asc" },
+            select: { rulePackId: true, rulePackVersion: true, position: true },
+          },
           issues: {
             orderBy: { severity: "asc" },
             select: {
@@ -314,6 +324,13 @@ export default async function ReportPage({
       : jurisdictionDisplay.status === "LOCAL_SUGGESTED"
         ? `Suggested permitting authority: ${jurisdictionDisplay.displayName}`
         : null;
+
+  // Based entirely on THIS review's own persisted rulePacks provenance —
+  // never the current Submission's jurisdiction/resolution state (see
+  // formatRulePacksLabel()'s doc comment). Neutral wording ("Rule packs"),
+  // never "Authoritative codes"/"Verified jurisdiction coverage", and never
+  // implies state+local composition unless both child rows actually exist.
+  const rulePacksLabel = formatRulePacksLabel(latestReview.rulePacks);
 
   const criticalIssues = latestReview.issues.filter((i) => i.severity === "CRITICAL");
   const majorIssues   = latestReview.issues.filter((i) => i.severity === "MAJOR");
@@ -470,6 +487,9 @@ export default async function ReportPage({
         </section>
 
         {/* Footer */}
+        {rulePacksLabel && (
+          <p className="mb-1 text-xs text-zinc-400">Rule packs: {rulePacksLabel}</p>
+        )}
         {hasJurisdictionRuleEvidence(latestReview.issues) && (
           <p className="mb-2 text-xs text-zinc-400">
             Sources are provided for review context; the applicable authority having jurisdiction remains authoritative.

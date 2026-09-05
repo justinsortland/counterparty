@@ -27,6 +27,7 @@ export const CALIFORNIA_BUILDING_ADU_PACK: RulePack = {
   version: RULE_PACK_VERSION,
   jurisdiction: "CALIFORNIA",
   reviewProfileId: "building-adu",
+  displayName: "California Building ADU",
   // STATE layer, no jurisdictionId — selected via the free-text
   // isCaliforniaJurisdiction() path (select-pack.ts), which never
   // truthfully knows a canonical jurisdiction identity. Both rules below

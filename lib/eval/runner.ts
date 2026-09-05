@@ -107,6 +107,14 @@ export async function runCase(
         reviewContext: benchCase.reviewContext,
         artifacts: benchCase.artifacts,
         profile,
+        // Multi-pack composition (Commit 3) — threaded straight through to
+        // ReviewInput's own same-named optional fields, consulted only by
+        // buildJurisdictionRuleItems()'s fallback (selectRulePacks()) since
+        // no jurisdictionRules is precomputed here. Defaults applied here
+        // (not inside runReview()) so this call's shape is self-documenting
+        // and matches ReviewInput's own documented default.
+        resolvedJurisdictionId: benchCase.resolvedJurisdictionId ?? null,
+        resolutionStatus: benchCase.resolutionStatus ?? "UNRESOLVED",
       });
       repeatOutcomes.push({
         repeatIndex: i,

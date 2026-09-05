@@ -98,6 +98,19 @@ describe("validateRulePack — failure detection", () => {
   });
 });
 
+describe("validateRulePack — pack.displayName (multi-pack provenance milestone)", () => {
+  it("flags an empty pack.displayName", () => {
+    const broken: RulePack = { ...FIXTURE_RULE_PACK, displayName: "" };
+    const errors = validateRulePack(broken, { knownReviewProfileIds: ["test-fixture"] });
+    expect(errors.some((e) => e.includes("pack.displayName must be non-empty"))).toBe(true);
+  });
+
+  it("is valid with a non-empty pack.displayName", () => {
+    expect(validateRulePack(CALIFORNIA_BUILDING_ADU_PACK)).toEqual([]);
+    expect(CALIFORNIA_BUILDING_ADU_PACK.displayName).toBe("California Building ADU");
+  });
+});
+
 describe("validateRulePack — pack-level layer/jurisdictionId/reviewStatus (Commit 2)", () => {
   const knownOptions = { knownReviewProfileIds: ["test-fixture", "building-adu"] };
 

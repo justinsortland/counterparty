@@ -7,9 +7,15 @@ import { computeCoverage, canonicalizeMissingDocs } from "./document-coverage";
 // dependency, so importing it here does not compromise reviewer.ts's
 // DB-free loadability (see the ExtractedPage type-only-import comment
 // below). buildJurisdictionRuleItems() below is the ONLY place these are
-// used — reused as-is, never reimplemented.
-import { selectRulePack } from "../rules/select-pack";
-import { getReviewedRules } from "../rules/reviewed-rules";
+// used — reused as-is, never reimplemented. Commit 3 (reader/eval
+// provenance): defaultJurisdictionRules()'s fallback now goes through the
+// SAME multi-pack selector/composer the runtime worker path uses
+// (selectRulePacks()/composeReviewedRules()) instead of the old
+// single-pack selectRulePack()/getReviewedRules() pair — closing the gap
+// where the eval harness (the only real caller of this fallback) never
+// exercised multi-pack composition.
+import { selectRulePacks } from "../rules/select-pack";
+import { composeReviewedRules } from "../rules/reviewed-rules";
 import type { JurisdictionRule } from "../rules/types";
 // Type-only import — erased at compile time, no runtime dependency on
 // pdfjs-dist or any extraction logic. reviewer.ts only ever CONSUMES
@@ -17,6 +23,10 @@ import type { JurisdictionRule } from "../rules/types";
 // through via ArtifactMeta.extractedPages below); it never extracts,
 // downloads, or queries Supabase Storage itself.
 import type { ExtractedPage } from "../documents/extract-pdf";
+// Type-only import — erased at compile time, same convention as
+// lib/rules/select-pack.ts's own SelectRulePacksContext.resolutionStatus
+// field. Used only by ReviewInput.resolutionStatus below (Commit 3).
+import type { ResolutionStatus } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
 // Provenance constants — bump PROMPT_VERSION whenever the prompt changes
@@ -138,6 +148,21 @@ export type ReviewInput = {
   // original single-pack selectRulePack()/getReviewedRules() path in that
   // case, preserving its exact prior behavior byte-for-byte.
   jurisdictionRules?: JurisdictionRule[];
+  // Commit 3 (reader/eval provenance): trusted-resolver fields consulted
+  // ONLY by defaultJurisdictionRules()'s FALLBACK path below (i.e. only
+  // when jurisdictionRules above is absent) to build the SelectRulePacksContext
+  // selectRulePacks()'s LOCAL branch needs. The real runtime path
+  // (process-review-job.ts) always supplies jurisdictionRules directly and
+  // never reaches this fallback, so these two fields play no role there —
+  // they exist for the eval harness (lib/eval/runner.ts's runCase()), which
+  // calls runReview() without a precomputed jurisdictionRules list. Absent/
+  // undefined defaults to { resolvedJurisdictionId: null, resolutionStatus:
+  // "UNRESOLVED" } inside defaultJurisdictionRules() — the same "nothing
+  // trusted resolved" shape selectRulePacks()'s LOCAL branch already treats
+  // as non-eligible. Never populated from raw address/jurisdiction text —
+  // same trust boundary selectRulePacks() already enforces at runtime.
+  resolvedJurisdictionId?: string | null;
+  resolutionStatus?: ResolutionStatus;
 };
 
 export type ParsedIssue = {
@@ -479,16 +504,21 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
 // grounding).
 //
 // Reuses the existing rule-pack selector/gate functions as-is — no
-// duplicated applicability/status logic here:
-//   jurisdiction + selected ReviewProfile.id -> selectRulePack() (lib/rules/
-//   select-pack.ts) -> applicable RulePack | null -> getReviewedRules()
-//   (lib/rules/reviewed-rules.ts) -> HUMAN_REVIEWED rules only, in the
-//   pack's own checked-in array order (deterministic; no sorting/retrieval).
-// selectRulePack() already returns null for an unsupported/ambiguous
-// jurisdiction (isCaliforniaJurisdiction() is conservative by design — not
-// broadened here) or an unsupported profile — this function then produces
-// zero JURISDICTION_RULE items, exactly like any other "nothing applies"
-// catalog family.
+// duplicated applicability/status logic here. Production runtime callers
+// (lib/jobs/process-review-job.ts) supply an already-composed
+// input.jurisdictionRules directly, computed once via lib/rules/
+// select-pack.ts's selectRulePacks() + lib/rules/reviewed-rules.ts's
+// composeReviewedRules(); this catalog builder just maps whatever ordered
+// rule list it's given onto JURISDICTION_RULE items. Every caller that omits
+// jurisdictionRules (the eval harness) falls back to defaultJurisdictionRules()
+// below, which calls that SAME selectRulePacks()/composeReviewedRules() pair
+// itself (Commit 3) — so both paths ultimately share one selection/
+// composition implementation. selectRulePacks() already returns an empty
+// applied-pack set for an unsupported/ambiguous jurisdiction
+// (isCaliforniaJurisdiction() is conservative by design — not broadened
+// here) or an unsupported profile — this function then produces zero
+// JURISDICTION_RULE items, exactly like any other "nothing applies" catalog
+// family.
 //
 // Label carries the rule's title/section (model- and later UI-facing
 // identity text); value carries the curated, already-source-reviewed
@@ -503,13 +533,28 @@ function buildDocumentExcerptItems(input: ReviewInput): EvidenceItem[] {
 // receives only the rule's stable id/title/section/statement text below,
 // never sourceUrl itself.
 //
-// Commit 2 (multi-pack composition): this description now describes the
+// Commit 2 (multi-pack composition): this description describes the
 // FALLBACK path only, used when the caller hasn't supplied an
-// already-composed input.jurisdictionRules — see defaultJurisdictionRules()
-// and ReviewInput's own doc comment.
+// already-composed input.jurisdictionRules — see ReviewInput's own doc
+// comment. Commit 3 (reader/eval provenance): this fallback now calls the
+// SAME multi-pack selector/composer selectRulePacks()/composeReviewedRules()
+// the runtime worker path (lib/jobs/process-review-job.ts) uses, instead of
+// the old single-pack selectRulePack()/getReviewedRules() pair — the eval
+// harness (the only real caller reaching this fallback) now exercises
+// deterministic ordered position, the LOCAL USER_CONFIRMED gate, and global
+// rule-id-uniqueness identically to production, with zero duplicated
+// selection logic here. `localRegistry` is intentionally omitted (defaults
+// to the real production RULE_PACKS inside selectRulePacks()) — this
+// fallback must never make a test-only fixture pack reachable from a real
+// ReviewInput.
 function defaultJurisdictionRules(input: ReviewInput): JurisdictionRule[] {
-  const pack = selectRulePack(input.jurisdiction, input.profile.id);
-  return pack ? getReviewedRules(pack) : [];
+  const applied = selectRulePacks({
+    jurisdiction: input.jurisdiction,
+    reviewProfileId: input.profile.id,
+    resolvedJurisdictionId: input.resolvedJurisdictionId ?? null,
+    resolutionStatus: input.resolutionStatus ?? "UNRESOLVED",
+  });
+  return composeReviewedRules(applied);
 }
 
 function buildJurisdictionRuleItems(input: ReviewInput): EvidenceItem[] {
