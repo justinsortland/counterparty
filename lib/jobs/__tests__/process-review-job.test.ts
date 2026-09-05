@@ -220,7 +220,7 @@ describe("processReviewJob — multi-pack rule-pack provenance (Commit 2)", () =
     );
   });
 
-  it("passes an empty appliedRulePacks array when resolutionStatus is USER_CONFIRMED but no LOCAL pack is registered in production", async () => {
+  it("passes an empty appliedRulePacks array when resolutionStatus is USER_CONFIRMED but the coastal-zone fact is absent (real Los Angeles County LOCAL pack still fails closed to UNKNOWN)", async () => {
     mockFindUnique.mockResolvedValue({
       ...SUBMISSION_ROW,
       jurisdiction: "Example County",
@@ -238,7 +238,7 @@ describe("processReviewJob — multi-pack rule-pack provenance (Commit 2)", () =
     );
   });
 
-  it("reads a persisted coastal-zone INSIDE fact without error and still yields an empty appliedRulePacks array (no LOCAL pack registered in production) — Coastal Zone gating commit", async () => {
+  it("reads a persisted coastal-zone INSIDE fact without error and still yields an empty appliedRulePacks array (real Los Angeles County LOCAL pack requires OUTSIDE — Marina del Rey is excluded by this gate)", async () => {
     mockFindUnique.mockResolvedValue({
       ...SUBMISSION_ROW,
       jurisdiction: "Example County",
@@ -254,6 +254,51 @@ describe("processReviewJob — multi-pack rule-pack provenance (Commit 2)", () =
     expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
       expect.objectContaining({ appliedRulePacks: [] }),
       job
+    );
+    expect(mockFailReviewJob).not.toHaveBeenCalled();
+  });
+
+  it("passes both the real STATE pack (position 0) and the real Los Angeles County LOCAL pack (position 1) when USER_CONFIRMED + coastal-zone OUTSIDE + building-adu — East Los Angeles is the real non-Coastal proof path", async () => {
+    mockFindUnique.mockResolvedValue({
+      ...SUBMISSION_ROW,
+      // California jurisdiction string so the (unrelated, free-text-keyed)
+      // STATE branch also applies here — proving STATE+LOCAL composition
+      // together, not merely the LOCAL branch in isolation.
+      jurisdiction: "Testville, CA",
+      resolvedJurisdictionId: "us-ca-los-angeles-county",
+      resolutionStatus: "USER_CONFIRMED",
+      applicabilityFacts: [{ factKey: "coastal-zone", factValue: "OUTSIDE", source: "government-gis" }],
+    });
+    mockSelectProfile.mockReturnValue({ id: "building-adu" });
+    const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+    await processReviewJob(job as never);
+
+    expect(mockPersistReviewResultAndCompleteJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appliedRulePacks: [
+          {
+            pack: expect.objectContaining({ id: "california-building-adu", version: "v1" }),
+            layer: "STATE",
+            position: 0,
+            jurisdictionId: null,
+          },
+          {
+            pack: expect.objectContaining({ id: "los-angeles-county-building-adu", version: "v1" }),
+            layer: "LOCAL",
+            position: 1,
+            jurisdictionId: "us-ca-los-angeles-county",
+          },
+        ],
+      }),
+      job
+    );
+    expect(mockBuildReviewInput).toHaveBeenCalledWith(
+      expect.anything(),
+      { id: "building-adu" },
+      expect.arrayContaining([
+        expect.objectContaining({ id: "rule:california:building-adu:los-angeles-county-rental-duration" }),
+      ])
     );
     expect(mockFailReviewJob).not.toHaveBeenCalled();
   });

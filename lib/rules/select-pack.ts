@@ -1,4 +1,5 @@
 import { CALIFORNIA_BUILDING_ADU_PACK } from "./california-building-adu";
+import { LOS_ANGELES_COUNTY_BUILDING_ADU_PACK } from "./los-angeles-county-building-adu";
 import { isCaliforniaJurisdiction } from "./jurisdiction";
 import { isJurisdictionId } from "./types";
 import type { ApplicabilityFactRequirement, AppliedRulePack, JurisdictionId, RulePack } from "./types";
@@ -10,7 +11,15 @@ import type { ApplicabilityFactRequirement, AppliedRulePack, JurisdictionId, Rul
 // it as a separate local union.
 import type { ResolutionStatus } from "@prisma/client";
 
-export const RULE_PACKS: readonly RulePack[] = [CALIFORNIA_BUILDING_ADU_PACK];
+// The first production LOCAL pack (los-angeles-county-building-adu) joins
+// the registry alongside the existing California STATE pack — selectLocalPack()
+// below only ever returns it for a USER_CONFIRMED us-ca-los-angeles-county
+// resolution with a satisfied coastal-zone: OUTSIDE applicabilityFacts
+// requirement (see that pack's own file for the full applicability story).
+export const RULE_PACKS: readonly RulePack[] = [
+  CALIFORNIA_BUILDING_ADU_PACK,
+  LOS_ANGELES_COUNTY_BUILDING_ADU_PACK,
+];
 
 // Deterministic (jurisdiction, reviewProfileId) -> pack lookup. Unsupported
 // jurisdiction or profile resolves to null — never a guessed match.

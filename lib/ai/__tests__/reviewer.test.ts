@@ -1753,18 +1753,24 @@ describe("buildJurisdictionRuleItems fallback — multi-pack selector/composer w
     expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
   });
 
-  it("no pack: zero JURISDICTION_RULE items for a non-California jurisdiction, even with USER_CONFIRMED + a resolved id (no LOCAL pack registered in production)", () => {
+  it("no pack: zero JURISDICTION_RULE items for a non-California jurisdiction, even with USER_CONFIRMED + a resolved local id + coastal-zone OUTSIDE (STATE branch keys off `jurisdiction`, not the local resolver)", () => {
     const catalog = buildEvidenceCatalog(
       ruleCatalogInput({
         jurisdiction: "Example County",
         resolvedJurisdictionId: "us-ca-los-angeles-county",
         resolutionStatus: "USER_CONFIRMED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
       })
     );
-    expect(catalog.filter((i) => i.type === "JURISDICTION_RULE")).toEqual([]);
+    // The real Los Angeles County LOCAL pack IS eligible here (USER_CONFIRMED
+    // + matching id + OUTSIDE + building-adu profile) — this case proves the
+    // STATE and LOCAL branches are independently gated: a non-California
+    // `jurisdiction` string excludes only the STATE pack.
+    const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
+    expect(ruleIds).toEqual(["rule:california:building-adu:los-angeles-county-rental-duration"]);
   });
 
-  it("USER_CONFIRMED + a resolved id against the REAL production registry stays STATE-only — no production LOCAL pack exists", () => {
+  it("USER_CONFIRMED + a resolved id against the REAL production registry stays STATE-only when the coastal-zone fact is absent (fails closed to UNKNOWN)", () => {
     const catalog = buildEvidenceCatalog(
       ruleCatalogInput({
         resolvedJurisdictionId: "us-ca-los-angeles-county",
@@ -1773,6 +1779,25 @@ describe("buildJurisdictionRuleItems fallback — multi-pack selector/composer w
     );
     const ruleIds = catalog.filter((i) => i.type === "JURISDICTION_RULE").map((i) => i.id);
     expect(ruleIds).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID]);
+  });
+
+  it("USER_CONFIRMED + a resolved id + coastal-zone OUTSIDE selects the REAL production STATE + LOCAL packs together, with server-controlled source metadata preserved", () => {
+    const catalog = buildEvidenceCatalog(
+      ruleCatalogInput({
+        resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "USER_CONFIRMED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
+      })
+    );
+    const ruleItems = catalog.filter((i) => i.type === "JURISDICTION_RULE");
+    const localRuleId = "rule:california:building-adu:los-angeles-county-rental-duration";
+    expect(ruleItems.map((i) => i.id)).toEqual([SETBACK_RULE_ID, HEIGHT_RULE_ID, localRuleId]);
+
+    const localItem = ruleItems.find((i) => i.id === localRuleId);
+    expect(localItem?.sourceName).toBe("Los Angeles County Code");
+    expect(localItem?.sourceUrl).toBe(
+      "https://library.municode.com/ca/los_angeles_county/codes/code_of_ordinances?nodeId=TIT22PLZO_DIV7STSPUS_CH22.140STSPUS_22.140.134CA"
+    );
   });
 
   it("propagates RulePackCompositionError (rather than silently dropping a rule) when two applied packs share a rule id", async () => {
@@ -1834,11 +1859,21 @@ describe("buildJurisdictionRuleItems fallback — STATE+LOCAL composition via th
     vi.doMock("../../rules/select-pack", async () => {
       const actual =
         await vi.importActual<typeof import("../../rules/select-pack")>("../../rules/select-pack");
+      // Base registry excludes the real production LOCAL pack (Los Angeles
+      // County) — it shares the SAME jurisdictionId ("us-ca-los-angeles-
+      // county") and reviewProfileId ("building-adu") as every synthetic
+      // FIXTURE_LOCAL_RULE_PACK* fixture used below, so leaving it in would
+      // make selectLocalPack()'s `.find()` match the real pack FIRST instead
+      // of the fixture under test, silently breaking these tests' intent
+      // (STATE real + ONE injected fixture LOCAL pack). Only the STATE pack
+      // is kept from the real registry; the fixture supplies the sole LOCAL
+      // candidate for each test below.
+      const stateOnlyRegistry = actual.RULE_PACKS.filter((pack) => pack.layer === "STATE");
       return {
         ...actual,
         selectRulePacks: (context: unknown) =>
           // @ts-expect-error - test-only loosened typing across the mock boundary
-          actual.selectRulePacks(context, [...actual.RULE_PACKS, localPack]),
+          actual.selectRulePacks(context, [...stateOnlyRegistry, localPack]),
       };
     });
     vi.resetModules();

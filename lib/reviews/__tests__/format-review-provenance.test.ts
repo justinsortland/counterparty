@@ -71,10 +71,22 @@ describe("formatRulePacksLabel", () => {
   });
 
   it("supports a future LOCAL-only Review shape (zero STATE + one LOCAL pack) — display never depends on a STATE entry or the legacy mirror", () => {
+    // A genuinely unregistered id — deliberately NOT "los-angeles-county-
+    // building-adu" (a real registered LOCAL pack as of this milestone; see
+    // the dedicated test below) — so this still proves the "not in the
+    // current registry" fallback path, not the real-pack lookup path.
     const label = formatRulePacksLabel([
-      { rulePackId: "los-angeles-county-building-adu", rulePackVersion: "v1", position: 0 },
+      { rulePackId: "future-city-building-adu", rulePackVersion: "v1", position: 0 },
     ]);
-    expect(label).toBe("Rule pack los-angeles-county-building-adu v1");
+    expect(label).toBe("Rule pack future-city-building-adu v1");
+  });
+
+  it("renders the real, now-registered Los Angeles County LOCAL pack's own displayName alongside the STATE pack (first production LOCAL pack)", () => {
+    const label = formatRulePacksLabel([
+      { rulePackId: "los-angeles-county-building-adu", rulePackVersion: "v1", position: 1 },
+      { rulePackId: "california-building-adu", rulePackVersion: "v1", position: 0 },
+    ]);
+    expect(label).toBe("California Building ADU v1 · Los Angeles County Building ADU v1");
   });
 
   it("supports more than two ordered entries generically — not hard-coded to exactly one STATE + one LOCAL slot", () => {

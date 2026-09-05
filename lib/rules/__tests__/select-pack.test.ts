@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { RULE_PACKS, selectRulePack, selectRulePacks } from "../select-pack";
 import type { SelectRulePacksContext } from "../select-pack";
 import { validateRulePackRegistry } from "../validate-pack";
+import { CALIFORNIA_BUILDING_ADU_PACK } from "../california-building-adu";
+import { LOS_ANGELES_COUNTY_BUILDING_ADU_PACK } from "../los-angeles-county-building-adu";
+import { composeReviewedRules } from "../reviewed-rules";
 import {
   FIXTURE_LOCAL_RULE_PACK,
   FIXTURE_LOCAL_RULE_PACK_REQUIRING_COASTAL_OUTSIDE,
@@ -39,8 +42,21 @@ describe("RULE_PACKS registry", () => {
     expect(validateRulePackRegistry(RULE_PACKS)).toEqual([]);
   });
 
-  it("contains no production LOCAL pack (LOCAL selection is proven with test-only fixtures only)", () => {
-    expect(RULE_PACKS.every((pack) => pack.layer === "STATE")).toBe(true);
+  it("contains exactly one production LOCAL pack — the approved Los Angeles County ADU pack", () => {
+    const localPacks = RULE_PACKS.filter((pack) => pack.layer === "LOCAL");
+    expect(localPacks).toHaveLength(1);
+    expect(localPacks[0]).toBe(LOS_ANGELES_COUNTY_BUILDING_ADU_PACK);
+    expect(localPacks[0].id).toBe("los-angeles-county-building-adu");
+    expect(localPacks[0].version).toBe("v1");
+    expect(localPacks[0].jurisdictionId).toBe("us-ca-los-angeles-county");
+    expect(localPacks[0].reviewStatus).toBe("HUMAN_REVIEWED");
+    expect(localPacks[0].applicabilityFacts).toEqual([{ key: "coastal-zone", equals: "OUTSIDE" }]);
+  });
+
+  it("contains exactly one production STATE pack — the existing California pack, unchanged", () => {
+    const statePacks = RULE_PACKS.filter((pack) => pack.layer === "STATE");
+    expect(statePacks).toHaveLength(1);
+    expect(statePacks[0]).toBe(CALIFORNIA_BUILDING_ADU_PACK);
   });
 });
 
@@ -96,12 +112,79 @@ describe("selectRulePacks — STATE branch equivalence with selectRulePack (no r
   });
 });
 
-describe("selectRulePacks — production LOCAL branch (no LOCAL pack registered)", () => {
-  it("never selects a LOCAL pack against the real production registry, even with USER_CONFIRMED + a matching canonical id", () => {
+describe("selectRulePacks — production LOCAL branch (real Los Angeles County pack, against the REAL production registry)", () => {
+  const CONFIRMED_LA_COUNTY = {
+    resolvedJurisdictionId: "us-ca-los-angeles-county" as const,
+    resolutionStatus: "USER_CONFIRMED" as const,
+  };
+
+  it("selects the real STATE pack at position 0 and the real Los Angeles County LOCAL pack at position 1 when USER_CONFIRMED + coastal-zone OUTSIDE + building-adu", () => {
+    const applied = selectRulePacks(
+      contextFor({ ...CONFIRMED_LA_COUNTY, applicabilityFacts: { "coastal-zone": "OUTSIDE" } })
+    );
+
+    expect(applied).toHaveLength(2);
+    expect(applied[0]).toMatchObject({ layer: "STATE", position: 0, jurisdictionId: null });
+    expect(applied[0].pack.id).toBe("california-building-adu");
+    expect(applied[1]).toMatchObject({
+      layer: "LOCAL",
+      position: 1,
+      jurisdictionId: "us-ca-los-angeles-county",
+    });
+    expect(applied[1].pack.id).toBe("los-angeles-county-building-adu");
+
+    const composedRuleIds = composeReviewedRules(applied).map((r) => r.id);
+    expect(composedRuleIds).toEqual([
+      "rule:california:building-adu:setback",
+      "rule:california:building-adu:height",
+      "rule:california:building-adu:los-angeles-county-rental-duration",
+    ]);
+  });
+
+  it("omits the LOCAL pack (STATE only) when coastal-zone is INSIDE (Marina del Rey is excluded by this gate)", () => {
+    const applied = selectRulePacks(
+      contextFor({ ...CONFIRMED_LA_COUNTY, applicabilityFacts: { "coastal-zone": "INSIDE" } })
+    );
+    expect(applied).toHaveLength(1);
+    expect(applied[0].layer).toBe("STATE");
+  });
+
+  it("omits the LOCAL pack (STATE only) when the coastal-zone fact is missing entirely (fails closed to UNKNOWN)", () => {
+    const applied = selectRulePacks(contextFor(CONFIRMED_LA_COUNTY));
+    expect(applied).toHaveLength(1);
+    expect(applied[0].layer).toBe("STATE");
+  });
+
+  it("omits the LOCAL pack (STATE only) when RESOLVED but not USER_CONFIRMED, even with coastal-zone OUTSIDE", () => {
     const applied = selectRulePacks(
       contextFor({
         resolvedJurisdictionId: "us-ca-los-angeles-county",
+        resolutionStatus: "RESOLVED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
+      })
+    );
+    expect(applied).toHaveLength(1);
+    expect(applied[0].layer).toBe("STATE");
+  });
+
+  it("omits the LOCAL pack (STATE only) for a non-matching resolved local jurisdiction id, even with coastal-zone OUTSIDE", () => {
+    const applied = selectRulePacks(
+      contextFor({
+        resolvedJurisdictionId: "us-ca",
         resolutionStatus: "USER_CONFIRMED",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
+      })
+    );
+    expect(applied).toHaveLength(1);
+    expect(applied[0].layer).toBe("STATE");
+  });
+
+  it("omits the LOCAL pack for a non-building-adu review profile, even with USER_CONFIRMED + coastal-zone OUTSIDE", () => {
+    const applied = selectRulePacks(
+      contextFor({
+        ...CONFIRMED_LA_COUNTY,
+        reviewProfileId: "electrical",
+        applicabilityFacts: { "coastal-zone": "OUTSIDE" },
       })
     );
     expect(applied.some((a) => a.layer === "LOCAL")).toBe(false);
