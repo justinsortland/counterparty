@@ -82,6 +82,30 @@ export const OTHER_STATE_GEOGRAPHY: ResolvedGeography = {
   countyFips: "999",
 };
 
+// Confirmed real geography facts for the East Los Angeles CDP (second
+// confirmed unincorporated LA County case — see lib/geo/mappings.ts for
+// full source citations). Same structural shape as Marina del Rey: no
+// incorporated-place FIPS.
+export const EAST_LOS_ANGELES_GEOGRAPHY: ResolvedGeography = {
+  stateName: "California",
+  countyName: "Los Angeles County",
+  stateFips: "06",
+  countyFips: "037",
+  censusDesignatedPlaceName: "East Los Angeles CDP",
+  censusDesignatedPlaceFips: "20802",
+  // incorporatedPlaceName/-Fips intentionally omitted — same confirmed
+  // ABSENT "Incorporated Places" structural fact as Marina del Rey.
+};
+
+// Same names as the real East Los Angeles mapping, but a deliberately wrong
+// (synthetic, non-real) censusDesignatedPlaceFips — proves the selector
+// cannot be rescued by correct display names when the load-bearing FIPS is
+// wrong.
+export const EAST_LOS_ANGELES_GEOGRAPHY_WRONG_CDP_FIPS: ResolvedGeography = {
+  ...EAST_LOS_ANGELES_GEOGRAPHY,
+  censusDesignatedPlaceFips: "99999",
+};
+
 // Test-only PROVISIONAL mapping fixture — clearly synthetic, not real LA
 // County content. Matches MARINA_DEL_REY_GEOGRAPHY's selector shape so
 // PROVISIONAL-vs-HUMAN_REVIEWED gating can be proven directly.

@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { validateAhjMapping, validateAhjMappingRegistry } from "../validate-mapping";
-import { MARINA_DEL_REY_LA_COUNTY_MAPPING } from "../mappings";
+import { AHJ_MAPPINGS, EAST_LOS_ANGELES_LA_COUNTY_MAPPING, MARINA_DEL_REY_LA_COUNTY_MAPPING } from "../mappings";
 import type { AhjMapping } from "../types";
 import { FIXTURE_PROVISIONAL_MAPPING } from "./fixtures";
 
 describe("validateAhjMapping — real pilot mapping", () => {
   it("is valid with zero errors", () => {
     expect(validateAhjMapping(MARINA_DEL_REY_LA_COUNTY_MAPPING)).toEqual([]);
+  });
+});
+
+describe("validateAhjMapping — real East Los Angeles mapping", () => {
+  it("is valid with zero errors", () => {
+    expect(validateAhjMapping(EAST_LOS_ANGELES_LA_COUNTY_MAPPING)).toEqual([]);
   });
 });
 
@@ -72,12 +78,18 @@ describe("validateAhjMapping — failure detection", () => {
 });
 
 describe("validateAhjMappingRegistry", () => {
-  it("passes for the real checked-in registry", () => {
-    expect(validateAhjMappingRegistry([MARINA_DEL_REY_LA_COUNTY_MAPPING])).toEqual([]);
+  it("passes for the real checked-in registry (both entries)", () => {
+    expect(validateAhjMappingRegistry(AHJ_MAPPINGS)).toEqual([]);
+    expect(AHJ_MAPPINGS).toHaveLength(2);
   });
 
   it("flags duplicate mapping ids across a registry", () => {
     const errors = validateAhjMappingRegistry([MARINA_DEL_REY_LA_COUNTY_MAPPING, MARINA_DEL_REY_LA_COUNTY_MAPPING]);
     expect(errors.some((e) => e.includes("duplicate mapping id"))).toBe(true);
+  });
+
+  it("does not flag the two distinct, real mapping ids as duplicates", () => {
+    const errors = validateAhjMappingRegistry([MARINA_DEL_REY_LA_COUNTY_MAPPING, EAST_LOS_ANGELES_LA_COUNTY_MAPPING]);
+    expect(errors.some((e) => e.includes("duplicate mapping id"))).toBe(false);
   });
 });

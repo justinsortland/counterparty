@@ -57,7 +57,45 @@ export const MARINA_DEL_REY_LA_COUNTY_MAPPING: AhjMapping = {
   reviewStatus: "HUMAN_REVIEWED",
 };
 
-export const AHJ_MAPPINGS: readonly AhjMapping[] = [MARINA_DEL_REY_LA_COUNTY_MAPPING];
+// Los Angeles County, CA -> canonical local AHJ identity `us-ca-los-angeles-
+// county`, second confirmed unincorporated case (East Los Angeles CDP).
+// East Los Angeles is an unincorporated community/CDP of Los Angeles
+// County, not a part of the City of Los Angeles, confirmed via: (1) LA
+// County's own "Unincorporated Area Services" page, which explicitly names
+// East Los Angeles as an unincorporated community; and (2) a dedicated LA
+// County Department of Public Works / Building & Safety East Los Angeles
+// field office (sourceUrl below), which issues building permits for this
+// area. A live Census Geocoder query against the East Los Angeles Library
+// (4837 E 3rd St, Los Angeles, CA 90022 — a public library, not a private
+// residence) returned state FIPS "06", county FIPS "037", CDP FIPS "20802",
+// and an entirely ABSENT "Incorporated Places" key — see
+// requiresIncorporatedPlace: false below, the same structural
+// unincorporated invariant as the Marina del Rey mapping above. The
+// mailing/postal city string "Los Angeles" returned alongside this address
+// is explicitly NOT load-bearing here and must never, by itself, produce a
+// City of Los Angeles classification — this selector matches purely on the
+// FIPS identifiers above, exactly mirroring the Marina del Rey mapping's
+// convention.
+export const EAST_LOS_ANGELES_LA_COUNTY_MAPPING: AhjMapping = {
+  id: "ahj:us-ca-los-angeles-county:east-los-angeles",
+  jurisdictionId: "us-ca-los-angeles-county",
+  displayName: "Los Angeles County (unincorporated — East Los Angeles)",
+  selector: {
+    stateFips: "06",
+    countyFips: "037",
+    censusDesignatedPlaceFips: "20802",
+    requiresIncorporatedPlace: false,
+  },
+  sourceName: "Los Angeles County Public Works — East Los Angeles Building and Safety Office",
+  sourceUrl:
+    "https://locator.lacounty.gov/lac/Location/3175171/los-angeles-county-department-of-public-works---east-los-angeles-building-and-safety-office",
+  reviewStatus: "HUMAN_REVIEWED",
+};
+
+export const AHJ_MAPPINGS: readonly AhjMapping[] = [
+  MARINA_DEL_REY_LA_COUNTY_MAPPING,
+  EAST_LOS_ANGELES_LA_COUNTY_MAPPING,
+];
 
 // Fail fast at import time rather than shipping a silently malformed
 // mapping registry (mirrors lib/rules/california-building-adu.ts's

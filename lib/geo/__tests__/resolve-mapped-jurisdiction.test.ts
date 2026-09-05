@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { resolveMappedJurisdiction } from "../resolve-mapped-jurisdiction";
-import { AHJ_MAPPINGS, MARINA_DEL_REY_LA_COUNTY_MAPPING } from "../mappings";
+import { AHJ_MAPPINGS, EAST_LOS_ANGELES_LA_COUNTY_MAPPING, MARINA_DEL_REY_LA_COUNTY_MAPPING } from "../mappings";
 import {
+  EAST_LOS_ANGELES_GEOGRAPHY,
+  EAST_LOS_ANGELES_GEOGRAPHY_WRONG_CDP_FIPS,
   FIXTURE_DUPLICATE_HUMAN_REVIEWED_MAPPING,
   FIXTURE_PROVISIONAL_MAPPING,
   MARINA_DEL_REY_GEOGRAPHY,
@@ -42,6 +44,83 @@ describe("resolveMappedJurisdiction — Marina del Rey pilot mapping", () => {
 
   it("does not match an unrelated state's geography", () => {
     expect(resolveMappedJurisdiction(OTHER_STATE_GEOGRAPHY)).toEqual({ status: "NONE" });
+  });
+});
+
+describe("resolveMappedJurisdiction — East Los Angeles mapping", () => {
+  it("resolves the confirmed East Los Angeles geography (exact FIPS match) to the LA County canonical jurisdiction id", () => {
+    const result = resolveMappedJurisdiction(EAST_LOS_ANGELES_GEOGRAPHY);
+    expect(result).toEqual({
+      status: "RESOLVED",
+      jurisdictionId: "us-ca-los-angeles-county",
+      mapping: EAST_LOS_ANGELES_LA_COUNTY_MAPPING,
+    });
+  });
+
+  it("does not match the wrong CDP FIPS", () => {
+    expect(resolveMappedJurisdiction(EAST_LOS_ANGELES_GEOGRAPHY_WRONG_CDP_FIPS)).toEqual({ status: "NONE" });
+  });
+
+  it("does not match when the geography carries an incorporated-place FIPS (unincorporated invariant)", () => {
+    const geography = {
+      ...EAST_LOS_ANGELES_GEOGRAPHY,
+      incorporatedPlaceName: "Some City",
+      incorporatedPlaceFips: "99999",
+    };
+    expect(resolveMappedJurisdiction(geography)).toEqual({ status: "NONE" });
+  });
+
+  it("does not match an unrelated county's geography", () => {
+    const geography = { ...EAST_LOS_ANGELES_GEOGRAPHY, countyFips: "999" };
+    expect(resolveMappedJurisdiction(geography)).toEqual({ status: "NONE" });
+  });
+
+  it("correct names + wrong censusDesignatedPlaceFips does not match (names cannot rescue wrong identifiers)", () => {
+    expect(EAST_LOS_ANGELES_GEOGRAPHY_WRONG_CDP_FIPS.censusDesignatedPlaceName).toBe("East Los Angeles CDP");
+    expect(EAST_LOS_ANGELES_GEOGRAPHY_WRONG_CDP_FIPS.countyName).toBe("Los Angeles County");
+    expect(resolveMappedJurisdiction(EAST_LOS_ANGELES_GEOGRAPHY_WRONG_CDP_FIPS)).toEqual({ status: "NONE" });
+  });
+
+  it("a mismatched/strange place-name string with the correct East Los Angeles FIPS still resolves (names are not load-bearing either way)", () => {
+    const geography = { ...EAST_LOS_ANGELES_GEOGRAPHY, censusDesignatedPlaceName: "Totally Different Name" };
+    expect(resolveMappedJurisdiction(geography)).toEqual({
+      status: "RESOLVED",
+      jurisdictionId: "us-ca-los-angeles-county",
+      mapping: EAST_LOS_ANGELES_LA_COUNTY_MAPPING,
+    });
+  });
+});
+
+describe("resolveMappedJurisdiction — Marina del Rey and East Los Angeles do not cross-match", () => {
+  it("Marina del Rey geography does not match the East Los Angeles mapping", () => {
+    const result = resolveMappedJurisdiction(MARINA_DEL_REY_GEOGRAPHY, [EAST_LOS_ANGELES_LA_COUNTY_MAPPING]);
+    expect(result).toEqual({ status: "NONE" });
+  });
+
+  it("East Los Angeles geography does not match the Marina del Rey mapping", () => {
+    const result = resolveMappedJurisdiction(EAST_LOS_ANGELES_GEOGRAPHY, [MARINA_DEL_REY_LA_COUNTY_MAPPING]);
+    expect(result).toEqual({ status: "NONE" });
+  });
+
+  it("both real mappings together still resolve each geography to exactly its own mapping (no ambiguity)", () => {
+    const marinaResult = resolveMappedJurisdiction(MARINA_DEL_REY_GEOGRAPHY, AHJ_MAPPINGS);
+    const eastLaResult = resolveMappedJurisdiction(EAST_LOS_ANGELES_GEOGRAPHY, AHJ_MAPPINGS);
+    expect(marinaResult).toEqual({
+      status: "RESOLVED",
+      jurisdictionId: "us-ca-los-angeles-county",
+      mapping: MARINA_DEL_REY_LA_COUNTY_MAPPING,
+    });
+    expect(eastLaResult).toEqual({
+      status: "RESOLVED",
+      jurisdictionId: "us-ca-los-angeles-county",
+      mapping: EAST_LOS_ANGELES_LA_COUNTY_MAPPING,
+    });
+  });
+});
+
+describe("resolveMappedJurisdiction — unsupported LA County CDP still falls back safely", () => {
+  it("a CDP in LA County that matches neither curated mapping resolves to NONE (no local match invented) against the real registry", () => {
+    expect(resolveMappedJurisdiction(WRONG_CDP_GEOGRAPHY, AHJ_MAPPINGS)).toEqual({ status: "NONE" });
   });
 });
 
