@@ -29,11 +29,8 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   below for exact agreement criteria per metric.
   - **Issue-level consistency**: whole-output (verdict + issues +
     missingDocs) structural agreement, via `computeDelta()`.
-    `computeDelta()`'s issue matching was corrected in December 2026 (a
-    family keyword such as "scope" in one description no longer splits an
-    unchanged issue). Issue-matching metrics from earlier runs, including
-    the frozen v5–v8 history, used the previous matcher and were not
-    recomputed.
+    `computeDelta()`'s issue matching was corrected in December 2026; see
+    "Matcher correction (December 2026)" below.
   - **Verdict pairwise consistency**: verdict-only agreement.
   - **Missing-doc set consistency**: canonicalized missing-doc exact-set
     agreement.
@@ -1029,3 +1026,29 @@ comparison support.
   expected `actionType`/`target`. The jurisdiction remediation inversion rate
   is diagnostic only with no CI threshold, and none of the remediation metrics
   score the free-form `action` prose.
+
+## Matcher correction (December 2026)
+
+`computeDelta()` used to split an unchanged issue when a family keyword such
+as "scope" appeared in only one of its two descriptions. Issues with the same
+category are now always compared. Every pair the old matcher matched in the
+saved v5-v8 runs still matches.
+
+The frozen history in `EXPERIMENTS.md` and the saved runs keep their original
+numbers. The table below recomputes the same saved outputs with the corrected
+matcher, with no API calls. Don't compare an old-matcher value with a
+new-matcher value.
+
+| Run | Verdict accuracy | Issue-level consistency, recorded | Issue-level consistency, recomputed | Matched-issue F1, old to new |
+|---|---|---|---|---|
+| v5 baseline | 56.7% (34/60), unchanged | 0.8% (1/120) | 2.5% (3/120) | 41.4% to 46.7% |
+| v6 | 75.0% (45/60), unchanged | 0% (0/120) | 0% (0/120) | 41.1% to 45.6% |
+| v7 | 75.0% (45/60), unchanged | 1.7% (2/120) | 2.5% (3/120) | 45.5% to 48.8% |
+| v8 first run (confounded) | 70.0% (42/60), unchanged | 39.6% (38/96) | 55.2% (53/96) | 56.2% to 72.7% |
+| v8 clean rerun | 76.7% (46/60), unchanged | 31.7% (38/120) | 38.3% (46/120) | 54.5% to 64.0% |
+
+Verdict accuracy compares each predicted verdict with the expected one and
+never uses the matcher. Verdict pairwise, missing-document set, and
+verdict/severity consistency don't use it either, and recompute to the same
+values. Evidence-reference consistency does use it, but these runs predate
+evidence references.

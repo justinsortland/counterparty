@@ -101,7 +101,10 @@
   - [x] Shorter landing page, comparison hero, coverage link, contact option, Counterparty icon
   - [x] Playwright browser tests (`e2e/`) in CI
 - [ ] **Required before deployment:** signed-in browser QA against a real Supabase development project (sign-up email, sign-in, upload, labeling, review polling, bulk delete). On 2026-12-12 these flows passed locally against a throwaway Postgres with stand-ins for Supabase auth and storage and the mock reviewer, which does not exercise real Supabase behavior
-- [ ] First dashboard load for a brand-new account logs a server error: the page reads the workspace before `bootstrapWorkspace()` in the layout has created it. It recovers on the refresh that follows sign-in
+- [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
+- [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
+- [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
+- [ ] Check production for accounts that already have two workspaces from the old first-login race (read-only query on `workspace_members`)
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
 
 ## CI

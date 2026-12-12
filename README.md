@@ -103,7 +103,7 @@ npm install
 
 ### Environment Variables
 
-Create a `.env.local` file in the project root with the following variables:
+Create a `.env` file in the project root with the following variables. Next.js also reads `.env.local`, but Prisma commands, the seed script, and the review worker read only `.env`, so values set only in `.env.local` do not apply to them. Use a development Supabase project, not production.
 
 ```bash
 # Supabase
