@@ -6,6 +6,7 @@ import type { IssueSeverity, PermitType, ProjectType, ResolutionStatus, ReviewVe
 import { formatCodeReferenceLabel } from "@/lib/reviews/format-code-reference";
 import { parseEvidenceItems, formatEvidenceForDisplay, hasJurisdictionRuleEvidence } from "@/lib/reviews/format-evidence";
 import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } from "@/lib/reviews/format-remediation";
+import { formatProjectLocation } from "@/lib/submissions/format-location";
 import { formatJurisdictionDisplay } from "@/lib/submissions/jurisdiction-display";
 import { formatRulePacksLabel } from "@/lib/reviews/format-review-provenance";
 import type { ReviewRulePackProvenanceEntry } from "@/lib/reviews/format-review-provenance";
@@ -237,7 +238,7 @@ export function ReportView({
   ].filter((g) => g.items.length > 0);
 
   return (
-    <div className="min-h-screen bg-white">
+    <div className="min-h-screen bg-white print:min-h-0">
       {/* Screen-only toolbar */}
       <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3 sm:px-8 print:hidden">
         <Link
@@ -258,8 +259,9 @@ export function ReportView({
           </p>
           <h1 className="text-xl font-bold text-zinc-900 sm:text-2xl">{submission.title}</h1>
           <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-zinc-600">
-            <span>{submission.address}</span>
-            <span>{submission.jurisdiction}</span>
+            {formatProjectLocation(submission.address, submission.jurisdiction).map((part) => (
+              <span key={part}>{part}</span>
+            ))}
             <span>{PERMIT_TYPE_LABELS[submission.permitType]}</span>
             <span>{PROJECT_TYPE_LABELS[submission.projectType]}</span>
             {permittingAuthorityLabel && <span>{permittingAuthorityLabel}</span>}
