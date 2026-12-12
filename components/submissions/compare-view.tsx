@@ -201,7 +201,7 @@ export function CompareView({
   ];
 
   return (
-    <div className="min-h-full bg-white">
+    <div className="min-h-full bg-white print:min-h-0">
       <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2 sm:px-8 print:hidden">
         <Link
           href={`${basePath}/submissions/${submission.id}`}

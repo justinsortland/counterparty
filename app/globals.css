@@ -129,6 +129,13 @@
   }
 }
 
+/* The page behind printed content is white, including below the last line. */
+@media print {
+  :root {
+    --background: oklch(1 0 0);
+  }
+}
+
 /* 44px minimum height for text links and small controls on touch screens. */
 @utility tap-target {
   @media (pointer: coarse) {
