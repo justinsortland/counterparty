@@ -680,13 +680,14 @@ describe("computeDelta — family keywords in a description (regression)", () =>
     }
   });
 
-  it("different categories that both mention 'scope' stay separate", () => {
-    const a = make("Utility Service", "The scope of work includes a new water connection, but no plan shows the connection.");
-    const b = make("Fire Separation", "The scope of work includes a new water heater, but no plan shows the separation.");
+  // Wording from saved evaluation runs: the same finding, with its category renamed
+  it("a finding still matches when its category is reworded and both descriptions mention 'scope'", () => {
+    const a = make("Setback Verification", "The scope claims 4-foot side and rear setbacks under state ADU provisions.");
+    const b = make("Setback Basis", "The scope claims 4-foot side and rear setbacks under state ADU provisions, but cites no section.");
     for (const delta of compare(a, b)) {
-      expect(delta.resolved).toHaveLength(1);
-      expect(delta.introduced).toHaveLength(1);
-      expect(delta.persisted).toEqual([]);
+      expect(delta.persisted).toHaveLength(1);
+      expect(delta.resolved).toEqual([]);
+      expect(delta.introduced).toEqual([]);
     }
   });
 

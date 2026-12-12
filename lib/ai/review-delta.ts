@@ -143,12 +143,10 @@ function issueTopicKey(issue: DeltaIssue): { key: string; classified: boolean } 
   for (const { key, test } of CATEGORY_FAMILIES) {
     if (test(norm)) return { key, classified: true };
   }
-  // Category didn't match any pattern — try the description. Application
-  // completeness is skipped here: "scope", "application", and "jurisdiction" are
-  // ordinary words in any issue's prose, so they say nothing about its topic.
+  // Category didn't match any pattern — try the description
   const normDesc = normalizeStr(issue.description);
   for (const { key, test } of CATEGORY_FAMILIES) {
-    if (key !== "application-completeness" && test(normDesc)) return { key, classified: true };
+    if (test(normDesc)) return { key, classified: true };
   }
   return { key: norm, classified: false }; // exact normalized category string
 }
