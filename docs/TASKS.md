@@ -92,15 +92,16 @@
 - [x] Phase 1: extract shared, props-only views (`components/submissions/`, `components/app-shell.tsx`) from the authenticated pages; auth, Prisma queries and server actions stay in `app/(dashboard)/`. Boundary enforced by `components/submissions/__tests__/import-boundary.test.ts`
 - [x] Phase 2: synthetic fixtures (`lib/demo/`), public `/demo` routes (`app/demo/`), middleware exclusion, isolation tests. `prisma/seed.ts` is unchanged, so seed and demo data differ
 - [x] Phase 3: public landing page (`app/page.tsx`, `app/_landing/`), metadata, social preview image, product screenshots captured from the demo
-- [ ] Phase 4:
-  - [ ] Responsive dashboard and navigation redesign
-  - [ ] Mobile-friendly tables
-  - [ ] Genuine side-by-side revision comparisons on desktop (app and demo)
-  - [ ] Stacked revision comparisons on mobile (app and demo)
-  - [ ] Investigate the issue-matching bug involving the word "scope" (`lib/ai/review-delta.ts`: an issue description containing "scope" is classified as `application-completeness`, so an unchanged issue can show as both resolved and introduced), with regression tests
-  - [ ] Contrast improvements in the shared views
-  - [ ] Playwright integration and CI
-  - [ ] **Required before deployment:** signed-in browser regression testing (bulk select/delete, upload, labeling, review polling, compare, report)
+- [x] Phase 4:
+  - [x] Responsive app shell, navigation, tables, filters, forms, and reports (app and demo)
+  - [x] Submission detail leads with the latest verdict, next steps, and findings
+  - [x] Side-by-side revision comparison on wide screens and in print, stacked on small screens
+  - [x] Issue matching no longer splits unchanged issues when a description mentions "scope" or another family keyword (`lib/ai/review-delta.ts`), with regression tests
+  - [x] WCAG AA text contrast, labeled filters, spelled-out severity counts, skip links, 44px touch targets
+  - [x] Shorter landing page, comparison hero, coverage link, contact option, Counterparty icon
+  - [x] Playwright browser tests (`e2e/`) in CI
+- [ ] **Required before deployment:** signed-in browser QA against a real Supabase development project (sign-up email, sign-in, upload, labeling, review polling, bulk delete). On 2026-12-12 these flows passed locally against a throwaway Postgres with stand-ins for Supabase auth and storage and the mock reviewer, which does not exercise real Supabase behavior
+- [ ] First dashboard load for a brand-new account logs a server error: the page reads the workspace before `bootstrapWorkspace()` in the layout has created it. It recovers on the refresh that follows sign-in
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
 
 ## CI

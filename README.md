@@ -8,6 +8,10 @@ Permit review workflow simulator for residential construction and renovation.
 
 Watch the short walkthrough: [Counterparty Demo](https://www.youtube.com/watch?v=hC9Pf9LV-sg)
 
+## Interactive Demo
+
+The app serves a public landing page at `/` and a read-only demo at `/demo`. The demo needs no account, database, or API key. It uses hand-written, fictional projects and reviews (`lib/demo/fixtures.ts`), so nothing in it is model output. To see it locally, run `npm run dev` and open http://localhost:3000/demo.
+
 ## Overview
 
 Getting a residential permit approved is opaque. Most homeowners and small contractors do not know what plan checkers look for, and first submissions routinely get rejected for missing documents, non-compliant scope descriptions, or code violations. Counterparty lets you pressure-test a permit application before you show up at city hall.
@@ -28,13 +32,15 @@ Counterparty is built for homeowners planning a renovation or addition, and smal
 - Track issues by severity (Critical, Major, Minor) and category, with optional code citations
 - Each flagged issue can include structured next-step guidance ("What to do next" — e.g. upload a specific missing document or confirm a requirement with the local authority), not a guarantee of approval
 - Build a full revision history across multiple review requests for the same submission
-- Compare any two review revisions side by side to see which issues were resolved and what changed
+- Compare any two review revisions side by side (stacked on small screens) to see which issues were resolved, which are still open, and which are new, along with any recorded change to the documents a resolved issue cited
 - Generate a printable report for any review revision
 - Save reusable submission templates to pre-fill the new submission form for common project types
 - Dashboard with active submission counts, needs-revision items, critical issue counts, recent submissions, and recent reviews
 - Reviewer output accuracy and repeat-run consistency are tracked with an internal evaluation harness (see [Evaluation & Reliability](#evaluation--reliability))
 
 ## Screenshots
+
+From the interactive demo, with fictional data.
 
 ### Dashboard
 
@@ -149,7 +155,10 @@ npx tsc --noEmit
 npm test                             # vitest run
 npm run eval -- --mock --repeat 1    # eval harness smoke test, mocked model
 npm run build
+npm run test:e2e                     # Playwright, desktop and mobile
 ```
+
+The browser tests (`e2e/`) cover the landing page, the demo, revision comparison, filters, reports, and redirects from private pages. They build and serve the app themselves with placeholder values that point at closed local ports, so they cannot reach a real database, Supabase project, or Anthropic account. Install the browser once with `npx playwright install chromium`. The run leaves a build with placeholder values in `.next`, so run `npm run build` again before `npm start`. Signed-in pages are not covered, because they need a Supabase project.
 
 The eval harness step runs with `MOCK_REVIEWER=true` (via `--mock`). It is a plumbing/regression smoke test that checks fixture parsing, runner execution, metric calculation, and formatter output — it does not measure real model quality, since mock mode always returns one fixed hardcoded response. Real-model benchmark runs are a separate manual step (see [Evaluation & Reliability](#evaluation--reliability) above).
 
@@ -191,15 +200,15 @@ Navigate to Submissions. All 5 demo submissions are listed with their permit typ
 
 **3. Submission detail: 1847 Castro St ADU**
 
-Click "1847 Castro St ADU". This submission has two review revisions. The detail page shows the full scope of work, attached artifacts with document labels, the review history, and the full issue list from the most recent review. The verdict progressed from Likely Reject (Rev 1) to Conditional (Rev 2) as issues were resolved.
+Click "1847 Castro St ADU". This submission has two review revisions. The detail page leads with the latest verdict, recommended next steps, and findings. Attachments, expected documents, project information, and earlier reviews sit beside or below it. The verdict progressed from Likely Reject (Rev 1) to Conditional (Rev 2) as issues were resolved.
 
 **4. Compare revisions**
 
-From the submission detail page, click "Compare" on any review. The compare page shows a side-by-side diff of two review revisions: which issues were resolved, which remain, and which are new. This is the primary tool for tracking progress across revision cycles.
+From the submission detail page, click "Compare revisions". The compare page shows a side-by-side diff of two review revisions: which issues were resolved, which remain, and which are new. This is the primary tool for tracking progress across revision cycles.
 
 **5. Printable report**
 
-From the submission detail page, click "Report" on any review. The report page renders a formatted summary suitable for printing or saving as a PDF. Use the Print button to export it.
+From the submission detail page, click "Print report". The report page renders a formatted summary suitable for printing or saving as a PDF. Use the Print button to export it.
 
 **6. Templates**
 

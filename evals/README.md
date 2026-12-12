@@ -29,6 +29,11 @@ harness, see [`evals/EXPERIMENTS.md`](EXPERIMENTS.md).
   below for exact agreement criteria per metric.
   - **Issue-level consistency**: whole-output (verdict + issues +
     missingDocs) structural agreement, via `computeDelta()`.
+    `computeDelta()`'s issue matching was corrected in December 2026 (a
+    family keyword such as "scope" in one description no longer splits an
+    unchanged issue). Issue-matching metrics from earlier runs, including
+    the frozen v5–v8 history, used the previous matcher and were not
+    recomputed.
   - **Verdict pairwise consistency**: verdict-only agreement.
   - **Missing-doc set consistency**: canonicalized missing-doc exact-set
     agreement.
