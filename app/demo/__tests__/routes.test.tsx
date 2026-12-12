@@ -90,7 +90,7 @@ describe("demo routes", () => {
 
   it("shows issues, evidence, next steps and the sample label on a submission", async () => {
     const page = html(await detail.default(props(ADU, { returnTo: "/demo/submissions?q=adu" })));
-    for (const text of ["Illustrative sample output", "Evidence", "What to do next", "Revision 1", "Revision 2", "Missing documents", "Recommended next steps"]) {
+    for (const text of ["Illustrative sample, written by hand", "Evidence", "What to do next", "Revision 1", "Revision 2", "Missing documents", "Recommended next steps"]) {
       expect(page).toContain(text);
     }
     expect(page).toContain('href="/demo/submissions?q=adu"');

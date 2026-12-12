@@ -325,6 +325,8 @@ export function LatestReview({
       </div>
       <p className="mb-5 text-sm leading-relaxed text-zinc-700">{review.summary}</p>
 
+      <NextSteps issues={review.issues} />
+
       {delta && (
         <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-700">
           <span>
@@ -342,7 +344,6 @@ export function LatestReview({
         </p>
       )}
 
-      <NextSteps issues={review.issues} />
       <MissingDocuments docs={review.missingDocs} />
       <Findings issues={review.issues} />
       <RuleSourceNote issues={review.issues} />
