@@ -94,12 +94,14 @@ export default async function TemplatesPage({
           {/* Search + sort form */}
           <form method="GET" className="mb-5 flex flex-wrap items-center gap-2">
             <input
+              aria-label="Search templates"
               name="q"
               defaultValue={q}
               placeholder="Search by name…"
               className={`${INPUT_CLS} w-52`}
             />
             <select
+              aria-label="Sort templates"
               name="sort"
               defaultValue={sort}
               className={INPUT_CLS}

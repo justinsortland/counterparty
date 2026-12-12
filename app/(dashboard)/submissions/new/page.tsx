@@ -128,12 +128,13 @@ export default async function NewSubmissionPage({
                 <input type="hidden" name="template" value={selectedTemplate.id} />
               )}
               <input
+                aria-label="Search templates"
                 name="q"
                 defaultValue={q}
                 placeholder="Search templates…"
                 className={`${INPUT_CLS} w-44`}
               />
-              <select name="sort" defaultValue={sort} className={INPUT_CLS}>
+              <select aria-label="Sort templates" name="sort" defaultValue={sort} className={INPUT_CLS}>
                 <option value="newest">Newest</option>
                 <option value="oldest">Oldest</option>
                 <option value="name">Name A → Z</option>
