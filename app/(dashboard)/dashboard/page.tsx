@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
+import { getOpenCriticalIssueCount } from "@/lib/submissions/get-open-critical-issue-count";
 import { buttonVariants } from "@/lib/button-variants";
 import { DashboardView } from "@/components/submissions/dashboard-view";
 
@@ -26,14 +27,7 @@ async function getDashboardData(workspaceId: string) {
     db.submission.count({
       where: { workspaceId, status: "NEEDS_REVISION" },
     }),
-    // CRITICAL issues scoped to reviews on submissions currently NEEDS_REVISION.
-    // Avoids counting stale issues from submissions that have since been resolved.
-    db.reviewIssue.count({
-      where: {
-        severity: "CRITICAL",
-        review: { workspaceId, submission: { status: "NEEDS_REVISION" } },
-      },
-    }),
+    getOpenCriticalIssueCount(workspaceId),
     db.submission.findMany({
       where: { workspaceId, status: "NEEDS_REVISION" },
       orderBy: { updatedAt: "desc" },

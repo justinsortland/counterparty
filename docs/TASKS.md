@@ -94,7 +94,7 @@
 - [ ] Phase 3: public landing page, metadata, new product screenshots
 - [ ] Phase 4: mobile layout, contrast, Playwright browser tests in CI, docs
 - [ ] Side-by-side revision comparison on desktop, stacked on mobile (app and demo)
-- [ ] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
+- [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
 
 ## CI
 
