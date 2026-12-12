@@ -651,3 +651,65 @@ describe("computeDelta — remediation fields do not affect issue identity/match
     expect(r.introduced).toHaveLength(0);
   });
 });
+
+describe("computeDelta — family keywords in a description (regression)", () => {
+  const make = (category: string, description: string, codeReference: string | null = null): DeltaIssue => ({
+    severity: "MAJOR",
+    category,
+    description,
+    codeReference,
+  });
+  // Runs the comparison both ways, so neither revision order hides a mismatch.
+  const compare = (a: DeltaIssue, b: DeltaIssue) =>
+    [[a, b], [b, a]].map(([previous, latest]) =>
+      computeDelta({ issues: [latest], missingDocs: [] }, { issues: [previous], missingDocs: [] })
+    );
+
+  it.each([
+    ["scope", "The scope of work calls for a separate water connection."],
+    ["application", "The application lists a separate water connection."],
+    ["jurisdiction", "Confirm the requirement with the jurisdiction."],
+    ["structural", "This does not affect the structural drawings."],
+    ["foundation", "The new line runs beside the foundation."],
+  ])("an unchanged issue still matches when only one description mentions '%s'", (_word, sentence) => {
+    const base = "Water and sewer service capacity documentation for the added unit is not provided.";
+    for (const delta of compare(make("Utility Service", base), make("Utility Service", `${base} ${sentence}`))) {
+      expect(delta.persisted).toHaveLength(1);
+      expect(delta.resolved).toEqual([]);
+      expect(delta.introduced).toEqual([]);
+    }
+  });
+
+  it("different categories that both mention 'scope' stay separate", () => {
+    const a = make("Utility Service", "The scope of work includes a new water connection, but no plan shows the connection.");
+    const b = make("Fire Separation", "The scope of work includes a new water heater, but no plan shows the separation.");
+    for (const delta of compare(a, b)) {
+      expect(delta.resolved).toHaveLength(1);
+      expect(delta.introduced).toHaveLength(1);
+      expect(delta.persisted).toEqual([]);
+    }
+  });
+
+  it("distinct issues in one category stay separate when both mention 'scope'", () => {
+    const a = make("Utility Service", "The scope adds a water connection without a capacity letter.");
+    const b = make("Utility Service", "The scope omits the gas meter location from the site drawing.");
+    for (const delta of compare(a, b)) {
+      expect(delta.resolved).toHaveLength(1);
+      expect(delta.introduced).toHaveLength(1);
+    }
+  });
+
+  it("one category with different topics still respects conflicting code references", () => {
+    const base = "Guard height along the raised deck edge is not dimensioned";
+    const a = make("Guards", base, "IRC R312.1");
+    const b = make("Guards", `${base} on the structural sheet`, "CBC 1015.3");
+    for (const delta of compare(a, b)) expect(delta.persisted).toEqual([]);
+  });
+
+  it("categories that name the family themselves still collapse", () => {
+    const text = "Applicant has not identified the contractor license number on the form.";
+    for (const delta of compare(make("Scope of Work", text), make("Application Completeness", text))) {
+      expect(delta.persisted).toHaveLength(1);
+    }
+  });
+});

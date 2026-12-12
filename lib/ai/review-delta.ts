@@ -140,16 +140,19 @@ function issueTopicKey(issue: DeltaIssue): { key: string; classified: boolean } 
   for (const { key, test } of CATEGORY_FAMILIES) {
     if (test(norm)) return { key, classified: true };
   }
-  // Category didn't match any pattern — try the description
+  // Category didn't match any pattern — try the description. Application
+  // completeness is skipped here: "scope", "application", and "jurisdiction" are
+  // ordinary words in any issue's prose, so they say nothing about its topic.
   const normDesc = normalizeStr(issue.description);
   for (const { key, test } of CATEGORY_FAMILIES) {
-    if (test(normDesc)) return { key, classified: true };
+    if (key !== "application-completeness" && test(normDesc)) return { key, classified: true };
   }
   return { key: norm, classified: false }; // exact normalized category string
 }
 
 function issueHasMatchIn(issue: DeltaIssue, candidates: DeltaIssue[]): boolean {
   const { key: topicKey, classified: isClassified } = issueTopicKey(issue);
+  const normCategory = normalizeStr(issue.category);
 
   // Missing-docs family: the model non-deterministically uses either a broad umbrella
   // issue ("No documents of any kind…") or per-domain children ("Missing Documents —
@@ -169,7 +172,11 @@ function issueHasMatchIn(issue: DeltaIssue, candidates: DeltaIssue[]): boolean {
     : null;
 
   for (const candidate of candidates) {
-    if (issueTopicKey(candidate).key !== topicKey) continue;
+    // An identical category is enough to be comparable. The description fallback
+    // can give the two sides different topics when only one description happens
+    // to contain a family keyword.
+    const sameTopic = issueTopicKey(candidate).key === topicKey;
+    if (!sameTopic && normalizeStr(candidate.category) !== normCategory) continue;
 
     // Tier 1: topic key + normalized code reference — fires when both sides
     // carry the same non-null code reference.
@@ -180,10 +187,10 @@ function issueHasMatchIn(issue: DeltaIssue, candidates: DeltaIssue[]): boolean {
     // Tier 2: topic key + description token overlap.
     // Guard: only enforce for unclassified issues (exact category string) where
     // conflicting code bodies (IBC vs CBC) signal genuinely different requirements.
-    // For classified issues, K=4 token overlap is sufficient.
+    // For issues classified under the same topic, K=4 token overlap is sufficient.
     const bothHaveRefs = normCodeRef !== null && candidate.codeReference !== null;
     const refsConflict =
-      !isClassified &&
+      !(isClassified && sameTopic) &&
       bothHaveRefs &&
       codeBodyOf(normCodeRef!) !== codeBodyOf(normalizeCodeReference(candidate.codeReference!));
     if (!refsConflict && descTokensOverlap(issue.description, candidate.description)) {
