@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { getOpenCriticalIssueCount } from "@/lib/submissions/get-open-critical-issue-count";
 import { buttonVariants } from "@/lib/button-variants";
@@ -96,7 +96,7 @@ export default async function DashboardPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
   const data = await getDashboardData(workspaceId);
 
   return (

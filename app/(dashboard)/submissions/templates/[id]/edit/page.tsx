@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { EditTemplateForm } from "./form";
 
@@ -19,7 +19,7 @@ export default async function EditTemplatePage({
   if (!user) redirect("/login");
 
   const { id } = await params;
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
 
   const { returnTo: rawReturnTo } = await searchParams;
   const returnTo = /^\/submissions\/templates(\?.*)?$/.test(rawReturnTo ?? "")

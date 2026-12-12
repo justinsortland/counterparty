@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { requestReview } from "@/lib/actions/review";
 import { uploadArtifact, deleteArtifact, labelArtifact } from "@/lib/actions/artifact";
@@ -180,7 +180,7 @@ export default async function SubmissionDetailPage({
   const { id } = await params;
   const { review_error, upload_error, confirm_error, returnTo: rawReturnTo } = await searchParams;
   const backUrl = /^\/submissions(\?.*)?$/.test(rawReturnTo ?? "") ? rawReturnTo! : "/submissions";
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
   const submission = await getSubmission(id, workspaceId);
 
   if (!submission) return <NotFound />;

@@ -2,7 +2,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { ReportView } from "@/components/submissions/report-view";
 
@@ -17,7 +17,7 @@ const getReportData = cache(async (id: string) => {
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
 
   return db.submission.findFirst({
     where: { id, workspaceId },

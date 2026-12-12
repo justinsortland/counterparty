@@ -2,7 +2,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { resolveRevNums } from "@/lib/reviews/resolve-rev-nums";
 import { CompareView } from "@/components/submissions/compare-view";
@@ -19,7 +19,7 @@ const getCompareData = cache(async (id: string) => {
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
 
   return db.submission.findFirst({
     where: { id, workspaceId },

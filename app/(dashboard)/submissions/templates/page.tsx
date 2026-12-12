@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { buttonVariants } from "@/lib/button-variants";
 import { TemplatesTable } from "./_components/templates-table";
@@ -27,7 +27,7 @@ export default async function TemplatesPage({
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
   const { q: rawQ, sort: rawSort } = await searchParams;
 
   const q = rawQ?.trim() ?? "";
