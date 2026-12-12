@@ -22,7 +22,7 @@ export const PROJECT_TYPE_OPTIONS = [
 ];
 
 export const inputClass =
-  "w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-ring/20 bg-white placeholder:text-zinc-400";
+  "w-full rounded-lg border border-zinc-200 px-3 py-2 text-base text-zinc-900 sm:text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring bg-white placeholder:text-zinc-500";
 
 export const labelClass = "block text-sm font-medium text-zinc-700 mb-1";
 
@@ -50,7 +50,7 @@ export type SubmissionDefaultValues = {
 
 function FieldError({ message }: { message?: string }) {
   if (!message) return null;
-  return <p className="mt-1 text-xs text-red-600">{message}</p>;
+  return <p className="mt-1 text-xs text-red-700">{message}</p>;
 }
 
 export function SubmissionFields({
@@ -71,7 +71,7 @@ export function SubmissionFields({
       {!hideTitle && (
         <div>
           <label htmlFor="title" className={labelClass}>
-            Title <span className="text-red-500">*</span>
+            Title <span className="text-red-700">*</span>
           </label>
           <input
             id="title"
@@ -92,7 +92,7 @@ export function SubmissionFields({
       {/* Address */}
       <div>
         <label htmlFor="address" className={labelClass}>
-          Property Address <span className="text-red-500">*</span>
+          Property Address <span className="text-red-700">*</span>
         </label>
         <input
           id="address"
@@ -108,7 +108,7 @@ export function SubmissionFields({
           )}
         />
         <FieldError message={e.address} />
-        <p className="mt-1 text-xs text-zinc-400">
+        <p className="mt-1 text-xs text-zinc-600">
           Address geography may be resolved using the US Census Bureau to help identify the permitting
           authority.
         </p>
@@ -117,7 +117,7 @@ export function SubmissionFields({
       {/* Jurisdiction */}
       <div>
         <label htmlFor="jurisdiction" className={labelClass}>
-          Jurisdiction (user-entered) <span className="text-red-500">*</span>
+          Jurisdiction (user-entered) <span className="text-red-700">*</span>
         </label>
         <input
           id="jurisdiction"
@@ -136,10 +136,10 @@ export function SubmissionFields({
       </div>
 
       {/* Permit Type + Project Type */}
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="permitType" className={labelClass}>
-            Permit Type <span className="text-red-500">*</span>
+            Permit Type <span className="text-red-700">*</span>
           </label>
           <select
             id="permitType"
@@ -165,7 +165,7 @@ export function SubmissionFields({
 
         <div>
           <label htmlFor="projectType" className={labelClass}>
-            Project Type <span className="text-red-500">*</span>
+            Project Type <span className="text-red-700">*</span>
           </label>
           <select
             id="projectType"
@@ -193,7 +193,7 @@ export function SubmissionFields({
       {/* Scope of Work */}
       <div>
         <label htmlFor="scopeOfWork" className={labelClass}>
-          Scope of Work <span className="text-red-500">*</span>
+          Scope of Work <span className="text-red-700">*</span>
         </label>
         <textarea
           id="scopeOfWork"
@@ -216,7 +216,7 @@ export function SubmissionFields({
       <div>
         <label htmlFor="reviewContext" className={labelClass}>
           Review Context{" "}
-          <span className="font-normal text-zinc-400">(optional)</span>
+          <span className="font-normal text-zinc-600">(optional)</span>
         </label>
         <textarea
           id="reviewContext"
@@ -226,7 +226,7 @@ export function SubmissionFields({
           placeholder="Any prior objections, special concerns, or focus areas for the reviewer."
           className={cn(inputClass, "resize-y")}
         />
-        <p className="mt-1 text-xs text-zinc-400">
+        <p className="mt-1 text-xs text-zinc-600">
           Use this to flag known issues or guide the AI reviewer&apos;s focus.
         </p>
       </div>

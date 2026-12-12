@@ -44,7 +44,7 @@ export function EditTemplateForm({ template, returnTo }: { template: TemplateVal
         {/* Name */}
         <div>
           <label htmlFor="name" className={labelClass}>
-            Template Name <span className="text-red-500">*</span>
+            Template Name <span className="text-red-700">*</span>
           </label>
           <input
             id="name"
@@ -59,7 +59,7 @@ export function EditTemplateForm({ template, returnTo }: { template: TemplateVal
             )}
           />
           {errors.name && (
-            <p className="mt-1 text-xs text-red-600">{errors.name}</p>
+            <p className="mt-1 text-xs text-red-700">{errors.name}</p>
           )}
         </div>
 

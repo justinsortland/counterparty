@@ -113,7 +113,7 @@ export default async function DashboardPage() {
       emptySubmissionsAction={
         <Link
           href="/submissions/new"
-          className="mt-2 inline-block text-sm text-zinc-500 underline underline-offset-4 hover:text-zinc-700"
+          className="mt-2 inline-block text-sm text-zinc-600 underline underline-offset-4 hover:text-zinc-900"
         >
           Create your first submission
         </Link>

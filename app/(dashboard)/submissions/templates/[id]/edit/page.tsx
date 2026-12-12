@@ -45,11 +45,11 @@ export default async function EditTemplatePage({
   if (!template) redirect("/submissions/templates");
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       <div className="mb-6">
         <Link
           href={backUrl}
-          className="text-sm text-zinc-400 hover:text-zinc-600"
+          className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
         >
           ← Templates
         </Link>

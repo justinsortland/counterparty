@@ -112,12 +112,12 @@ export function ReviewJobStatusView({
 
   if (failureMessage) {
     return (
-      <span className="text-xs font-medium text-red-600">{failureMessage}</span>
+      <span className="text-xs font-medium text-red-700">{failureMessage}</span>
     );
   }
 
   const text = getPollDisplayText(status);
   if (!text) return null;
 
-  return <span className="text-xs font-medium text-zinc-500">{text}</span>;
+  return <span className="text-xs font-medium text-zinc-600">{text}</span>;
 }

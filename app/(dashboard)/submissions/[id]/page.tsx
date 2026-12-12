@@ -132,21 +132,21 @@ function getActiveReviewJob(
 
 function NotFound() {
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       <Link
         href="/submissions"
-        className="text-sm text-zinc-400 hover:text-zinc-600"
+        className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
       >
         ← Submissions
       </Link>
       <div className="mt-16 flex flex-col items-center text-center">
         <p className="text-sm font-medium text-zinc-900">Submission not found</p>
-        <p className="mt-1 text-sm text-zinc-500">
+        <p className="mt-1 text-sm text-zinc-600">
           This submission doesn&apos;t exist or you don&apos;t have access to it.
         </p>
         <Link
           href="/submissions"
-          className="mt-4 text-sm text-zinc-500 underline underline-offset-4 hover:text-zinc-700"
+          className="mt-4 text-sm text-zinc-600 underline underline-offset-4 hover:text-zinc-900"
         >
           View all submissions
         </Link>
@@ -241,7 +241,7 @@ export default async function SubmissionDetailPage({
         <form action={confirmJurisdiction} className="mt-2 flex flex-wrap items-center gap-2">
           <input type="hidden" name="submissionId" value={submission.id} />
           <ConfirmAuthorityButton />
-          <span className="text-xs text-zinc-400">
+          <span className="text-xs text-zinc-600">
             Not correct? Edit the project address or leave this authority unconfirmed.
           </span>
         </form>
@@ -272,7 +272,7 @@ export default async function SubmissionDetailPage({
             <LabelSelect
               name="documentLabel"
               defaultValue={a.documentLabel ?? ""}
-              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-ring/20 max-w-52"
+              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 outline-none focus:border-ring focus:ring-2 focus:ring-ring max-w-52"
             >
               <option value="">(unlabeled)</option>
               {profile.requiredDocuments.map((doc) => (
@@ -288,7 +288,7 @@ export default async function SubmissionDetailPage({
             <input type="hidden" name="submissionId" value={submission.id} />
             <button
               type="submit"
-              className="text-xs text-red-500 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="text-xs text-red-700 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Remove
             </button>

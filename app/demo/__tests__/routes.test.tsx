@@ -70,7 +70,7 @@ describe("demo routes", () => {
     const hrefs = (await renderEverything())
       .flatMap((page) => [...page.matchAll(/href="([^"]*)"/g)])
       .map((m) => m[1].replace(/&amp;/g, "&"));
-    const leaving = new Set(hrefs.filter((h) => !/^\/demo(?:[/?]|$)/.test(h)));
+    const leaving = new Set(hrefs.filter((h) => !/^(#|\/demo(?:[/?]|$))/.test(h)));
     expect(leaving).toEqual(new Set(["/", "/signup"]));
   });
 

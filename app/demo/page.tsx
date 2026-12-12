@@ -13,7 +13,7 @@ export default function DemoDashboardPage() {
 
   return (
     <>
-      <section aria-labelledby="demo-intro" className="px-8 pt-8">
+      <section aria-labelledby="demo-intro" className="px-4 pt-6 sm:px-8 sm:pt-8">
         <div className="rounded-lg border border-zinc-200 bg-white px-5 py-5">
           <h2 id="demo-intro" className="text-sm font-semibold text-zinc-900">
             Start here: one project, two reviews
@@ -28,7 +28,7 @@ export default function DemoDashboardPage() {
             <span className={`${VERDICT_CLS} ${VERDICT_STYLES[first.verdict]}`}>
               {VERDICT_LABELS[first.verdict]}
             </span>
-            <span aria-hidden="true" className="text-zinc-500">→</span>
+            <span aria-hidden="true" className="text-zinc-600">→</span>
             <span className="sr-only">then</span>
             <span className={`${VERDICT_CLS} ${VERDICT_STYLES[latest.verdict]}`}>
               {VERDICT_LABELS[latest.verdict]}

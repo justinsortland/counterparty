@@ -14,7 +14,7 @@ const SORT_OPTIONS: Record<string, Prisma.SubmissionTemplateOrderByWithRelationI
 };
 
 const INPUT_CLS =
-  "rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-2 focus:ring-ring/20";
+  "rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm text-zinc-700 outline-none placeholder:text-zinc-500 focus:border-ring focus:ring-2 focus:ring-ring";
 
 export default async function TemplatesPage({
   searchParams,
@@ -66,10 +66,10 @@ export default async function TemplatesPage({
     : templates.length;
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <Link href="/submissions" className="text-sm text-zinc-400 hover:text-zinc-600">
+          <Link href="/submissions" className="tap-target text-sm text-zinc-600 hover:text-zinc-900">
             ← Submissions
           </Link>
           <h1 className="mt-2 text-lg font-semibold text-zinc-900">Templates</h1>
@@ -80,7 +80,7 @@ export default async function TemplatesPage({
         // Truly empty — no templates in the workspace at all
         <div className="rounded-lg border border-dashed border-zinc-200 py-20 text-center">
           <p className="text-base font-semibold text-zinc-900">No templates yet</p>
-          <p className="mt-2 text-sm text-zinc-500">
+          <p className="mt-2 text-sm text-zinc-600">
             Open a submission and click &ldquo;Save as template&rdquo; to create one.
           </p>
           <div className="mt-6">
@@ -114,7 +114,7 @@ export default async function TemplatesPage({
             {hasFilters && (
               <Link
                 href="/submissions/templates"
-                className="text-sm text-zinc-400 hover:text-zinc-600"
+                className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
               >
                 × Clear
               </Link>
@@ -129,7 +129,7 @@ export default async function TemplatesPage({
               </p>
               <Link
                 href="/submissions/templates"
-                className="mt-3 inline-block text-sm text-zinc-500 hover:text-zinc-700"
+                className="mt-3 inline-block text-sm text-zinc-600 hover:text-zinc-900"
               >
                 Clear search
               </Link>

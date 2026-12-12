@@ -14,18 +14,13 @@ import {
   formatDateLong,
   PERMIT_TYPE_LABELS,
   PROJECT_TYPE_LABELS,
+  SEVERITY_LABELS,
   SEVERITY_STYLES,
   VERDICT_LABELS,
   VERDICT_STYLES,
 } from "./presentation";
 import { PrintButton } from "./print-button";
 import type { ApplicabilityFactData, ReviewIssueData } from "./types";
-
-const SEVERITY_LABELS: Record<IssueSeverity, string> = {
-  CRITICAL: "Critical",
-  MAJOR: "Major",
-  MINOR: "Minor",
-};
 
 // Print-friendly presentation of an issue's model-generated codeReference
 // (see lib/reviews/format-code-reference.ts) — an unverified suggestion,
@@ -37,10 +32,10 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
   if (!formatted) return null;
 
   return (
-    <p className="mt-1 text-xs text-zinc-400">
+    <p className="mt-1 text-xs text-zinc-600">
       {formatted.label}
-      <span className="mx-1 text-zinc-300">·</span>
-      <span className="text-zinc-400">Unverified</span>
+      <span className="mx-1 text-zinc-600">·</span>
+      <span className="text-zinc-600">Unverified</span>
       <br />
       {formatted.value}
     </p>
@@ -73,11 +68,11 @@ function ReportIssueRemediation({
     <div className="mt-1.5 rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
       <p className="text-xs font-semibold text-blue-800">
         {REMEDIATION_HEADING}
-        <span className="ml-1.5 font-normal text-blue-400">· {formatted.label}</span>
+        <span className="ml-1.5 font-normal text-blue-700">· {formatted.label}</span>
       </p>
       <p className="mt-0.5 text-sm text-blue-900">{formatted.action}</p>
       {formatted.target && (
-        <p className="mt-0.5 text-xs text-blue-600">Required document: {formatted.target}</p>
+        <p className="mt-0.5 text-xs text-blue-700">Required document: {formatted.target}</p>
       )}
     </div>
   );
@@ -103,22 +98,22 @@ function ReportIssueEvidence({ evidence }: { evidence: unknown }) {
 
   return (
     <div className="mt-1.5">
-      <p className="text-xs font-medium text-zinc-400">Evidence</p>
+      <p className="text-xs font-medium text-zinc-600">Evidence</p>
       <ul className="mt-0.5 space-y-1 pl-3">
         {items.map((item, i) => (
-          <li key={i} className="text-xs text-zinc-500">
+          <li key={i} className="text-xs text-zinc-600">
             {item.text}
             {item.excerpt && (
-              <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-500">
+              <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-600">
                 {item.excerpt}
               </blockquote>
             )}
             {item.officialSource && (
-              <p className="mt-0.5 text-zinc-400">
+              <p className="mt-0.5 text-zinc-600">
                 Official source
                 {item.officialSource.sourceUrl ? (
                   <>
-                    <span className="mx-1 text-zinc-300">·</span>
+                    <span className="mx-1 text-zinc-600">·</span>
                     <a
                       href={item.officialSource.sourceUrl}
                       target="_blank"
@@ -132,7 +127,7 @@ function ReportIssueEvidence({ evidence }: { evidence: unknown }) {
                 ) : (
                   item.officialSource.sourceName && (
                     <>
-                      <span className="mx-1 text-zinc-300">·</span>
+                      <span className="mx-1 text-zinc-600">·</span>
                       {item.officialSource.sourceName}
                     </>
                   )
@@ -244,10 +239,10 @@ export function ReportView({
   return (
     <div className="min-h-screen bg-white">
       {/* Screen-only toolbar */}
-      <div className="flex items-center justify-between border-b border-zinc-100 px-8 py-3 print:hidden">
+      <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3 sm:px-8 print:hidden">
         <Link
           href={`${basePath}/submissions/${submission.id}`}
-          className="text-sm text-zinc-400 hover:text-zinc-600"
+          className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
         >
           ← Submission
         </Link>
@@ -255,14 +250,14 @@ export function ReportView({
       </div>
 
       {/* Report content */}
-      <div className="mx-auto max-w-2xl px-8 py-10 print:px-0 print:py-0">
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:px-8 sm:py-10 print:px-0 print:py-0">
         {/* Report header */}
         <div className="mb-8 border-b border-zinc-200 pb-6">
-          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-zinc-400">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-zinc-600">
             Permit Review Report
           </p>
-          <h1 className="text-2xl font-bold text-zinc-900">{submission.title}</h1>
-          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-zinc-500">
+          <h1 className="text-xl font-bold text-zinc-900 sm:text-2xl">{submission.title}</h1>
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-zinc-600">
             <span>{submission.address}</span>
             <span>{submission.jurisdiction}</span>
             <span>{PERMIT_TYPE_LABELS[submission.permitType]}</span>
@@ -275,13 +270,13 @@ export function ReportView({
         {/* Review metadata + verdict */}
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            <p className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
               Revision {review.revisionNumber}
             </p>
-            <p className="mt-0.5 text-sm text-zinc-500">{formatDateLong(review.createdAt)}</p>
+            <p className="mt-0.5 text-sm text-zinc-600">{formatDateLong(review.createdAt)}</p>
           </div>
           <span
-            className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold ${VERDICT_STYLES[review.verdict]}`}
+            className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold ${VERDICT_STYLES[review.verdict]}`}
           >
             {VERDICT_LABELS[review.verdict]}
           </span>
@@ -289,7 +284,7 @@ export function ReportView({
 
         {/* Summary */}
         <section className="mb-8">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-600">
             Summary
           </h2>
           <p className="text-sm leading-relaxed text-zinc-700">{review.summary}</p>
@@ -298,13 +293,13 @@ export function ReportView({
         {/* Issues */}
         {issueGroups.length > 0 && (
           <section className="mb-8">
-            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-600">
               Issues ({review.issues.length})
             </h2>
             <div className="space-y-4">
               {issueGroups.map(({ severity, items }) => (
                 <div key={severity}>
-                  <p className="mb-1.5 text-xs font-semibold text-zinc-500">
+                  <p className="mb-1.5 text-xs font-semibold text-zinc-600">
                     {SEVERITY_LABELS[severity]}
                   </p>
                   <div className="space-y-2">
@@ -343,13 +338,13 @@ export function ReportView({
         {/* Missing documents */}
         {review.missingDocs.length > 0 && (
           <section className="mb-8">
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-600">
               Missing Documentation
             </h2>
             <ul className="space-y-1">
               {review.missingDocs.map((doc, i) => (
                 <li key={i} className="flex items-start gap-2 text-sm text-zinc-600">
-                  <span className="mt-0.5 shrink-0 text-zinc-300">–</span>
+                  <span className="mt-0.5 shrink-0 text-zinc-600">–</span>
                   {doc}
                 </li>
               ))}
@@ -359,11 +354,11 @@ export function ReportView({
 
         {/* Document coverage — computed from snapshot, time-consistent with this review */}
         <section className="mb-8">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-400">
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-zinc-600">
             Document Coverage at Review Time
           </h2>
           {snapshotArtifacts.length === 0 ? (
-            <p className="text-sm text-zinc-400">No documents were attached at the time of this review.</p>
+            <p className="text-sm text-zinc-600">No documents were attached at the time of this review.</p>
           ) : (
             <ul className="space-y-1.5">
               {profile.requiredDocuments.map((doc, i) => {
@@ -373,12 +368,12 @@ export function ReportView({
                   <li key={i} className="flex items-start gap-2 text-sm">
                     <span
                       className={`mt-0.5 shrink-0 text-xs font-semibold ${
-                        isCovered ? "text-green-600" : isLikely ? "text-amber-500" : "text-zinc-300"
+                        isCovered ? "text-green-700" : isLikely ? "text-amber-700" : "text-zinc-600"
                       }`}
                     >
                       {isCovered ? "✓" : isLikely ? "~" : "–"}
                     </span>
-                    <span className={isCovered ? "text-zinc-700" : "text-zinc-500"}>{doc}</span>
+                    <span className={isCovered ? "text-zinc-700" : "text-zinc-600"}>{doc}</span>
                   </li>
                 );
               })}
@@ -388,14 +383,14 @@ export function ReportView({
 
         {/* Footer */}
         {rulePacksLabel && (
-          <p className="mb-1 text-xs text-zinc-400">Rule packs: {rulePacksLabel}</p>
+          <p className="mb-1 text-xs text-zinc-600">Rule packs: {rulePacksLabel}</p>
         )}
         {hasJurisdictionRuleEvidence(review.issues) && (
-          <p className="mb-2 text-xs text-zinc-400">
+          <p className="mb-2 text-xs text-zinc-600">
             Sources are provided for review context; the applicable authority having jurisdiction remains authoritative.
           </p>
         )}
-        <div className="border-t border-zinc-100 pt-4 text-xs text-zinc-300">
+        <div className="border-t border-zinc-100 pt-4 text-xs text-zinc-600">
           Generated by Counterparty · {formatDateLong(generatedAt)}
         </div>
       </div>

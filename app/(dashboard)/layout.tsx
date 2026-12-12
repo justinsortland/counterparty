@@ -24,7 +24,7 @@ export default async function DashboardLayout({
     <AppShell
       sidebarFooter={
         <>
-          <p className="truncate px-1 text-xs text-zinc-400 mb-2">{user.email}</p>
+          <p className="hidden truncate px-1 text-xs text-zinc-600 sm:block md:mb-2">{user.email}</p>
           <SignOutButton />
         </>
       }

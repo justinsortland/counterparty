@@ -17,7 +17,7 @@ export default function DemoLayout({ children }: { children: React.ReactNode }) 
   return (
     <AppShell
       navLinks={NAV_LINKS}
-      sidebarFooter={<p className="px-1 text-xs text-zinc-500">Sample workspace</p>}
+      sidebarFooter={<p className="px-1 text-xs text-zinc-600">Sample workspace</p>}
     >
       <DemoBanner />
       {children}

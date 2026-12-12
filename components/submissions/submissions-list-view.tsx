@@ -22,8 +22,8 @@ export function SubmissionsListView({
   const submissionsHref = `${basePath}/submissions`;
 
   return (
-    <div className="p-8">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="px-4 py-6 sm:p-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-semibold text-zinc-900">Submissions</h1>
         <div className="flex items-center gap-2">
           {headerActions}
@@ -40,7 +40,7 @@ export function SubmissionsListView({
             </p>
             <Link
               href={submissionsHref}
-              className="mt-3 inline-block text-sm text-zinc-500 hover:text-zinc-700"
+              className="mt-3 inline-block text-sm text-zinc-600 hover:text-zinc-900"
             >
               {hasSearchOnly ? "Clear search" : "Clear filters"}
             </Link>
@@ -48,7 +48,7 @@ export function SubmissionsListView({
         ) : (
           <div className="rounded-lg border border-dashed border-zinc-200 py-20 text-center">
             <p className="text-base font-semibold text-zinc-900">No submissions yet</p>
-            <p className="mt-2 text-sm text-zinc-500">
+            <p className="mt-2 text-sm text-zinc-600">
               Create your first permit submission to get an AI review.
             </p>
             {emptyAction && <div className="mt-6">{emptyAction}</div>}

@@ -43,11 +43,11 @@ export default async function EditSubmissionPage({
   if (!submission) redirect("/submissions");
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       <div className="mb-6">
         <Link
           href={`/submissions/${id}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
-          className="text-sm text-zinc-400 hover:text-zinc-600"
+          className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
         >
           ← Submission
         </Link>

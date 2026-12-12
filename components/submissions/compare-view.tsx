@@ -60,7 +60,7 @@ export function CompareView({
       <div className="flex items-center justify-between border-b border-zinc-100 px-8 py-3 print:hidden">
         <Link
           href={`${basePath}/submissions/${submission.id}`}
-          className="text-sm text-zinc-400 hover:text-zinc-600"
+          className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
         >
           ← Submission
         </Link>
@@ -70,34 +70,34 @@ export function CompareView({
       <div className="px-8 py-8 print:px-0 print:py-0">
         {/* Print-only header */}
         <div className="hidden print:block mb-8 border-b border-zinc-200 pb-6">
-          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-zinc-400">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-zinc-600">
             Revision Comparison
           </p>
           <h1 className="text-2xl font-bold text-zinc-900">{submission.title}</h1>
-          <p className="mt-2 text-sm text-zinc-500">
+          <p className="mt-2 text-sm text-zinc-600">
             Revision {fromRevNum} → Revision {toRevNum}
           </p>
-          <p className="mt-0.5 text-xs text-zinc-400">{formatDateLong(generatedAt)}</p>
+          <p className="mt-0.5 text-xs text-zinc-600">{formatDateLong(generatedAt)}</p>
         </div>
 
         {/* Screen-only page title */}
         <div className="mb-6 print:hidden">
           <h1 className="text-lg font-semibold text-zinc-900">Compare Revisions</h1>
-          <p className="mt-1 text-sm text-zinc-500">{submission.title}</p>
+          <p className="mt-1 text-sm text-zinc-600">{submission.title}</p>
         </div>
 
         <div className="flex flex-col gap-6 max-w-2xl">
           {/* Revision selector — screen only */}
           <form method="GET" className="flex items-end gap-3 flex-wrap print:hidden">
             <div className="flex flex-col gap-1">
-              <label htmlFor="from" className="text-xs font-medium text-zinc-500">
+              <label htmlFor="from" className="text-xs font-medium text-zinc-600">
                 From
               </label>
               <select
                 id="from"
                 name="from"
                 defaultValue={fromRevNum}
-                className="rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-ring/20"
+                className="rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 outline-none focus:border-ring focus:ring-2 focus:ring-ring"
               >
                 {sortedRevNums.map((n) => (
                   <option key={n} value={n}>
@@ -107,14 +107,14 @@ export function CompareView({
               </select>
             </div>
             <div className="flex flex-col gap-1">
-              <label htmlFor="to" className="text-xs font-medium text-zinc-500">
+              <label htmlFor="to" className="text-xs font-medium text-zinc-600">
                 To
               </label>
               <select
                 id="to"
                 name="to"
                 defaultValue={toRevNum}
-                className="rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-ring/20"
+                className="rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 outline-none focus:border-ring focus:ring-2 focus:ring-ring"
               >
                 {sortedRevNums.map((n) => (
                   <option key={n} value={n}>
@@ -135,10 +135,10 @@ export function CompareView({
           <div className="grid grid-cols-2 gap-4">
             {/* From */}
             <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3">
-              <p className="mb-1 text-xs font-medium text-zinc-400">
+              <p className="mb-1 text-xs font-medium text-zinc-600">
                 Revision {fromRevNum}
               </p>
-              <p className="text-xs text-zinc-400">{formatDate(fromReview.createdAt)}</p>
+              <p className="text-xs text-zinc-600">{formatDate(fromReview.createdAt)}</p>
               <span
                 className={`mt-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[fromReview.verdict]}`}
               >
@@ -148,10 +148,10 @@ export function CompareView({
 
             {/* To */}
             <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3">
-              <p className="mb-1 text-xs font-medium text-zinc-400">
+              <p className="mb-1 text-xs font-medium text-zinc-600">
                 Revision {toRevNum}
               </p>
-              <p className="text-xs text-zinc-400">{formatDate(toReview.createdAt)}</p>
+              <p className="text-xs text-zinc-600">{formatDate(toReview.createdAt)}</p>
               <span
                 className={`mt-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[toReview.verdict]}`}
               >
@@ -161,7 +161,7 @@ export function CompareView({
           </div>
 
           {sameRevision ? (
-            <p className="text-sm text-zinc-400">
+            <p className="text-sm text-zinc-600">
               Select two different revisions to compare.
             </p>
           ) : (
@@ -169,13 +169,13 @@ export function CompareView({
               {/* Delta — issues */}
               <div className="rounded-lg border border-zinc-200 bg-white">
                 <div className="border-b border-zinc-100 px-5 py-3.5">
-                  <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
                     Issue Changes
                   </h2>
                 </div>
                 <div className="px-5 py-4 space-y-5">
                   {!delta!.hasChanges && delta!.docsResolved.length === 0 && delta!.docsAdded.length === 0 ? (
-                    <p className="text-sm text-zinc-400">No changes between these two revisions.</p>
+                    <p className="text-sm text-zinc-600">No changes between these two revisions.</p>
                   ) : (
                     <>
                       {/* Resolved issues */}
@@ -187,7 +187,7 @@ export function CompareView({
                           <div className="space-y-2">
                             {delta!.resolved.map((issue, i) => (
                               <div key={i} className="flex items-start gap-2 text-sm">
-                                <span className="mt-0.5 shrink-0 font-semibold text-green-600">✓</span>
+                                <span className="mt-0.5 shrink-0 font-semibold text-green-700">✓</span>
                                 <span>
                                   <span
                                     className={`mr-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${SEVERITY_STYLES[issue.severity]}`}
@@ -213,7 +213,7 @@ export function CompareView({
                           <div className="space-y-2">
                             {delta!.introduced.map((issue, i) => (
                               <div key={i} className="flex items-start gap-2 text-sm">
-                                <span className="mt-0.5 shrink-0 font-semibold text-red-500">+</span>
+                                <span className="mt-0.5 shrink-0 font-semibold text-red-700">+</span>
                                 <span>
                                   <span
                                     className={`mr-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${SEVERITY_STYLES[issue.severity]}`}
@@ -233,12 +233,12 @@ export function CompareView({
                       {/* Still present — shown only alongside other changes */}
                       {delta!.persisted.length > 0 && (delta!.resolved.length > 0 || delta!.introduced.length > 0) && (
                         <div>
-                          <p className="mb-2 text-xs font-semibold text-zinc-400">
+                          <p className="mb-2 text-xs font-semibold text-zinc-600">
                             Still present ({delta!.persisted.length})
                           </p>
                           <div className="space-y-2">
                             {delta!.persisted.map((issue, i) => (
-                              <div key={i} className="flex items-start gap-2 text-sm text-zinc-500">
+                              <div key={i} className="flex items-start gap-2 text-sm text-zinc-600">
                                 <span className="mt-0.5 shrink-0">→</span>
                                 <span>
                                   <span className="font-medium">{issue.category}</span>
@@ -259,7 +259,7 @@ export function CompareView({
               {(delta!.docsResolved.length > 0 || delta!.docsAdded.length > 0 || docsPersisted.length > 0) && (
                 <div className="rounded-lg border border-zinc-200 bg-white">
                   <div className="border-b border-zinc-100 px-5 py-3.5">
-                    <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
                       Missing Document Changes
                     </h2>
                   </div>
@@ -272,7 +272,7 @@ export function CompareView({
                         <ul className="space-y-1">
                           {delta!.docsResolved.map((doc, i) => (
                             <li key={i} className="flex items-start gap-2 text-sm text-zinc-600">
-                              <span className="mt-0.5 shrink-0 font-semibold text-green-600">✓</span>
+                              <span className="mt-0.5 shrink-0 font-semibold text-green-700">✓</span>
                               {doc}
                             </li>
                           ))}
@@ -287,7 +287,7 @@ export function CompareView({
                         <ul className="space-y-1">
                           {delta!.docsAdded.map((doc, i) => (
                             <li key={i} className="flex items-start gap-2 text-sm text-zinc-600">
-                              <span className="mt-0.5 shrink-0 font-semibold text-amber-500">+</span>
+                              <span className="mt-0.5 shrink-0 font-semibold text-amber-700">+</span>
                               {doc}
                             </li>
                           ))}
@@ -296,12 +296,12 @@ export function CompareView({
                     )}
                     {docsPersisted.length > 0 && (
                       <div>
-                        <p className="mb-1.5 text-xs font-semibold text-zinc-400">
+                        <p className="mb-1.5 text-xs font-semibold text-zinc-600">
                           Still missing ({docsPersisted.length})
                         </p>
                         <ul className="space-y-1">
                           {docsPersisted.map((doc, i) => (
-                            <li key={i} className="flex items-start gap-2 text-sm text-zinc-500">
+                            <li key={i} className="flex items-start gap-2 text-sm text-zinc-600">
                               <span className="mt-0.5 shrink-0">–</span>
                               {doc}
                             </li>
@@ -316,19 +316,19 @@ export function CompareView({
               {/* Summaries */}
               <div className="rounded-lg border border-zinc-200 bg-white">
                 <div className="border-b border-zinc-100 px-5 py-3.5">
-                  <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
                     Summaries
                   </h2>
                 </div>
                 <div className="divide-y divide-zinc-100">
                   <div className="px-5 py-4">
-                    <p className="mb-1.5 text-xs font-semibold text-zinc-400">
+                    <p className="mb-1.5 text-xs font-semibold text-zinc-600">
                       Revision {fromRevNum}
                     </p>
                     <p className="text-sm leading-relaxed text-zinc-700">{fromReview.summary}</p>
                   </div>
                   <div className="px-5 py-4">
-                    <p className="mb-1.5 text-xs font-semibold text-zinc-400">
+                    <p className="mb-1.5 text-xs font-semibold text-zinc-600">
                       Revision {toRevNum}
                     </p>
                     <p className="text-sm leading-relaxed text-zinc-700">{toReview.summary}</p>
@@ -337,7 +337,7 @@ export function CompareView({
               </div>
 
               {/* Print-only footer */}
-              <div className="hidden print:block border-t border-zinc-100 pt-4 text-xs text-zinc-300">
+              <div className="hidden print:block border-t border-zinc-100 pt-4 text-xs text-zinc-600">
                 Generated by Counterparty · {formatDateLong(generatedAt)}
               </div>
             </>

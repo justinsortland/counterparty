@@ -53,10 +53,10 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
   if (!formatted) return null;
 
   return (
-    <p className="mt-2 text-xs text-zinc-400">
+    <p className="mt-2 text-xs text-zinc-600">
       {formatted.label}
-      <span className="mx-1 text-zinc-300">·</span>
-      <span className="text-zinc-400">Unverified</span>
+      <span className="mx-1 text-zinc-600">·</span>
+      <span className="text-zinc-600">Unverified</span>
       <br />
       {formatted.value}
     </p>
@@ -89,11 +89,11 @@ function IssueRemediationSection({
     <div className="mt-2 rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
       <p className="text-xs font-semibold text-blue-800">
         {REMEDIATION_HEADING}
-        <span className="ml-1.5 font-normal text-blue-400">· {formatted.label}</span>
+        <span className="ml-1.5 font-normal text-blue-700">· {formatted.label}</span>
       </p>
       <p className="mt-0.5 text-sm text-blue-900">{formatted.action}</p>
       {formatted.target && (
-        <p className="mt-0.5 text-xs text-blue-600">Required document: {formatted.target}</p>
+        <p className="mt-0.5 text-xs text-blue-700">Required document: {formatted.target}</p>
       )}
     </div>
   );
@@ -126,7 +126,7 @@ function IssueEvidence({ evidence }: { evidence: unknown }) {
 
   return (
     <details className="group mt-2">
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs text-zinc-400 hover:text-zinc-600">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs text-zinc-600 hover:text-zinc-900">
         Evidence
         <span className="inline-block text-[10px] transition-transform group-open:rotate-90">
           ›
@@ -134,24 +134,24 @@ function IssueEvidence({ evidence }: { evidence: unknown }) {
       </summary>
       <ul className="mt-1 space-y-1 pl-3">
         {items.map((item, i) => (
-          <li key={i} className="text-xs text-zinc-500">
+          <li key={i} className="text-xs text-zinc-600">
             {item.text}
             {item.excerpt && (
-              <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-500">
+              <blockquote className="mt-0.5 border-l-2 border-zinc-200 pl-2 italic text-zinc-600">
                 {item.excerpt}
               </blockquote>
             )}
             {item.officialSource && (
-              <p className="mt-0.5 text-zinc-400">
+              <p className="mt-0.5 text-zinc-600">
                 Official source
                 {item.officialSource.sourceUrl ? (
                   <>
-                    <span className="mx-1 text-zinc-300">·</span>
+                    <span className="mx-1 text-zinc-600">·</span>
                     <a
                       href={item.officialSource.sourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="underline underline-offset-2 hover:text-zinc-600"
+                      className="underline underline-offset-2 hover:text-zinc-900"
                     >
                       {item.officialSource.sourceName ?? "View source"}
                     </a>
@@ -159,7 +159,7 @@ function IssueEvidence({ evidence }: { evidence: unknown }) {
                 ) : (
                   item.officialSource.sourceName && (
                     <>
-                      <span className="mx-1 text-zinc-300">·</span>
+                      <span className="mx-1 text-zinc-600">·</span>
                       {item.officialSource.sourceName}
                     </>
                   )
@@ -260,13 +260,13 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
       {/* Missing docs */}
       {review.missingDocs.length > 0 && (
         <div className="mb-4">
-          <p className="mb-1.5 text-xs font-medium text-zinc-400">
+          <p className="mb-1.5 text-xs font-medium text-zinc-600">
             Missing Documentation
           </p>
           <ul className="space-y-1">
             {review.missingDocs.map((doc, i) => (
               <li key={i} className="flex items-start gap-2 text-sm text-zinc-600">
-                <span className="mt-1 text-zinc-300">–</span>
+                <span className="mt-1 text-zinc-600">–</span>
                 {doc}
               </li>
             ))}
@@ -276,28 +276,28 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
 
       {/* Artifact snapshot */}
       <div className="pt-3 border-t border-zinc-100">
-        <p className="mb-1.5 text-xs font-medium text-zinc-400">
+        <p className="mb-1.5 text-xs font-medium text-zinc-600">
           Documents at review time
         </p>
         {parsedArtifacts.length > 0 ? (
           <ul className="space-y-0.5">
             {parsedArtifacts.map((a, i) => (
-              <li key={i} className="text-xs text-zinc-500">
+              <li key={i} className="text-xs text-zinc-600">
                 {a.fileName}
                 {a.documentLabel && (
-                  <span className="ml-1.5 text-zinc-400">[{a.documentLabel}]</span>
+                  <span className="ml-1.5 text-zinc-600">[{a.documentLabel}]</span>
                 )}
-                <span className="ml-1.5 text-zinc-300">{formatBytes(a.sizeBytes)}</span>
+                <span className="ml-1.5 text-zinc-600">{formatBytes(a.sizeBytes)}</span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-xs text-zinc-400">None attached</p>
+          <p className="text-xs text-zinc-600">None attached</p>
         )}
       </div>
 
       {/* Review details — visually secondary execution provenance, not a debug panel */}
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-zinc-100 pt-3 text-xs text-zinc-300">
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-zinc-100 pt-3 text-xs text-zinc-600">
         {review.modelVersion && <span>Model: {review.modelVersion}</span>}
         {review.promptVersion && <span>Prompt: {review.promptVersion}</span>}
         <span>
@@ -307,7 +307,7 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
         <span>Generated: {formatDate(review.createdAt)}</span>
       </div>
       {hasJurisdictionRuleEvidence(review.issues) && (
-        <p className="mt-1.5 text-xs text-zinc-300">
+        <p className="mt-1.5 text-xs text-zinc-600">
           Sources are provided for review context; the applicable authority having jurisdiction remains authoritative.
         </p>
       )}
@@ -326,11 +326,11 @@ function ReviewDeltaSection({
 
   return (
     <div className="mb-4 rounded-lg border border-zinc-100 bg-zinc-50 px-4 py-3">
-      <p className="mb-2 text-xs font-medium text-zinc-400">
+      <p className="mb-2 text-xs font-medium text-zinc-600">
         Changes since revision {previousReview.revisionNumber}
       </p>
       {!delta.hasChanges ? (
-        <p className="text-xs text-zinc-400">No changes since the previous review.</p>
+        <p className="text-xs text-zinc-600">No changes since the previous review.</p>
       ) : (
         <div className="space-y-2">
           {delta.resolved.length > 0 && (
@@ -339,7 +339,7 @@ function ReviewDeltaSection({
               <ul className="space-y-0.5">
                 {delta.resolved.map((issue, i) => (
                   <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-green-600">✓</span>
+                    <span className="mt-0.5 shrink-0 font-semibold text-green-700">✓</span>
                     <span>
                       <span className="font-medium">{issue.category}</span>
                       {": "}
@@ -356,7 +356,7 @@ function ReviewDeltaSection({
               <ul className="space-y-0.5">
                 {delta.introduced.map((issue, i) => (
                   <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-red-500">+</span>
+                    <span className="mt-0.5 shrink-0 font-semibold text-red-700">+</span>
                     <span>
                       <span className="font-medium">{issue.category}</span>
                       {": "}
@@ -369,10 +369,10 @@ function ReviewDeltaSection({
           )}
           {delta.persisted.length > 0 && (delta.resolved.length > 0 || delta.introduced.length > 0) && (
             <div>
-              <p className="mb-1 text-xs font-medium text-zinc-500">Still present</p>
+              <p className="mb-1 text-xs font-medium text-zinc-600">Still present</p>
               <ul className="space-y-0.5">
                 {delta.persisted.map((issue, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-500">
+                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
                     <span className="mt-0.5 shrink-0">→</span>
                     <span>
                       <span className="font-medium">{issue.category}</span>
@@ -390,7 +390,7 @@ function ReviewDeltaSection({
               <ul className="space-y-0.5">
                 {delta.docsResolved.map((doc, i) => (
                   <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-green-600">✓</span>
+                    <span className="mt-0.5 shrink-0 font-semibold text-green-700">✓</span>
                     {doc}
                   </li>
                 ))}
@@ -403,7 +403,7 @@ function ReviewDeltaSection({
               <ul className="space-y-0.5">
                 {delta.docsAdded.map((doc, i) => (
                   <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-amber-600">+</span>
+                    <span className="mt-0.5 shrink-0 font-semibold text-amber-700">+</span>
                     {doc}
                   </li>
                 ))}
@@ -432,11 +432,11 @@ export function ReviewCard({
   const header = (
     <div className={`border-l-2 pl-3 ${VERDICT_BORDER[review.verdict]}`}>
       <div className="flex items-center gap-2.5">
-        <span className="text-xs font-semibold text-zinc-500">
+        <span className="text-xs font-semibold text-zinc-600">
           Revision {review.revisionNumber}
         </span>
         {isLatest && (
-          <span className="inline-flex items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-500">
+          <span className="inline-flex items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">
             Latest
           </span>
         )}
@@ -445,7 +445,7 @@ export function ReviewCard({
         >
           {VERDICT_LABELS[review.verdict]}
         </span>
-        <span className="ml-auto text-xs text-zinc-400">
+        <span className="ml-auto text-xs text-zinc-600">
           {formatDate(review.createdAt)}
         </span>
       </div>
@@ -470,7 +470,7 @@ export function ReviewCard({
       <summary className="flex cursor-pointer list-none items-center gap-3 py-4">
         <div className={`flex-1 border-l-2 pl-3 ${VERDICT_BORDER[review.verdict]}`}>
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-semibold text-zinc-500">
+            <span className="text-xs font-semibold text-zinc-600">
               Revision {review.revisionNumber}
             </span>
             <span
@@ -478,11 +478,11 @@ export function ReviewCard({
             >
               {VERDICT_LABELS[review.verdict]}
             </span>
-            <span className="text-xs text-zinc-400">{formatDate(review.createdAt)}</span>
+            <span className="text-xs text-zinc-600">{formatDate(review.createdAt)}</span>
             <IssueSummaryChips issues={review.issues} />
           </div>
         </div>
-        <span className="inline-block shrink-0 text-sm text-zinc-300 transition-transform group-open:rotate-90">
+        <span className="inline-block shrink-0 text-sm text-zinc-600 transition-transform group-open:rotate-90">
           ›
         </span>
       </summary>
@@ -492,7 +492,7 @@ export function ReviewCard({
           <div className="mt-3 pt-3 border-t border-zinc-100">
             <Link
               href={`${submissionHref}/compare?from=${review.revisionNumber}&to=${nextRevisionNumber}`}
-              className="text-xs text-zinc-400 hover:text-zinc-600"
+              className="text-xs text-zinc-600 hover:text-zinc-900"
             >
               Compare rev {review.revisionNumber} → rev {nextRevisionNumber}
             </Link>

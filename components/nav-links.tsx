@@ -20,18 +20,19 @@ export function NavLinks({ links = APP_LINKS }: { links?: NavLink[] }) {
   const pathname = usePathname();
 
   return (
-    <nav className="flex flex-col gap-0.5">
+    <nav aria-label="Main" className="flex gap-1 md:flex-col md:gap-0.5">
       {links.map(({ label, href, exact }) => {
         const active = pathname === href || (!exact && pathname.startsWith(href + "/"));
         return (
           <Link
             key={href}
             href={href}
+            aria-current={active ? "page" : undefined}
             className={cn(
-              "rounded-md px-3 py-1.5 text-sm transition-colors",
+              "tap-target rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "bg-zinc-100 font-medium text-zinc-900"
-                : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-700"
+                ? "bg-zinc-200/70 font-medium text-zinc-900"
+                : "text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900"
             )}
           >
             {label}

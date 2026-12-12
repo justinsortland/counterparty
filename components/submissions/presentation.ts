@@ -51,6 +51,12 @@ export const VERDICT_LABELS: Record<ReviewVerdict, string> = {
   LIKELY_REJECT: "Likely Reject",
 };
 
+export const SEVERITY_LABELS: Record<IssueSeverity, string> = {
+  CRITICAL: "Critical",
+  MAJOR: "Major",
+  MINOR: "Minor",
+};
+
 export const SEVERITY_STYLES: Record<IssueSeverity, string> = {
   CRITICAL: "bg-red-50 text-red-700",
   MAJOR: "bg-amber-50 text-amber-700",
@@ -79,5 +85,13 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const TH = "px-4 py-2.5 text-left text-xs font-medium text-zinc-500";
+export function formatReviewCount(count: number): string {
+  if (count === 0) return "No reviews";
+  return count === 1 ? "1 review" : `${count} reviews`;
+}
+
+export const TH = "px-4 py-2.5 text-left text-xs font-medium text-zinc-600";
 export const TD = "px-4 py-3 text-sm";
+// Table cells hidden on narrow screens, where the first column repeats their
+// values in a line under the title.
+export const WIDE_ONLY = "hidden lg:table-cell";

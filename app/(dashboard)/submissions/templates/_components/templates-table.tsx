@@ -54,8 +54,9 @@ function formatDate(iso: string): string {
   }).format(new Date(iso));
 }
 
-const TH = "px-4 py-2.5 text-left text-xs font-medium text-zinc-500";
+const TH = "px-4 py-2.5 text-left text-xs font-medium text-zinc-600";
 const TD = "px-4 py-3 text-sm";
+const WIDE_ONLY = "hidden lg:table-cell";
 
 // ---------------------------------------------------------------------------
 // Component
@@ -136,7 +137,7 @@ export function TemplatesTable({ templates, returnTo }: { templates: TemplateRow
           <button
             type="button"
             onClick={() => setSelectedIds(new Set())}
-            className="ml-auto text-xs text-zinc-400 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="ml-auto text-xs text-zinc-600 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Clear selection
           </button>
@@ -158,9 +159,9 @@ export function TemplatesTable({ templates, returnTo }: { templates: TemplateRow
                 />
               </th>
               <th className={TH}>Name</th>
-              <th className={TH}>Permit Type</th>
-              <th className={TH}>Project Type</th>
-              <th className={TH}>Saved</th>
+              <th className={`${TH} ${WIDE_ONLY}`}>Permit Type</th>
+              <th className={`${TH} ${WIDE_ONLY}`}>Project Type</th>
+              <th className={`${TH} ${WIDE_ONLY}`}>Saved</th>
               <th className={`${TH} w-px`}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -183,28 +184,34 @@ export function TemplatesTable({ templates, returnTo }: { templates: TemplateRow
                     aria-label={`Select ${t.name}`}
                   />
                 </td>
-                <td className={`${TD} font-semibold text-zinc-900`}>{t.name}</td>
-                <td className={TD}>
+                <td className={`${TD} font-semibold text-zinc-900`}>
+                  {t.name}
+                  <p className="mt-1 text-xs font-normal text-zinc-600 lg:hidden">
+                    {PERMIT_TYPE_LABELS[t.permitType]} · {PROJECT_TYPE_LABELS[t.projectType]} ·{" "}
+                    {formatDate(t.createdAt)}
+                  </p>
+                </td>
+                <td className={`${TD} ${WIDE_ONLY}`}>
                   <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600">
                     {PERMIT_TYPE_LABELS[t.permitType]}
                   </span>
                 </td>
-                <td className={`${TD} text-zinc-500`}>
+                <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>
                   {PROJECT_TYPE_LABELS[t.projectType]}
                 </td>
-                <td className={`${TD} text-zinc-400`}>{formatDate(t.createdAt)}</td>
-                <td className={`${TD} whitespace-nowrap`}>
-                  <div className="flex items-center justify-end gap-3">
+                <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>{formatDate(t.createdAt)}</td>
+                <td className={`${TD} lg:whitespace-nowrap`}>
+                  <div className="flex flex-col items-end gap-2 lg:flex-row lg:items-center lg:justify-end lg:gap-3">
                     <Link
                       href={`/submissions/new?template=${t.id}`}
-                      className="text-sm text-zinc-500 hover:text-zinc-700"
+                      className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
                     >
                       Use
                     </Link>
                     <DuplicateTemplateButton templateId={t.id} />
                     <Link
                       href={`/submissions/templates/${t.id}/edit${returnTo !== "/submissions/templates" ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
-                      className="text-sm text-zinc-500 hover:text-zinc-700"
+                      className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
                     >
                       Edit
                     </Link>

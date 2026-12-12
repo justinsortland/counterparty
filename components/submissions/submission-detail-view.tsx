@@ -75,7 +75,7 @@ function DetailRow({
 }) {
   return (
     <div className="flex gap-4 py-3 border-b border-zinc-100 last:border-0">
-      <span className="w-36 shrink-0 text-sm text-zinc-400">{label}</span>
+      <span className="w-36 shrink-0 text-sm text-zinc-600">{label}</span>
       <span className="text-sm text-zinc-900">{children}</span>
     </div>
   );
@@ -91,7 +91,7 @@ function Section({
   return (
     <div className="rounded-lg border border-zinc-200 bg-white">
       <div className="border-b border-zinc-100 px-5 py-3.5">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
           {title}
         </h2>
       </div>
@@ -133,7 +133,7 @@ function JurisdictionResolutionDetail({
 
   switch (display.status) {
     case "UNRESOLVED":
-      value = <span className="text-zinc-400">Not resolved</span>;
+      value = <span className="text-zinc-600">Not resolved</span>;
       helper = "Counterparty could not determine a trusted permitting authority from this address.";
       break;
     case "STATE_RESOLVED":
@@ -157,12 +157,12 @@ function JurisdictionResolutionDetail({
       sourceLink = getJurisdictionSourceLink(display.jurisdictionId);
       break;
     case "AMBIGUOUS":
-      value = <span className="text-zinc-400">Needs confirmation</span>;
+      value = <span className="text-zinc-600">Needs confirmation</span>;
       helper =
         "Counterparty could not uniquely determine the local permitting authority for this address.";
       break;
     case "UNKNOWN":
-      value = <span className="text-zinc-400">Not resolved</span>;
+      value = <span className="text-zinc-600">Not resolved</span>;
       break;
   }
 
@@ -171,28 +171,28 @@ function JurisdictionResolutionDetail({
       {notice}
       <DetailRow label={rowLabel}>{value}</DetailRow>
       <div className="py-3 border-b border-zinc-100 last:border-0">
-        {helper && <p className="text-xs text-zinc-400">{helper}</p>}
+        {helper && <p className="text-xs text-zinc-600">{helper}</p>}
         {showLocalCoverageNote && (
-          <p className="mt-1 text-xs text-zinc-400">
+          <p className="mt-1 text-xs text-zinc-600">
             Jurisdiction resolution identifies the permitting authority; local rule coverage may vary.
           </p>
         )}
         {showConfirm && confirmAction}
         {sourceLink && (
-          <p className="mt-1 text-xs text-zinc-400">
+          <p className="mt-1 text-xs text-zinc-600">
             Authority source
-            <span className="mx-1 text-zinc-300">·</span>
+            <span className="mx-1 text-zinc-600">·</span>
             <a
               href={sourceLink.sourceUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-zinc-600"
+              className="underline underline-offset-2 hover:text-zinc-900"
             >
               {sourceLink.sourceName}
             </a>
           </p>
         )}
-        <p className="mt-1.5 text-xs text-zinc-300">
+        <p className="mt-1.5 text-xs text-zinc-600">
           This product uses the Census Bureau Data API but is not endorsed or certified by the Census
           Bureau.
         </p>
@@ -222,12 +222,12 @@ function CoastalZoneDetail({
     <>
       <DetailRow label="Coastal Zone">{COASTAL_ZONE_STATUS_LABELS[status]}</DetailRow>
       <div className="py-3 border-b border-zinc-100 last:border-0">
-        <p className="text-xs text-zinc-400">
+        <p className="text-xs text-zinc-600">
           Coastal Zone status is a screening result used for rule applicability; boundary-edge cases may
           require authority review.
         </p>
         {status !== "UNKNOWN" && (
-          <p className="mt-1 text-xs text-zinc-400">Source: California Coastal Commission boundary data</p>
+          <p className="mt-1 text-xs text-zinc-600">Source: California Coastal Commission boundary data</p>
         )}
       </div>
     </>
@@ -273,12 +273,12 @@ export function SubmissionDetailView({
   const coverage = computeCoverage(profile.requiredDocuments, attachments);
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       {/* Header */}
       <div className="mb-6">
         <Link
           href={backUrl}
-          className="text-sm text-zinc-400 hover:text-zinc-600"
+          className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
         >
           ← Submissions
         </Link>
@@ -294,14 +294,14 @@ export function SubmissionDetailView({
                 {STATUS_LABELS[submission.status]}
               </span>
             </div>
-            <p className="mt-1 text-sm text-zinc-500">{submission.address}</p>
+            <p className="mt-1 text-sm text-zinc-600">{submission.address}</p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
             {leadingActions}
             {submission.reviews.length > 0 && (
               <Link
                 href={`${submissionHref}/report`}
-                className="text-sm text-zinc-500 hover:text-zinc-700"
+                className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
               >
                 Print report
               </Link>
@@ -309,7 +309,7 @@ export function SubmissionDetailView({
             {submission.reviews.length >= 2 && (
               <Link
                 href={`${submissionHref}/compare`}
-                className="text-sm text-zinc-500 hover:text-zinc-700"
+                className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
               >
                 Compare revisions
               </Link>
@@ -354,7 +354,7 @@ export function SubmissionDetailView({
         {/* Expected Documents */}
         <Section title="Expected Documents">
           <div className="py-4">
-            <p className="mb-3 text-xs text-zinc-400">{profile.displayName}</p>
+            <p className="mb-3 text-xs text-zinc-600">{profile.displayName}</p>
             <ul className="mb-4 space-y-1.5">
               {profile.requiredDocuments.map((doc, i) => {
                 const isCovered = coverage.covered.includes(doc);
@@ -365,15 +365,15 @@ export function SubmissionDetailView({
                     <span
                       className={`mt-0.5 shrink-0 text-xs font-semibold ${
                         isCovered
-                          ? "text-green-600"
+                          ? "text-green-700"
                           : isLikelyCovered
-                          ? "text-amber-500"
-                          : "text-zinc-300"
+                          ? "text-amber-700"
+                          : "text-zinc-600"
                       }`}
                     >
                       {isCovered ? "✓" : isLikelyCovered ? "~" : "–"}
                     </span>
-                    <span className={isCovered ? "text-zinc-700" : "text-zinc-500"}>
+                    <span className={isCovered ? "text-zinc-700" : "text-zinc-600"}>
                       {doc}
                     </span>
                   </li>
@@ -384,7 +384,7 @@ export function SubmissionDetailView({
               (lc) => !profile.requiredDocuments.includes(lc.docLabel)
             ).length > 0 && (
               <div className="mb-3 pt-3 border-t border-zinc-100">
-                <p className="mb-1.5 text-xs font-medium text-zinc-400">
+                <p className="mb-1.5 text-xs font-medium text-zinc-600">
                   Likely covered by attached bundle
                 </p>
                 <ul className="space-y-1">
@@ -392,12 +392,12 @@ export function SubmissionDetailView({
                     .filter((lc) => !profile.requiredDocuments.includes(lc.docLabel))
                     .map((lc, i) => (
                       <li key={i} className="flex items-start gap-2 text-sm">
-                        <span className="mt-0.5 shrink-0 text-xs font-semibold text-amber-500">
+                        <span className="mt-0.5 shrink-0 text-xs font-semibold text-amber-700">
                           ~
                         </span>
-                        <span className="text-zinc-500">
+                        <span className="text-zinc-600">
                           {lc.docLabel}
-                          <span className="ml-1 text-xs text-zinc-400">
+                          <span className="ml-1 text-xs text-zinc-600">
                             (not individually confirmed)
                           </span>
                         </span>
@@ -416,7 +416,7 @@ export function SubmissionDetailView({
                 </span>
               ))}
             </div>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-zinc-600">
               Typical requirements. Confirm with your jurisdiction. Mark
               uploaded files with a document type to track coverage.
             </p>
@@ -431,7 +431,7 @@ export function SubmissionDetailView({
 
           {attachments.length === 0 ? (
             <div className="py-8 text-center">
-              <p className="text-sm text-zinc-500">No files attached yet.</p>
+              <p className="text-sm text-zinc-600">No files attached yet.</p>
             </div>
           ) : (
             <ul className="divide-y divide-zinc-100">
@@ -443,7 +443,7 @@ export function SubmissionDetailView({
                         href={a.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="truncate text-sm font-medium text-zinc-900 hover:text-zinc-600"
+                        className="truncate text-sm font-medium text-zinc-900 hover:text-zinc-900"
                       >
                         {a.fileName}
                       </a>
@@ -452,7 +452,7 @@ export function SubmissionDetailView({
                         {a.fileName}
                       </span>
                     )}
-                    <p className="mt-0.5 text-xs text-zinc-400">
+                    <p className="mt-0.5 text-xs text-zinc-600">
                       {formatBytes(a.sizeBytes)}
                     </p>
                   </div>
@@ -472,9 +472,9 @@ export function SubmissionDetailView({
 
           {submission.reviews.length === 0 ? (
             <div className="py-8 text-center">
-              <p className="text-sm text-zinc-500">No reviews yet.</p>
+              <p className="text-sm text-zinc-600">No reviews yet.</p>
               {reviewControls && (
-                <p className="mt-1 text-xs text-zinc-400">
+                <p className="mt-1 text-xs text-zinc-600">
                   Request a review above to get AI feedback on your submission.
                 </p>
               )}
@@ -488,7 +488,7 @@ export function SubmissionDetailView({
                   <div className="py-3 border-b border-zinc-100">
                     <Link
                       href={`${submissionHref}/compare?from=${firstRevNum}&to=${latestRevNum}`}
-                      className="text-xs text-zinc-400 hover:text-zinc-600"
+                      className="text-xs text-zinc-600 hover:text-zinc-900"
                     >
                       Compare rev {firstRevNum} → rev {latestRevNum}
                     </Link>

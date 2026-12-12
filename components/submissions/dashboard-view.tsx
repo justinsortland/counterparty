@@ -1,14 +1,15 @@
 import Link from "next/link";
+import { SeverityCounts, VerdictBadge } from "./badges";
 import type { IssueSeverity, PermitType, ReviewVerdict, SubmissionStatus } from "@prisma/client";
 import {
   formatDate,
+  formatReviewCount,
   PERMIT_TYPE_LABELS,
   STATUS_LABELS,
   STATUS_STYLES,
   TD,
   TH,
-  VERDICT_LABELS,
-  VERDICT_STYLES,
+  WIDE_ONLY,
 } from "./presentation";
 
 export type DashboardData = {
@@ -57,13 +58,13 @@ function StatCard({
   const valueColor =
     alert && value > 0
       ? alert === "red"
-        ? "text-red-600"
-        : "text-amber-600"
+        ? "text-red-700"
+        : "text-amber-700"
       : "text-zinc-900";
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white px-5 py-4">
+    <div className="rounded-lg border border-zinc-200 bg-white px-3 py-3 sm:px-5 sm:py-4">
       <p className={`text-2xl font-semibold tabular-nums ${valueColor}`}>{value}</p>
-      <p className="mt-0.5 text-sm text-zinc-500">{label}</p>
+      <p className="mt-0.5 text-xs text-zinc-600 sm:text-sm">{label}</p>
     </div>
   );
 }
@@ -83,7 +84,7 @@ function SectionHeader({
       {href && linkLabel && (
         <Link
           href={href}
-          className="text-xs text-zinc-400 hover:text-zinc-600 hover:underline underline-offset-4"
+          className="tap-target text-xs text-zinc-600 hover:text-zinc-900 hover:underline underline-offset-4"
         >
           {linkLabel} →
         </Link>
@@ -118,7 +119,7 @@ export function DashboardView({
   const submissionsHref = `${basePath}/submissions`;
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       {/* Header */}
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-lg font-semibold text-zinc-900">Dashboard</h1>
@@ -126,7 +127,7 @@ export function DashboardView({
       </div>
 
       {/* Stat cards */}
-      <div className="mb-8 grid grid-cols-3 gap-4">
+      <div className="mb-8 grid grid-cols-3 gap-2 sm:gap-4">
         <StatCard label="Active submissions" value={activeCount} />
         <StatCard label="Needs revision" value={needsRevisionCount} alert="amber" />
         <StatCard label="Open critical issues" value={openCriticalCount} alert="red" />
@@ -145,7 +146,7 @@ export function DashboardView({
               <thead>
                 <tr className="border-b border-zinc-100 bg-zinc-50">
                   <th className={TH}>Submission</th>
-                  <th className={TH}>Last updated</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Last updated</th>
                   <th className={TH}>Latest verdict</th>
                 </tr>
               </thead>
@@ -160,26 +161,23 @@ export function DashboardView({
                       <td className={TD}>
                         <Link
                           href={`${submissionsHref}/${s.id}`}
-                          className="font-medium text-zinc-900 hover:text-zinc-600"
+                          className="font-medium text-zinc-900 hover:text-zinc-900"
                         >
                           {s.title}
                         </Link>
-                        <p className="mt-0.5 text-xs text-zinc-400">
+                        <p className="mt-0.5 text-xs text-zinc-600">
                           {s.address}
+                          <span className="lg:hidden"> · Updated {formatDate(s.updatedAt)}</span>
                         </p>
                       </td>
-                      <td className={`${TD} text-zinc-400`}>
+                      <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>
                         {formatDate(s.updatedAt)}
                       </td>
                       <td className={TD}>
                         {latestReview ? (
-                          <span
-                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[latestReview.verdict]}`}
-                          >
-                            {VERDICT_LABELS[latestReview.verdict]}
-                          </span>
+                          <VerdictBadge verdict={latestReview.verdict} />
                         ) : (
-                          <span className="text-zinc-300">—</span>
+                          <span className="text-zinc-600">None yet</span>
                         )}
                       </td>
                     </tr>
@@ -200,7 +198,7 @@ export function DashboardView({
         />
         {recentSubmissions.length === 0 ? (
           <div className="rounded-lg border border-dashed border-zinc-200 py-10 text-center">
-            <p className="text-sm text-zinc-400">No submissions yet.</p>
+            <p className="text-sm text-zinc-600">No submissions yet.</p>
             {emptySubmissionsAction}
           </div>
         ) : (
@@ -209,10 +207,10 @@ export function DashboardView({
               <thead>
                 <tr className="border-b border-zinc-100 bg-zinc-50">
                   <th className={TH}>Title</th>
-                  <th className={TH}>Permit type</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Permit type</th>
                   <th className={TH}>Status</th>
-                  <th className={TH}>Reviews</th>
-                  <th className={TH}>Updated</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Reviews</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Updated</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 bg-white">
@@ -224,31 +222,31 @@ export function DashboardView({
                     <td className={TD}>
                       <Link
                         href={`${submissionsHref}/${s.id}`}
-                        className="font-medium text-zinc-900 hover:text-zinc-600"
+                        className="font-medium text-zinc-900 hover:text-zinc-900"
                       >
                         {s.title}
                       </Link>
+                      <p className="mt-0.5 text-xs text-zinc-600 lg:hidden">
+                        {PERMIT_TYPE_LABELS[s.permitType]} · {formatReviewCount(s._count.reviews)} ·{" "}
+                        {formatDate(s.updatedAt)}
+                      </p>
                     </td>
-                    <td className={TD}>
+                    <td className={`${TD} ${WIDE_ONLY}`}>
                       <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600">
                         {PERMIT_TYPE_LABELS[s.permitType]}
                       </span>
                     </td>
                     <td className={TD}>
                       <span
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[s.status]}`}
+                        className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[s.status]}`}
                       >
                         {STATUS_LABELS[s.status]}
                       </span>
                     </td>
-                    <td className={`${TD} text-zinc-500`}>
-                      {s._count.reviews === 0 ? (
-                        <span className="text-zinc-300">No reviews</span>
-                      ) : (
-                        `${s._count.reviews} ${s._count.reviews === 1 ? "review" : "reviews"}`
-                      )}
+                    <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>
+                      {formatReviewCount(s._count.reviews)}
                     </td>
-                    <td className={`${TD} text-zinc-400`}>
+                    <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>
                       {formatDate(s.updatedAt)}
                     </td>
                   </tr>
@@ -264,8 +262,8 @@ export function DashboardView({
         <SectionHeader title="Recent Reviews" />
         {recentReviews.length === 0 ? (
           <div className="rounded-lg border border-dashed border-zinc-200 py-10 text-center">
-            <p className="text-sm text-zinc-400">No reviews yet.</p>
-            <p className="mt-1 text-xs text-zinc-300">
+            <p className="text-sm text-zinc-600">No reviews yet.</p>
+            <p className="mt-1 text-xs text-zinc-600">
               Request a review from any submission to see results here.
             </p>
           </div>
@@ -275,24 +273,14 @@ export function DashboardView({
               <thead>
                 <tr className="border-b border-zinc-100 bg-zinc-50">
                   <th className={TH}>Submission</th>
-                  <th className={TH}>Rev</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Revision</th>
                   <th className={TH}>Verdict</th>
-                  <th className={TH}>Issues</th>
-                  <th className={TH}>Date</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Issues</th>
+                  <th className={`${TH} ${WIDE_ONLY}`}>Date</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 bg-white">
-                {recentReviews.map((r) => {
-                  const critical = r.issues.filter(
-                    (i) => i.severity === "CRITICAL"
-                  ).length;
-                  const major = r.issues.filter(
-                    (i) => i.severity === "MAJOR"
-                  ).length;
-                  const minor = r.issues.filter(
-                    (i) => i.severity === "MINOR"
-                  ).length;
-                  return (
+                {recentReviews.map((r) => (
                     <tr
                       key={r.id}
                       className="transition-colors hover:bg-zinc-50"
@@ -300,49 +288,33 @@ export function DashboardView({
                       <td className={TD}>
                         <Link
                           href={`${submissionsHref}/${r.submission.id}`}
-                          className="font-medium text-zinc-900 hover:text-zinc-600"
+                          className="font-medium text-zinc-900 hover:text-zinc-900"
                         >
                           {r.submission.title}
                         </Link>
-                      </td>
-                      <td className={`${TD} text-zinc-400`}>
-                        #{r.revisionNumber}
-                      </td>
-                      <td className={TD}>
-                        <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[r.verdict]}`}
-                        >
-                          {VERDICT_LABELS[r.verdict]}
-                        </span>
-                      </td>
-                      <td className={TD}>
-                        <div className="flex items-center gap-1.5">
-                          {critical > 0 && (
-                            <span className="inline-flex items-center rounded-md bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700">
-                              {critical}C
-                            </span>
-                          )}
-                          {major > 0 && (
-                            <span className="inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-700">
-                              {major}M
-                            </span>
-                          )}
-                          {minor > 0 && (
-                            <span className="inline-flex items-center rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-600">
-                              {minor}m
-                            </span>
-                          )}
-                          {r.issues.length === 0 && (
-                            <span className="text-zinc-300">None</span>
-                          )}
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-600 lg:hidden">
+                          Revision {r.revisionNumber} · {formatDate(r.createdAt)}
+                          <SeverityCounts issues={r.issues} />
                         </div>
                       </td>
-                      <td className={`${TD} text-zinc-400`}>
+                      <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>
+                        {r.revisionNumber}
+                      </td>
+                      <td className={TD}>
+                        <VerdictBadge verdict={r.verdict} />
+                      </td>
+                      <td className={`${TD} ${WIDE_ONLY}`}>
+                        {r.issues.length === 0 ? (
+                          <span className="text-zinc-600">None</span>
+                        ) : (
+                          <SeverityCounts issues={r.issues} />
+                        )}
+                      </td>
+                      <td className={`${TD} ${WIDE_ONLY} text-zinc-600`}>
                         {formatDate(r.createdAt)}
                       </td>
                     </tr>
-                  );
-                })}
+                ))}
               </tbody>
             </table>
           </div>
