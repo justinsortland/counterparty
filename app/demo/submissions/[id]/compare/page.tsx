@@ -16,7 +16,7 @@ const text = (value: string | string[] | undefined) => (typeof value === "string
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const submission = getDemoSubmission((await params).id);
   if (!submission) notFound();
-  return { title: `Compare revisions: ${submission.title} – Counterparty demo`, robots: { index: false } };
+  return { title: `Compare revisions: ${submission.title} | Counterparty demo`, robots: { index: false } };
 }
 
 export default async function DemoComparePage({ params, searchParams }: Props) {

@@ -14,7 +14,10 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Counterparty",
-  description: "Relationship and deal tracking",
+  description:
+    "Review residential permit applications, identify missing documents, and track issues across revisions with AI-assisted document analysis.",
+  openGraph: { siteName: "Counterparty", type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({

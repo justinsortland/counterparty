@@ -3,8 +3,8 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// The public demo renders the shared views without signing in, so nothing either
-// loads at runtime may reach the database, auth, storage, AI, or a mutation.
+// The landing page and demo are public, and the demo renders the shared views, so
+// nothing they load at runtime may reach the database, auth, storage, AI, or a mutation.
 // Type-only imports are erased at compile time and are ignored here.
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -17,7 +17,7 @@ function sourceFiles(dir: string): string[] {
 
 const FORBIDDEN_PACKAGES = [/^@prisma\//, /^@supabase\//, /^@anthropic-ai\//, /^next\/headers$/];
 const FORBIDDEN_FILES = [
-  /^app\/(?!demo\/)/,
+  /^app\/(?!demo\/|_landing\/|page\.tsx$)/,
   /^lib\/(actions|supabase|jobs|documents)\//,
   /^lib\/(db|workspace|bootstrap)\.ts$/,
   /^lib\/ai\/reviewer\.ts$/,
@@ -62,6 +62,7 @@ function findViolations(entries: string[]): string[] {
     if (/\bprocess\.env\b/.test(source)) violations.push(`${name} (process.env)`);
     if (/\bfetch\(/.test(source)) violations.push(`${name} (fetch)`);
     for (const specifier of runtimeImports(file)) {
+      if (specifier.endsWith(".png")) continue;
       const local = resolveLocal(specifier, file);
       if (local) queue.push(local);
       else if (FORBIDDEN_PACKAGES.some((p) => p.test(specifier))) violations.push(`${name} -> ${specifier}`);
@@ -83,6 +84,10 @@ describe("import boundary", () => {
 
     expect(entries.length).toBeGreaterThan(8);
     expect(findViolations(entries)).toEqual([]);
+  });
+
+  it("the landing page never reaches data access, auth, or server actions", () => {
+    expect(findViolations([path.join(ROOT, "app/page.tsx")])).toEqual([]);
   });
 
   it("detects violations in authenticated code", () => {

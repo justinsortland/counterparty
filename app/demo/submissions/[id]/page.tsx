@@ -13,7 +13,7 @@ type Props = {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const submission = getDemoSubmission((await params).id);
   if (!submission) notFound();
-  return { title: `${submission.title} – Counterparty demo`, robots: { index: false } };
+  return { title: `${submission.title} | Counterparty demo`, robots: { index: false } };
 }
 
 export default async function DemoSubmissionPage({ params, searchParams }: Props) {

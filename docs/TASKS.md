@@ -91,10 +91,16 @@
 
 - [x] Phase 1: extract shared, props-only views (`components/submissions/`, `components/app-shell.tsx`) from the authenticated pages; auth, Prisma queries and server actions stay in `app/(dashboard)/`. Boundary enforced by `components/submissions/__tests__/import-boundary.test.ts`
 - [x] Phase 2: synthetic fixtures (`lib/demo/`), public `/demo` routes (`app/demo/`), middleware exclusion, isolation tests. `prisma/seed.ts` is unchanged, so seed and demo data differ
-- [ ] Phase 3: public landing page, metadata, new product screenshots
-- [ ] Phase 4: mobile layout, contrast, Playwright browser tests in CI, docs
-- [ ] **Required before deployment:** signed-in browser QA of the authenticated app (bulk select/delete, upload, labeling, review polling, compare, report) after the shared-view extraction
-- [ ] Side-by-side revision comparison on desktop, stacked on mobile (app and demo)
+- [x] Phase 3: public landing page (`app/page.tsx`, `app/_landing/`), metadata, social preview image, product screenshots captured from the demo
+- [ ] Phase 4:
+  - [ ] Responsive dashboard and navigation redesign
+  - [ ] Mobile-friendly tables
+  - [ ] Genuine side-by-side revision comparisons on desktop (app and demo)
+  - [ ] Stacked revision comparisons on mobile (app and demo)
+  - [ ] Investigate the issue-matching bug involving the word "scope" (`lib/ai/review-delta.ts`: an issue description containing "scope" is classified as `application-completeness`, so an unchanged issue can show as both resolved and introduced), with regression tests
+  - [ ] Contrast improvements in the shared views
+  - [ ] Playwright integration and CI
+  - [ ] **Required before deployment:** signed-in browser regression testing (bulk select/delete, upload, labeling, review polling, compare, report)
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
 
 ## CI

@@ -11,7 +11,7 @@ import {
   parseDemoSort,
 } from "@/lib/demo/queries";
 
-export const metadata: Metadata = { title: "Submissions – Counterparty demo" };
+export const metadata: Metadata = { title: "Submissions | Counterparty demo" };
 
 export default async function DemoSubmissionsPage({
   searchParams,

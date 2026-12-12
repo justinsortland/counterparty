@@ -4,7 +4,7 @@ import { DEMO_BASE_PATH } from "@/lib/demo/queries";
 import { DemoBanner } from "./_components/demo-banner";
 
 export const metadata: Metadata = {
-  title: "Interactive demo – Counterparty",
+  title: "Interactive demo | Counterparty",
   description: "Explore sample permit reviews in a read-only Counterparty workspace.",
 };
 
