@@ -30,16 +30,23 @@ describe("landing page", () => {
     }
   });
 
+  it("offers a way to get in touch", () => {
+    expect(page).toContain("Working on a permit application?");
+    expect(page).toMatch(/href="mailto:jssortland20@gmail\.com\?subject=[^"]+"[^>]*>Contact Justin/);
+  });
+
   it("states its limits", () => {
     expect(page).toContain("does not replace official permit review");
     expect(page).toContain("Local coverage is limited today.");
+    expect(page).toContain('href="#coverage"');
+    expect(page).toContain('id="coverage"');
     expect(page).toContain("not accuracy with a real permit office");
   });
 
   it("describes every screenshot and uses each one once", () => {
     const alts = [...page.matchAll(/<img alt="([^"]+)"/g)].map((m) => m[1]);
-    expect(alts).toHaveLength(5);
-    expect(new Set(alts).size).toBe(5);
+    expect(alts).toHaveLength(4);
+    expect(new Set(alts).size).toBe(4);
   });
 
   it("contains no em dashes", () => expect(page).not.toContain("—"));

@@ -131,7 +131,7 @@ export function SubmissionsTableView({
               <td className={TD}>
                 <Link
                   href={`${basePath}/submissions/${s.id}?returnTo=${encodeURIComponent(returnTo)}`}
-                  className="font-semibold text-zinc-900 hover:text-zinc-900"
+                  className="tap-target font-semibold text-zinc-900 hover:underline"
                 >
                   {s.title}
                 </Link>

@@ -470,7 +470,7 @@ export function SubmissionDetailView({
                           href={a.href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="break-words text-sm font-medium text-zinc-900 hover:text-zinc-900"
+                          className="break-words text-sm font-medium text-zinc-900 hover:underline"
                         >
                           {a.fileName}
                         </a>

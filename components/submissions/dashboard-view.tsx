@@ -161,7 +161,7 @@ export function DashboardView({
                       <td className={TD}>
                         <Link
                           href={`${submissionsHref}/${s.id}`}
-                          className="font-medium text-zinc-900 hover:text-zinc-900"
+                          className="tap-target font-medium text-zinc-900 hover:underline"
                         >
                           {s.title}
                         </Link>
@@ -222,7 +222,7 @@ export function DashboardView({
                     <td className={TD}>
                       <Link
                         href={`${submissionsHref}/${s.id}`}
-                        className="font-medium text-zinc-900 hover:text-zinc-900"
+                        className="tap-target font-medium text-zinc-900 hover:underline"
                       >
                         {s.title}
                       </Link>
@@ -288,7 +288,7 @@ export function DashboardView({
                       <td className={TD}>
                         <Link
                           href={`${submissionsHref}/${r.submission.id}`}
-                          className="font-medium text-zinc-900 hover:text-zinc-900"
+                          className="tap-target font-medium text-zinc-900 hover:underline"
                         >
                           {r.submission.title}
                         </Link>

@@ -50,7 +50,7 @@ export default function LoginPage() {
         <h1 className="text-xl font-semibold text-zinc-900">Sign in</h1>
         <p className="mt-1 text-sm text-zinc-600">
           Don&apos;t have an account?{" "}
-          <Link href="/signup" className="text-zinc-900 underline underline-offset-4">
+          <Link href="/signup" className="tap-target text-zinc-900 underline underline-offset-4">
             Sign up
           </Link>
         </p>
