@@ -24,14 +24,16 @@ export default function DemoDashboardPage() {
             The owner fixes the plans and asks for a second review.
           </p>
           <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-zinc-900">
-            <span className="font-medium">{featured.title}</span>
-            <span className={`${VERDICT_CLS} ${VERDICT_STYLES[first.verdict]}`}>
-              {VERDICT_LABELS[first.verdict]}
-            </span>
-            <span aria-hidden="true" className="text-zinc-600">→</span>
-            <span className="sr-only">then</span>
-            <span className={`${VERDICT_CLS} ${VERDICT_STYLES[latest.verdict]}`}>
-              {VERDICT_LABELS[latest.verdict]}
+            <span className="w-full font-medium sm:w-auto">{featured.title}</span>
+            <span className="flex flex-wrap items-center gap-2">
+              <span className={`${VERDICT_CLS} ${VERDICT_STYLES[first.verdict]}`}>
+                {VERDICT_LABELS[first.verdict]}
+              </span>
+              <span aria-hidden="true" className="text-zinc-600">→</span>
+              <span className="sr-only">then</span>
+              <span className={`${VERDICT_CLS} ${VERDICT_STYLES[latest.verdict]}`}>
+                {VERDICT_LABELS[latest.verdict]}
+              </span>
             </span>
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-2">

@@ -98,6 +98,43 @@ test("prints the report without app controls and labels it as a sample", async (
   await expect(page.getByRole("heading", { name: "Maple Street Backyard ADU" })).toBeVisible();
 });
 
+test("prints on white with nothing below the content", async ({ page }) => {
+  for (const path of [`${ADU}/report`, `${ADU}/compare`]) {
+    await page.goto(path);
+    await page.emulateMedia({ media: "print" });
+    const printed = await page.evaluate(() => {
+      const shell = document.querySelector("main")!.parentElement!;
+      const pixel = (el: Element) => {
+        const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        ctx.fillStyle = getComputedStyle(el).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data];
+      };
+      return { backgrounds: [document.body, shell].map(pixel), minHeight: getComputedStyle(document.body).minHeight };
+    });
+    expect(printed.backgrounds).toEqual([[255, 255, 255, 255], [255, 255, 255, 255]]);
+    expect(printed.minHeight).toMatch(/^(0px|auto)$/);
+    await page.emulateMedia({ media: null });
+  }
+});
+
+test("shows the city and state once in the report header, labeled as fictional", async ({ page }) => {
+  await page.goto(`${ADU}/report`);
+  await expect(page.getByText("100 Maple Street, Cedar Hollow, CA (fictional)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Cedar Hollow, CA")).toHaveCount(1);
+});
+
+test("keeps both verdicts and the arrow on one line", async ({ page, isMobile }) => {
+  await page.goto("/demo");
+  const intro = page.getByRole("region", { name: "Start here: one project, two reviews" });
+  const box = async (text: string) => (await intro.getByText(text, { exact: true }).boundingBox())!;
+  const [title, before, arrow, after] = [await box("Maple Street Backyard ADU"), await box("Likely Reject"), await box("→"), await box("Conditional")];
+  expect(Math.abs(before.y - after.y)).toBeLessThan(2);
+  expect(arrow.x).toBeGreaterThan(before.x);
+  expect(after.x).toBeGreaterThan(arrow.x);
+  if (isMobile) expect(before.y).toBeGreaterThanOrEqual(title.y + title.height);
+});
+
 test("returns 404 inside the demo for unknown addresses", async ({ page }) => {
   for (const path of ["/demo/submissions/nope", "/demo/submissions/nope/compare", "/demo/submissions/nope/report", "/demo/nope"]) {
     expect((await page.goto(path))!.status()).toBe(404);
