@@ -87,6 +87,15 @@
 
 **Next up:** the first genuinely unfinished item in this file's own ordering is the remaining Backlog (V2+) document-understanding gap: photo/image understanding and non-DOCX non-PDF document-content understanding (see the reworded Backlog item below — text-layer PDF extraction, scanned-PDF OCR, grounded document excerpts, and DOCX extraction are already implemented; photo/image understanding and TXT/CSV/XLSX/legacy `.doc` content understanding are not). Nationwide AHJ mapping coverage and a manual AHJ override picker (see "Address → jurisdiction/AHJ resolution" above) remain open but are not next in this file's ordering.
 
+## Public Landing Page and Guest Demo
+
+- [x] Phase 1: extract shared, props-only views (`components/submissions/`, `components/app-shell.tsx`) from the authenticated pages; auth, Prisma queries and server actions stay in `app/(dashboard)/`. Boundary enforced by `components/submissions/__tests__/import-boundary.test.ts`
+- [ ] Phase 2: synthetic fixtures, public `/demo` routes, middleware exclusion, isolation tests
+- [ ] Phase 3: public landing page, metadata, new product screenshots
+- [ ] Phase 4: mobile layout, contrast, Playwright browser tests in CI, docs
+- [ ] Side-by-side revision comparison on desktop, stacked on mobile (app and demo)
+- [ ] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
+
 ## CI
 
 - [x] Added GitHub Actions CI (`.github/workflows/ci.yml`, commit `ca24905`), running on pull requests and pushes to `main` on Node `22.13.0`. Fixed the two pre-existing `react-hooks/set-state-in-effect` lint violations first (commit `484d0e2`) so full-project lint is clean. Lint, typecheck (`tsc --noEmit`), unit tests (`vitest run`), Prisma schema validation (`prisma validate`), the eval harness mock smoke test (`npm run eval -- --mock --repeat 1`), and the Next.js build now all gate CI. The workflow uses zero real secrets (fake, non-routable placeholder DB/Supabase env values only) and makes no paid Anthropic calls and no live Supabase calls.

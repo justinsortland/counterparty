@@ -6,7 +6,7 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 const INPUT_CLS =
   "rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-2 focus:ring-ring/20";
 
-export function FilterBar() {
+export function FilterBar({ clearHref }: { clearHref: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -89,7 +89,7 @@ export function FilterBar() {
       </select>
 
       {hasFilters && (
-        <Link href="/submissions" className="text-sm text-zinc-400 hover:text-zinc-600">
+        <Link href={clearHref} className="text-sm text-zinc-400 hover:text-zinc-600">
           × Clear
         </Link>
       )}

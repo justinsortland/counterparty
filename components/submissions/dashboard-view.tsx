@@ -1,0 +1,353 @@
+import Link from "next/link";
+import type { IssueSeverity, PermitType, ReviewVerdict, SubmissionStatus } from "@prisma/client";
+import {
+  formatDate,
+  PERMIT_TYPE_LABELS,
+  STATUS_LABELS,
+  STATUS_STYLES,
+  TD,
+  TH,
+  VERDICT_LABELS,
+  VERDICT_STYLES,
+} from "./presentation";
+
+export type DashboardData = {
+  activeCount: number;
+  needsRevisionCount: number;
+  openCriticalCount: number;
+  needsAttentionSubmissions: {
+    id: string;
+    title: string;
+    address: string;
+    updatedAt: Date;
+    // Newest first; only the first entry is shown
+    reviews: { verdict: ReviewVerdict }[];
+  }[];
+  recentSubmissions: {
+    id: string;
+    title: string;
+    permitType: PermitType;
+    status: SubmissionStatus;
+    updatedAt: Date;
+    _count: { reviews: number };
+  }[];
+  recentReviews: {
+    id: string;
+    revisionNumber: number;
+    verdict: ReviewVerdict;
+    createdAt: Date;
+    submission: { id: string; title: string };
+    issues: { severity: IssueSeverity }[];
+  }[];
+};
+
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+
+function StatCard({
+  label,
+  value,
+  alert,
+}: {
+  label: string;
+  value: number;
+  alert?: "amber" | "red";
+}) {
+  const valueColor =
+    alert && value > 0
+      ? alert === "red"
+        ? "text-red-600"
+        : "text-amber-600"
+      : "text-zinc-900";
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-white px-5 py-4">
+      <p className={`text-2xl font-semibold tabular-nums ${valueColor}`}>{value}</p>
+      <p className="mt-0.5 text-sm text-zinc-500">{label}</p>
+    </div>
+  );
+}
+
+function SectionHeader({
+  title,
+  href,
+  linkLabel,
+}: {
+  title: string;
+  href?: string;
+  linkLabel?: string;
+}) {
+  return (
+    <div className="mb-3 flex items-center justify-between">
+      <h2 className="text-sm font-medium text-zinc-700">{title}</h2>
+      {href && linkLabel && (
+        <Link
+          href={href}
+          className="text-xs text-zinc-400 hover:text-zinc-600 hover:underline underline-offset-4"
+        >
+          {linkLabel} →
+        </Link>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// View
+// ---------------------------------------------------------------------------
+
+export function DashboardView({
+  data,
+  basePath = "",
+  headerAction,
+  emptySubmissionsAction,
+}: {
+  data: DashboardData;
+  basePath?: string;
+  headerAction?: React.ReactNode;
+  emptySubmissionsAction?: React.ReactNode;
+}) {
+  const {
+    activeCount,
+    needsRevisionCount,
+    openCriticalCount,
+    needsAttentionSubmissions,
+    recentSubmissions,
+    recentReviews,
+  } = data;
+  const submissionsHref = `${basePath}/submissions`;
+
+  return (
+    <div className="p-8">
+      {/* Header */}
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="text-lg font-semibold text-zinc-900">Dashboard</h1>
+        {headerAction}
+      </div>
+
+      {/* Stat cards */}
+      <div className="mb-8 grid grid-cols-3 gap-4">
+        <StatCard label="Active submissions" value={activeCount} />
+        <StatCard label="Needs revision" value={needsRevisionCount} alert="amber" />
+        <StatCard label="Open critical issues" value={openCriticalCount} alert="red" />
+      </div>
+
+      {/* Needs Attention — only rendered when there are NEEDS_REVISION submissions */}
+      {needsRevisionCount > 0 && (
+        <div className="mb-8">
+          <SectionHeader
+            title="Needs Attention"
+            href={submissionsHref}
+            linkLabel="View all"
+          />
+          <div className="overflow-hidden rounded-lg border border-zinc-200">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-zinc-100 bg-zinc-50">
+                  <th className={TH}>Submission</th>
+                  <th className={TH}>Last updated</th>
+                  <th className={TH}>Latest verdict</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 bg-white">
+                {needsAttentionSubmissions.map((s) => {
+                  const latestReview = s.reviews[0];
+                  return (
+                    <tr
+                      key={s.id}
+                      className="transition-colors hover:bg-zinc-50"
+                    >
+                      <td className={TD}>
+                        <Link
+                          href={`${submissionsHref}/${s.id}`}
+                          className="font-medium text-zinc-900 hover:text-zinc-600"
+                        >
+                          {s.title}
+                        </Link>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {s.address}
+                        </p>
+                      </td>
+                      <td className={`${TD} text-zinc-400`}>
+                        {formatDate(s.updatedAt)}
+                      </td>
+                      <td className={TD}>
+                        {latestReview ? (
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[latestReview.verdict]}`}
+                          >
+                            {VERDICT_LABELS[latestReview.verdict]}
+                          </span>
+                        ) : (
+                          <span className="text-zinc-300">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Recent Submissions */}
+      <div className="mb-8">
+        <SectionHeader
+          title="Recent Submissions"
+          href={submissionsHref}
+          linkLabel="View all"
+        />
+        {recentSubmissions.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-zinc-200 py-10 text-center">
+            <p className="text-sm text-zinc-400">No submissions yet.</p>
+            {emptySubmissionsAction}
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-zinc-200">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-zinc-100 bg-zinc-50">
+                  <th className={TH}>Title</th>
+                  <th className={TH}>Permit type</th>
+                  <th className={TH}>Status</th>
+                  <th className={TH}>Reviews</th>
+                  <th className={TH}>Updated</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 bg-white">
+                {recentSubmissions.map((s) => (
+                  <tr
+                    key={s.id}
+                    className="transition-colors hover:bg-zinc-50"
+                  >
+                    <td className={TD}>
+                      <Link
+                        href={`${submissionsHref}/${s.id}`}
+                        className="font-medium text-zinc-900 hover:text-zinc-600"
+                      >
+                        {s.title}
+                      </Link>
+                    </td>
+                    <td className={TD}>
+                      <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600">
+                        {PERMIT_TYPE_LABELS[s.permitType]}
+                      </span>
+                    </td>
+                    <td className={TD}>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[s.status]}`}
+                      >
+                        {STATUS_LABELS[s.status]}
+                      </span>
+                    </td>
+                    <td className={`${TD} text-zinc-500`}>
+                      {s._count.reviews === 0 ? (
+                        <span className="text-zinc-300">No reviews</span>
+                      ) : (
+                        `${s._count.reviews} ${s._count.reviews === 1 ? "review" : "reviews"}`
+                      )}
+                    </td>
+                    <td className={`${TD} text-zinc-400`}>
+                      {formatDate(s.updatedAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Recent Reviews */}
+      <div>
+        <SectionHeader title="Recent Reviews" />
+        {recentReviews.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-zinc-200 py-10 text-center">
+            <p className="text-sm text-zinc-400">No reviews yet.</p>
+            <p className="mt-1 text-xs text-zinc-300">
+              Request a review from any submission to see results here.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-zinc-200">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-zinc-100 bg-zinc-50">
+                  <th className={TH}>Submission</th>
+                  <th className={TH}>Rev</th>
+                  <th className={TH}>Verdict</th>
+                  <th className={TH}>Issues</th>
+                  <th className={TH}>Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 bg-white">
+                {recentReviews.map((r) => {
+                  const critical = r.issues.filter(
+                    (i) => i.severity === "CRITICAL"
+                  ).length;
+                  const major = r.issues.filter(
+                    (i) => i.severity === "MAJOR"
+                  ).length;
+                  const minor = r.issues.filter(
+                    (i) => i.severity === "MINOR"
+                  ).length;
+                  return (
+                    <tr
+                      key={r.id}
+                      className="transition-colors hover:bg-zinc-50"
+                    >
+                      <td className={TD}>
+                        <Link
+                          href={`${submissionsHref}/${r.submission.id}`}
+                          className="font-medium text-zinc-900 hover:text-zinc-600"
+                        >
+                          {r.submission.title}
+                        </Link>
+                      </td>
+                      <td className={`${TD} text-zinc-400`}>
+                        #{r.revisionNumber}
+                      </td>
+                      <td className={TD}>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[r.verdict]}`}
+                        >
+                          {VERDICT_LABELS[r.verdict]}
+                        </span>
+                      </td>
+                      <td className={TD}>
+                        <div className="flex items-center gap-1.5">
+                          {critical > 0 && (
+                            <span className="inline-flex items-center rounded-md bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700">
+                              {critical}C
+                            </span>
+                          )}
+                          {major > 0 && (
+                            <span className="inline-flex items-center rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-700">
+                              {major}M
+                            </span>
+                          )}
+                          {minor > 0 && (
+                            <span className="inline-flex items-center rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-600">
+                              {minor}m
+                            </span>
+                          )}
+                          {r.issues.length === 0 && (
+                            <span className="text-zinc-300">None</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className={`${TD} text-zinc-400`}>
+                        {formatDate(r.createdAt)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

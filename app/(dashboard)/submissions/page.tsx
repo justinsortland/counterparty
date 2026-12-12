@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
 import { buttonVariants } from "@/lib/button-variants";
-import { FilterBar } from "./_components/filter-bar";
+import { SubmissionsListView } from "@/components/submissions/submissions-list-view";
 import { SubmissionsTable } from "./_components/submissions-table";
 import type { PermitType, ProjectType, SubmissionStatus } from "@prisma/client";
 
@@ -110,10 +110,12 @@ export default async function SubmissionsPage({
   const returnTo = filterParams ? `/submissions?${filterParams}` : "/submissions";
 
   return (
-    <div className="p-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-zinc-900">Submissions</h1>
-        <div className="flex items-center gap-2">
+    <SubmissionsListView
+      isEmpty={submissions.length === 0}
+      hasFilters={hasFilters}
+      hasSearchOnly={hasSearchOnly}
+      headerActions={
+        <>
           <Link
             href="/submissions/templates"
             className={buttonVariants({ variant: "ghost", size: "sm" })}
@@ -126,43 +128,18 @@ export default async function SubmissionsPage({
           >
             + New Submission
           </Link>
-        </div>
-      </div>
-
-      <FilterBar />
-
-      {submissions.length === 0 ? (
-        hasFilters ? (
-          <div className="rounded-lg border border-zinc-200 py-16 text-center">
-            <p className="text-sm font-medium text-zinc-700">
-              {hasSearchOnly ? "No submissions match your search." : "No submissions match your filters."}
-            </p>
-            <Link
-              href="/submissions"
-              className="mt-3 inline-block text-sm text-zinc-500 hover:text-zinc-700"
-            >
-              {hasSearchOnly ? "Clear search" : "Clear filters"}
-            </Link>
-          </div>
-        ) : (
-          <div className="rounded-lg border border-dashed border-zinc-200 py-20 text-center">
-            <p className="text-base font-semibold text-zinc-900">No submissions yet</p>
-            <p className="mt-2 text-sm text-zinc-500">
-              Create your first permit submission to get an AI review.
-            </p>
-            <div className="mt-6">
-              <Link
-                href="/submissions/new"
-                className={buttonVariants({ size: "sm" })}
-              >
-                + New Submission
-              </Link>
-            </div>
-          </div>
-        )
-      ) : (
-        <SubmissionsTable submissions={rows} returnTo={returnTo} />
-      )}
-    </div>
+        </>
+      }
+      emptyAction={
+        <Link
+          href="/submissions/new"
+          className={buttonVariants({ size: "sm" })}
+        >
+          + New Submission
+        </Link>
+      }
+    >
+      <SubmissionsTable submissions={rows} returnTo={returnTo} />
+    </SubmissionsListView>
   );
 }

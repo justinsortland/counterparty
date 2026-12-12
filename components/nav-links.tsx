@@ -9,12 +9,13 @@ const links = [
   { label: "Submissions", href: "/submissions" },
 ];
 
-export function NavLinks() {
+export function NavLinks({ basePath = "" }: { basePath?: string }) {
   const pathname = usePathname();
 
   return (
     <nav className="flex flex-col gap-0.5">
-      {links.map(({ label, href }) => {
+      {links.map(({ label, href: path }) => {
+        const href = `${basePath}${path}`;
         const active = pathname === href || pathname.startsWith(href + "/");
         return (
           <Link
