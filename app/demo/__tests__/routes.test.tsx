@@ -90,7 +90,7 @@ describe("demo routes", () => {
 
   it("shows issues, evidence, next steps and the sample label on a submission", async () => {
     const page = html(await detail.default(props(ADU, { returnTo: "/demo/submissions?q=adu" })));
-    for (const text of ["Illustrative sample output", "Evidence", "What to do next", "Revision 1", "Revision 2", "Missing Documentation"]) {
+    for (const text of ["Illustrative sample output", "Evidence", "What to do next", "Revision 1", "Revision 2", "Missing documents", "Recommended next steps"]) {
       expect(page).toContain(text);
     }
     expect(page).toContain('href="/demo/submissions?q=adu"');
@@ -99,9 +99,16 @@ describe("demo routes", () => {
 
   it("compares revisions and labels printed pages as samples", async () => {
     const page = html(await compare.default(props(ADU, { from: "1", to: "2" })));
-    for (const text of ["Resolved (2)", "Introduced (1)", "Still present (2)", "Still missing (1)"]) {
+    for (const text of ["Resolved (2)", "Still open (2)", "New (1)", "No longer missing", "Still missing"]) {
       expect(page).toContain(text);
     }
+    // The resolved setback keeps its earlier severity as text and shows the revised drawing
+    expect(page).toContain("Was critical");
+    expect(page).not.toMatch(/bg-red-50[^>]*>Critical</);
+    expect(page).toContain("Site Plan - Rev B.pdf");
+    expect(page).toContain("ADU to rear property line: 4 ft 6 in");
+    // Choosing the revisions backwards doesn't turn open issues into resolved ones
+    expect(html(await compare.default(props(ADU, { from: "2", to: "1" })))).toBe(page);
     expect(page).toContain("Sample document from the Counterparty demo");
     expect(html(await report.default(props(ADU)))).toContain("Sample document from the Counterparty demo");
   });

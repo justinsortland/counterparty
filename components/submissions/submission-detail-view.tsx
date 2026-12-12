@@ -17,7 +17,7 @@ import {
   STATUS_LABELS,
   STATUS_STYLES,
 } from "./presentation";
-import { ReviewCard } from "./review-card";
+import { EarlierReview, LatestReview } from "./review-card";
 import type { ReviewRecord } from "./review-card";
 import type { ApplicabilityFactData } from "./types";
 
@@ -74,9 +74,9 @@ function DetailRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex gap-4 py-3 border-b border-zinc-100 last:border-0">
-      <span className="w-36 shrink-0 text-sm text-zinc-600">{label}</span>
-      <span className="text-sm text-zinc-900">{children}</span>
+    <div className="flex flex-col gap-x-4 gap-y-0.5 py-3 border-b border-zinc-100 last:border-0 sm:flex-row xl:flex-col">
+      <span className="w-40 shrink-0 text-sm text-zinc-600">{label}</span>
+      <span className="min-w-0 break-words text-sm text-zinc-900">{children}</span>
     </div>
   );
 }
@@ -97,6 +97,35 @@ function Section({
       </div>
       <div className="px-5">{children}</div>
     </div>
+  );
+}
+
+// Same frame as Section, for reference material that can stay closed. `summary`
+// is readable while closed, so the reader knows whether opening it is worthwhile.
+function CollapsibleSection({
+  title,
+  summary,
+  open,
+  children,
+}: {
+  title: string;
+  summary: string;
+  open: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <details open={open} className="group rounded-lg border border-zinc-200 bg-white">
+      <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-5 py-3.5 hover:bg-zinc-50">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-600">{title}</h2>
+          <p className="mt-0.5 text-sm text-zinc-700 group-open:hidden">{summary}</p>
+        </div>
+        <span aria-hidden="true" className="inline-block shrink-0 text-zinc-600 transition-transform group-open:rotate-90">
+          ›
+        </span>
+      </summary>
+      <div className="border-t border-zinc-100 px-5">{children}</div>
+    </details>
   );
 }
 
@@ -248,6 +277,7 @@ export function SubmissionDetailView({
   basePath = "",
   leadingActions,
   trailingActions,
+  jurisdictionDetail,
   jurisdictionNotice,
   confirmAuthorityAction,
   attachmentControls,
@@ -262,6 +292,8 @@ export function SubmissionDetailView({
   basePath?: string;
   leadingActions?: React.ReactNode;
   trailingActions?: React.ReactNode;
+  // Replaces the permitting authority and Coastal Zone rows
+  jurisdictionDetail?: React.ReactNode;
   jurisdictionNotice?: React.ReactNode;
   confirmAuthorityAction?: React.ReactNode;
   attachmentControls?: React.ReactNode;
@@ -271,6 +303,53 @@ export function SubmissionDetailView({
 }) {
   const submissionHref = `${basePath}/submissions/${submission.id}`;
   const coverage = computeCoverage(profile.requiredDocuments, attachments);
+  const [latestReview, ...earlierReviews] = submission.reviews;
+  // Never hide an error or a pending confirmation inside a closed section
+  const needsJurisdictionAttention =
+    !!jurisdictionNotice ||
+    formatJurisdictionDisplay(submission.resolvedJurisdictionId, submission.resolutionStatus).status ===
+      "LOCAL_SUGGESTED";
+
+  // Reference material once there is a review to read; until then it's the main content.
+  const projectInformation = (
+    <CollapsibleSection
+      title="Project information"
+      summary={`${PROJECT_TYPE_LABELS[submission.projectType]} · ${submission.jurisdiction}`}
+      open={!latestReview || needsJurisdictionAttention}
+    >
+      <DetailRow label="Jurisdiction">{submission.jurisdiction}</DetailRow>
+      <DetailRow label="Permit Type">
+        <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600">
+          {PERMIT_TYPE_LABELS[submission.permitType]}
+        </span>
+      </DetailRow>
+      <DetailRow label="Project Type">
+        {PROJECT_TYPE_LABELS[submission.projectType]}
+      </DetailRow>
+      <DetailRow label="Scope of Work">
+        <span className="whitespace-pre-wrap">{submission.scopeOfWork}</span>
+      </DetailRow>
+      {submission.reviewContext && (
+        <DetailRow label="Review Context">
+          <span className="whitespace-pre-wrap">{submission.reviewContext}</span>
+        </DetailRow>
+      )}
+      <DetailRow label="Created">{formatDate(submission.createdAt)}</DetailRow>
+      <DetailRow label="Updated">{formatDate(submission.updatedAt)}</DetailRow>
+      {jurisdictionDetail ?? (
+        <>
+          <JurisdictionResolutionDetail
+            resolvedJurisdictionId={submission.resolvedJurisdictionId}
+            resolutionStatus={submission.resolutionStatus}
+            resolutionSource={submission.resolutionSource}
+            notice={jurisdictionNotice}
+            confirmAction={confirmAuthorityAction}
+          />
+          <CoastalZoneDetail facts={submission.applicabilityFacts} />
+        </>
+      )}
+    </CollapsibleSection>
+  );
 
   return (
     <div className="px-4 py-6 sm:p-8">
@@ -284,19 +363,19 @@ export function SubmissionDetailView({
         </Link>
         <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-lg font-semibold text-zinc-900">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-semibold text-zinc-900">
                 {submission.title}
               </h1>
               <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[submission.status]}`}
+                className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[submission.status]}`}
               >
                 {STATUS_LABELS[submission.status]}
               </span>
             </div>
             <p className="mt-1 text-sm text-zinc-600">{submission.address}</p>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {leadingActions}
             {submission.reviews.length > 0 && (
               <Link
@@ -319,200 +398,175 @@ export function SubmissionDetailView({
         </div>
       </div>
 
-      <div className="flex flex-col gap-6 max-w-2xl">
-        {/* Details */}
-        <Section title="Details">
-          <DetailRow label="Jurisdiction">{submission.jurisdiction}</DetailRow>
-          <DetailRow label="Permit Type">
-            <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600">
-              {PERMIT_TYPE_LABELS[submission.permitType]}
-            </span>
-          </DetailRow>
-          <DetailRow label="Project Type">
-            {PROJECT_TYPE_LABELS[submission.projectType]}
-          </DetailRow>
-          <DetailRow label="Scope of Work">
-            <span className="whitespace-pre-wrap">{submission.scopeOfWork}</span>
-          </DetailRow>
-          {submission.reviewContext && (
-            <DetailRow label="Review Context">
-              <span className="whitespace-pre-wrap">{submission.reviewContext}</span>
-            </DetailRow>
-          )}
-          <DetailRow label="Created">{formatDate(submission.createdAt)}</DetailRow>
-          <DetailRow label="Updated">{formatDate(submission.updatedAt)}</DetailRow>
-          <JurisdictionResolutionDetail
-            resolvedJurisdictionId={submission.resolvedJurisdictionId}
-            resolutionStatus={submission.resolutionStatus}
-            resolutionSource={submission.resolutionSource}
-            notice={jurisdictionNotice}
-            confirmAction={confirmAuthorityAction}
-          />
-          <CoastalZoneDetail facts={submission.applicabilityFacts} />
-        </Section>
-
-        {/* Expected Documents */}
-        <Section title="Expected Documents">
-          <div className="py-4">
-            <p className="mb-3 text-xs text-zinc-600">{profile.displayName}</p>
-            <ul className="mb-4 space-y-1.5">
-              {profile.requiredDocuments.map((doc, i) => {
-                const isCovered = coverage.covered.includes(doc);
-                const isLikelyCovered =
-                  !isCovered && coverage.likelyCovered.some((lc) => lc.docLabel === doc);
-                return (
-                  <li key={i} className="flex items-start gap-2 text-sm">
-                    <span
-                      className={`mt-0.5 shrink-0 text-xs font-semibold ${
-                        isCovered
-                          ? "text-green-700"
-                          : isLikelyCovered
-                          ? "text-amber-700"
-                          : "text-zinc-600"
-                      }`}
-                    >
-                      {isCovered ? "✓" : isLikelyCovered ? "~" : "–"}
-                    </span>
-                    <span className={isCovered ? "text-zinc-700" : "text-zinc-600"}>
-                      {doc}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {coverage.likelyCovered.filter(
-              (lc) => !profile.requiredDocuments.includes(lc.docLabel)
-            ).length > 0 && (
-              <div className="mb-3 pt-3 border-t border-zinc-100">
-                <p className="mb-1.5 text-xs font-medium text-zinc-600">
-                  Likely covered by attached bundle
-                </p>
-                <ul className="space-y-1">
-                  {coverage.likelyCovered
-                    .filter((lc) => !profile.requiredDocuments.includes(lc.docLabel))
-                    .map((lc, i) => (
-                      <li key={i} className="flex items-start gap-2 text-sm">
-                        <span className="mt-0.5 shrink-0 text-xs font-semibold text-amber-700">
-                          ~
-                        </span>
-                        <span className="text-zinc-600">
-                          {lc.docLabel}
-                          <span className="ml-1 text-xs text-zinc-600">
-                            (not individually confirmed)
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                </ul>
-              </div>
+      <div className="grid max-w-6xl items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section title="Latest review">
+            {reviewControls && (
+              <div className="py-4 border-b border-zinc-100">{reviewControls}</div>
             )}
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              {profile.focusAreas.map((area, i) => (
-                <span
-                  key={i}
-                  className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600"
-                >
-                  {area}
-                </span>
-              ))}
-            </div>
-            <p className="text-xs text-zinc-600">
-              Typical requirements. Confirm with your jurisdiction. Mark
-              uploaded files with a document type to track coverage.
-            </p>
-          </div>
-        </Section>
-
-        {/* Attachments */}
-        <Section title="Attachments">
-          {attachmentControls && (
-            <div className="py-4 border-b border-zinc-100">{attachmentControls}</div>
-          )}
-
-          {attachments.length === 0 ? (
-            <div className="py-8 text-center">
-              <p className="text-sm text-zinc-600">No files attached yet.</p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-zinc-100">
-              {attachments.map((a) => (
-                <li key={a.id} className="flex items-start gap-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    {a.href ? (
-                      <a
-                        href={a.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="truncate text-sm font-medium text-zinc-900 hover:text-zinc-900"
-                      >
-                        {a.fileName}
-                      </a>
-                    ) : (
-                      <span className="truncate text-sm font-medium text-zinc-900">
-                        {a.fileName}
-                      </span>
-                    )}
-                    <p className="mt-0.5 text-xs text-zinc-600">
-                      {formatBytes(a.sizeBytes)}
-                    </p>
-                  </div>
-                  {renderAttachmentActions?.(a)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-
-        {/* Reviews */}
-        <Section title="Reviews">
-          {reviewControls && (
-            <div className="py-4 border-b border-zinc-100">{reviewControls}</div>
-          )}
-          {reviewNotice}
-
-          {submission.reviews.length === 0 ? (
-            <div className="py-8 text-center">
-              <p className="text-sm text-zinc-600">No reviews yet.</p>
-              {reviewControls && (
-                <p className="mt-1 text-xs text-zinc-600">
-                  Request a review above to get AI feedback on your submission.
-                </p>
-              )}
-            </div>
-          ) : (
-            <>
-              {submission.reviews.length >= 3 && (() => {
-                const latestRevNum = submission.reviews[0].revisionNumber;
-                const firstRevNum  = submission.reviews[submission.reviews.length - 1].revisionNumber;
-                return (
-                  <div className="py-3 border-b border-zinc-100">
-                    <Link
-                      href={`${submissionHref}/compare?from=${firstRevNum}&to=${latestRevNum}`}
-                      className="text-xs text-zinc-600 hover:text-zinc-900"
-                    >
-                      Compare rev {firstRevNum} → rev {latestRevNum}
-                    </Link>
-                  </div>
-                );
-              })()}
-              <ReviewCard
-                review={submission.reviews[0]}
-                isLatest
-                previousReview={submission.reviews[1]}
+            {reviewNotice}
+            {latestReview ? (
+              <LatestReview
+                review={latestReview}
+                previousReview={earlierReviews[0]}
                 submissionHref={submissionHref}
               />
-              {submission.reviews.slice(1).map((review, i) => (
-                <ReviewCard
+            ) : (
+              <div className="py-8 text-center">
+                <p className="text-sm text-zinc-600">No reviews yet.</p>
+                {reviewControls && (
+                  <p className="mt-1 text-xs text-zinc-600">
+                    Request a review above to get AI feedback on your submission.
+                  </p>
+                )}
+              </div>
+            )}
+          </Section>
+
+          {!latestReview && projectInformation}
+
+          {earlierReviews.length > 0 && (
+            <Section title="Earlier reviews">
+              {earlierReviews.length >= 2 && (
+                <div className="py-3 border-b border-zinc-100">
+                  <Link
+                    href={`${submissionHref}/compare?from=${earlierReviews[earlierReviews.length - 1].revisionNumber}&to=${latestReview.revisionNumber}`}
+                    className="tap-target text-sm text-zinc-600 underline-offset-4 hover:text-zinc-900 hover:underline"
+                  >
+                    Compare revision {earlierReviews[earlierReviews.length - 1].revisionNumber} with
+                    revision {latestReview.revisionNumber}
+                  </Link>
+                </div>
+              )}
+              {earlierReviews.map((review, i) => (
+                <EarlierReview
                   key={review.id}
                   review={review}
-                  isLatest={false}
                   submissionHref={submissionHref}
                   nextRevisionNumber={submission.reviews[i].revisionNumber}
                 />
               ))}
-            </>
+            </Section>
           )}
-        </Section>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section title="Attachments">
+            {attachmentControls && (
+              <div className="py-4 border-b border-zinc-100">{attachmentControls}</div>
+            )}
+
+            {attachments.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="text-sm text-zinc-600">No files attached yet.</p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-zinc-100">
+                {attachments.map((a) => (
+                  <li key={a.id} className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3">
+                    <div className="min-w-48 flex-1">
+                      {a.href ? (
+                        <a
+                          href={a.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="break-words text-sm font-medium text-zinc-900 hover:text-zinc-900"
+                        >
+                          {a.fileName}
+                        </a>
+                      ) : (
+                        <span className="break-words text-sm font-medium text-zinc-900">
+                          {a.fileName}
+                        </span>
+                      )}
+                      <p className="mt-0.5 text-xs text-zinc-600">
+                        {formatBytes(a.sizeBytes)}
+                      </p>
+                    </div>
+                    {renderAttachmentActions?.(a)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          <CollapsibleSection
+            title="Expected documents"
+            summary={`${coverage.covered.length} of ${profile.requiredDocuments.length} matched to an attached file`}
+            open={!latestReview}
+          >
+            <div className="py-4">
+              <p className="mb-3 text-xs text-zinc-600">{profile.displayName}</p>
+              <ul className="mb-4 space-y-1.5">
+                {profile.requiredDocuments.map((doc, i) => {
+                  const isCovered = coverage.covered.includes(doc);
+                  const isLikelyCovered =
+                    !isCovered && coverage.likelyCovered.some((lc) => lc.docLabel === doc);
+                  return (
+                    <li key={i} className="flex items-start gap-2 text-sm">
+                      <span
+                        className={`mt-0.5 shrink-0 text-xs font-semibold ${
+                          isCovered
+                            ? "text-green-700"
+                            : isLikelyCovered
+                            ? "text-amber-700"
+                            : "text-zinc-600"
+                        }`}
+                      >
+                        {isCovered ? "✓" : isLikelyCovered ? "~" : "–"}
+                      </span>
+                      <span className={isCovered ? "text-zinc-700" : "text-zinc-600"}>
+                        {doc}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {coverage.likelyCovered.filter(
+                (lc) => !profile.requiredDocuments.includes(lc.docLabel)
+              ).length > 0 && (
+                <div className="mb-3 pt-3 border-t border-zinc-100">
+                  <p className="mb-1.5 text-xs font-medium text-zinc-600">
+                    Likely covered by attached bundle
+                  </p>
+                  <ul className="space-y-1">
+                    {coverage.likelyCovered
+                      .filter((lc) => !profile.requiredDocuments.includes(lc.docLabel))
+                      .map((lc, i) => (
+                        <li key={i} className="flex items-start gap-2 text-sm">
+                          <span className="mt-0.5 shrink-0 text-xs font-semibold text-amber-700">
+                            ~
+                          </span>
+                          <span className="text-zinc-600">
+                            {lc.docLabel}
+                            <span className="ml-1 text-xs text-zinc-600">
+                              (not individually confirmed)
+                            </span>
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                {profile.focusAreas.map((area, i) => (
+                  <span
+                    key={i}
+                    className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600"
+                  >
+                    {area}
+                  </span>
+                ))}
+              </div>
+              <p className="text-xs text-zinc-600">
+                Typical requirements. Confirm with your jurisdiction. Mark
+                uploaded files with a document type to track coverage.
+              </p>
+            </div>
+          </CollapsibleSection>
+
+          {latestReview && projectInformation}
+        </div>
       </div>
     </div>
   );

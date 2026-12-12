@@ -6,7 +6,8 @@ import { parseRemediation, formatRemediationForDisplay, REMEDIATION_HEADING } fr
 import { formatReviewProfileLabel, formatRulePacksLabel } from "@/lib/reviews/format-review-provenance";
 import type { ReviewRulePackProvenanceEntry } from "@/lib/reviews/format-review-provenance";
 import type { ReviewVerdict } from "@prisma/client";
-import { formatBytes, formatDate, SEVERITY_STYLES, VERDICT_LABELS, VERDICT_STYLES } from "./presentation";
+import { SeverityBadge, SeverityCounts, VerdictBadge } from "./badges";
+import { formatBytes, formatDate } from "./presentation";
 import type { ReviewIssueData } from "./types";
 
 export type ReviewRecord = {
@@ -48,7 +49,7 @@ function parseSnapshotArtifact(
 // supplied. Deliberately styled and worded so it cannot be mistaken for the
 // grounded Evidence disclosure below it. Renders nothing when there's no
 // codeReference, matching the existing null-handling behavior.
-function IssueCodeReference({ codeReference }: { codeReference: string | null }) {
+export function IssueCodeReference({ codeReference }: { codeReference: string | null }) {
   const formatted = formatCodeReferenceLabel(codeReference);
   if (!formatted) return null;
 
@@ -72,7 +73,7 @@ function IssueCodeReference({ codeReference }: { codeReference: string | null })
 // remediation — including every historical row created before these columns
 // existed, and any row that fails to reconstruct safely (see
 // parseRemediation()'s doc comment).
-function IssueRemediationSection({
+export function IssueRemediationSection({
   remediationActionType,
   remediationAction,
   remediationTarget,
@@ -120,13 +121,13 @@ function IssueRemediationSection({
 // or plain source-name text when it didn't. Never a raw evidence id, never
 // `legalEffect`/`reviewerGuidance`/applicability text (the formatter never
 // carries those fields through to `officialSource` in the first place).
-function IssueEvidence({ evidence }: { evidence: unknown }) {
+export function IssueEvidence({ evidence, defaultOpen }: { evidence: unknown; defaultOpen?: boolean }) {
   const items = formatEvidenceForDisplay(parseEvidenceItems(evidence));
   if (items.length === 0) return null;
 
   return (
-    <details className="group mt-2">
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs text-zinc-600 hover:text-zinc-900">
+    <details className="group mt-2" open={defaultOpen}>
+      <summary className="tap-target inline-flex cursor-pointer list-none items-center gap-1 text-xs text-zinc-600 hover:text-zinc-900">
         Evidence
         <span className="inline-block text-[10px] transition-transform group-open:rotate-90">
           ›
@@ -173,39 +174,83 @@ function IssueEvidence({ evidence }: { evidence: unknown }) {
   );
 }
 
-function IssueSummaryChips({
-  issues,
-}: {
-  issues: ReviewRecord["issues"];
-}) {
-  const criticalCount = issues.filter((i) => i.severity === "CRITICAL").length;
-  const majorCount = issues.filter((i) => i.severity === "MAJOR").length;
-  const minorCount = issues.filter((i) => i.severity === "MINOR").length;
-
-  if (issues.length === 0) return null;
+// The distinct next steps from a review's issues, in the order the issues are
+// listed (most severe first). Each links to its finding. Severity is spelled out
+// so the list makes sense on its own.
+function NextSteps({ issues }: { issues: ReviewRecord["issues"] }) {
+  const steps = issues.flatMap((issue) => {
+    const step = formatRemediationForDisplay(parseRemediation(issue));
+    return step ? [{ issue, action: step.action }] : [];
+  });
+  if (steps.length === 0) return null;
 
   return (
-    <div className="flex items-center gap-2">
-      {criticalCount > 0 && (
-        <span className="inline-flex items-center rounded-md bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">
-          {criticalCount} critical
-        </span>
-      )}
-      {majorCount > 0 && (
-        <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
-          {majorCount} major
-        </span>
-      )}
-      {minorCount > 0 && (
-        <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">
-          {minorCount} minor
-        </span>
-      )}
+    <div className="mb-5">
+      <h3 className="mb-2 text-sm font-semibold text-zinc-900">Recommended next steps</h3>
+      <ol className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+        {steps.map(({ issue, action }, i) => (
+          <li key={issue.id} className="flex items-start gap-3 px-3.5 py-2.5 text-sm">
+            <span aria-hidden="true" className="w-4 shrink-0 tabular-nums text-zinc-600">{i + 1}</span>
+            <div className="min-w-0 flex-1">
+              <p className="text-zinc-900">{action}</p>
+              <a href={`#${issue.id}`} className="tap-target text-xs text-zinc-600 underline-offset-2 hover:underline">
+                For: {issue.category}
+              </a>
+            </div>
+            <SeverityBadge severity={issue.severity} />
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
 
-function ReviewBody({ review }: { review: ReviewRecord }) {
+function MissingDocuments({ docs }: { docs: string[] }) {
+  if (docs.length === 0) return null;
+  return (
+    <div className="mb-5">
+      <h3 className="mb-1.5 text-sm font-semibold text-zinc-900">Missing documents</h3>
+      <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-700 marker:text-zinc-400">
+        {docs.map((doc) => <li key={doc}>{doc}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+function Findings({ issues }: { issues: ReviewRecord["issues"] }) {
+  if (issues.length === 0) return null;
+  return (
+    <div className="mb-5">
+      <h3 className="mb-2 text-sm font-semibold text-zinc-900">Findings</h3>
+      <div className="space-y-2">
+        {issues.map((issue) => (
+          <div
+            key={issue.id}
+            id={issue.id}
+            className="scroll-mt-16 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 target:border-ring"
+          >
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <SeverityBadge severity={issue.severity} />
+              <span className="text-sm font-medium text-zinc-900">{issue.category}</span>
+            </div>
+            <p className="text-sm text-zinc-700">{issue.description}</p>
+            <IssueRemediationSection
+              remediationActionType={issue.remediationActionType}
+              remediationAction={issue.remediationAction}
+              remediationTarget={issue.remediationTarget}
+            />
+            <IssueCodeReference codeReference={issue.codeReference} />
+            <IssueEvidence evidence={issue.evidence} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// What the review was based on and how it was produced. Kept for the record, and
+// collapsed because it isn't something the reader needs to act on.
+function ReviewRecordDetails({ review }: { review: ReviewRecord }) {
   const parsedArtifacts = review.snapshotArtifacts
     .map(parseSnapshotArtifact)
     .filter((a): a is NonNullable<typeof a> => a !== null);
@@ -215,289 +260,132 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
   const rulePacksLabel = formatRulePacksLabel(review.rulePacks);
 
   return (
-    <>
-      {/* Summary */}
-      <p className="mb-4 text-sm text-zinc-700">{review.summary}</p>
-
-      {/* Issue counts */}
-      {review.issues.length > 0 && (
-        <div className="mb-4">
-          <IssueSummaryChips issues={review.issues} />
-        </div>
-      )}
-
-      {/* Individual issues */}
-      {review.issues.length > 0 && (
-        <div className="mb-4 space-y-2">
-          {review.issues.map((issue) => (
-            <div
-              key={issue.id}
-              className="rounded-lg border border-zinc-100 bg-zinc-50 px-4 py-3"
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <span
-                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${SEVERITY_STYLES[issue.severity]}`}
-                >
-                  {issue.severity.charAt(0) + issue.severity.slice(1).toLowerCase()}
-                </span>
-                <span className="text-xs font-medium text-zinc-700">
-                  {issue.category}
-                </span>
-              </div>
-              <p className="text-sm text-zinc-600">{issue.description}</p>
-              <IssueRemediationSection
-                remediationActionType={issue.remediationActionType}
-                remediationAction={issue.remediationAction}
-                remediationTarget={issue.remediationTarget}
-              />
-              <IssueCodeReference codeReference={issue.codeReference} />
-              <IssueEvidence evidence={issue.evidence} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Missing docs */}
-      {review.missingDocs.length > 0 && (
-        <div className="mb-4">
-          <p className="mb-1.5 text-xs font-medium text-zinc-600">
-            Missing Documentation
-          </p>
-          <ul className="space-y-1">
-            {review.missingDocs.map((doc, i) => (
-              <li key={i} className="flex items-start gap-2 text-sm text-zinc-600">
-                <span className="mt-1 text-zinc-600">–</span>
-                {doc}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* Artifact snapshot */}
-      <div className="pt-3 border-t border-zinc-100">
-        <p className="mb-1.5 text-xs font-medium text-zinc-600">
-          Documents at review time
-        </p>
+    <details className="group border-t border-zinc-100 pt-3">
+      <summary className="tap-target inline-flex cursor-pointer list-none items-center gap-1.5 text-sm text-zinc-600 hover:text-zinc-900">
+        <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-90">›</span>
+        Documents and details for this review
+      </summary>
+      <div className="mt-2 text-xs text-zinc-600">
+        <p className="mb-1.5 font-medium">Documents at review time</p>
         {parsedArtifacts.length > 0 ? (
-          <ul className="space-y-0.5">
+          <ul className="space-y-1">
             {parsedArtifacts.map((a, i) => (
-              <li key={i} className="text-xs text-zinc-600">
-                {a.fileName}
-                {a.documentLabel && (
-                  <span className="ml-1.5 text-zinc-600">[{a.documentLabel}]</span>
-                )}
-                <span className="ml-1.5 text-zinc-600">{formatBytes(a.sizeBytes)}</span>
+              <li key={i} className="break-words">
+                <span className="text-zinc-900">{a.fileName}</span>
+                {a.documentLabel && <> · {a.documentLabel}</>} · {formatBytes(a.sizeBytes)}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-xs text-zinc-600">None attached</p>
+          <p>None attached</p>
         )}
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+          {review.modelVersion && <span>Model: {review.modelVersion}</span>}
+          {review.promptVersion && <span>Prompt: {review.promptVersion}</span>}
+          <span>
+            Profile: {formatReviewProfileLabel(review.reviewProfileId, review.reviewProfileVersion)}
+          </span>
+          {rulePacksLabel && <span>Rule packs: {rulePacksLabel}</span>}
+          <span>Generated: {formatDate(review.createdAt)}</span>
+        </div>
       </div>
-
-      {/* Review details — visually secondary execution provenance, not a debug panel */}
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-zinc-100 pt-3 text-xs text-zinc-600">
-        {review.modelVersion && <span>Model: {review.modelVersion}</span>}
-        {review.promptVersion && <span>Prompt: {review.promptVersion}</span>}
-        <span>
-          Profile: {formatReviewProfileLabel(review.reviewProfileId, review.reviewProfileVersion)}
-        </span>
-        {rulePacksLabel && <span>Rule packs: {rulePacksLabel}</span>}
-        <span>Generated: {formatDate(review.createdAt)}</span>
-      </div>
-      {hasJurisdictionRuleEvidence(review.issues) && (
-        <p className="mt-1.5 text-xs text-zinc-600">
-          Sources are provided for review context; the applicable authority having jurisdiction remains authoritative.
-        </p>
-      )}
-    </>
+    </details>
   );
 }
 
-function ReviewDeltaSection({
+// Stays visible whenever a finding cites a jurisdiction rule.
+function RuleSourceNote({ issues }: { issues: ReviewRecord["issues"] }) {
+  if (!hasJurisdictionRuleEvidence(issues)) return null;
+  return (
+    <p className="mb-4 text-xs text-zinc-600">
+      Sources are provided for review context; the applicable authority having jurisdiction remains authoritative.
+    </p>
+  );
+}
+
+export function LatestReview({
   review,
   previousReview,
+  submissionHref,
 }: {
   review: ReviewRecord;
-  previousReview: ReviewRecord;
+  previousReview?: ReviewRecord;
+  submissionHref: string;
 }) {
-  const delta = computeDelta(review, previousReview);
+  const delta = previousReview && computeDelta(review, previousReview);
 
   return (
-    <div className="mb-4 rounded-lg border border-zinc-100 bg-zinc-50 px-4 py-3">
-      <p className="mb-2 text-xs font-medium text-zinc-600">
-        Changes since revision {previousReview.revisionNumber}
-      </p>
-      {!delta.hasChanges ? (
-        <p className="text-xs text-zinc-600">No changes since the previous review.</p>
-      ) : (
-        <div className="space-y-2">
-          {delta.resolved.length > 0 && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-green-700">Resolved</p>
-              <ul className="space-y-0.5">
-                {delta.resolved.map((issue, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-green-700">✓</span>
-                    <span>
-                      <span className="font-medium">{issue.category}</span>
-                      {": "}
-                      {issue.description}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {delta.introduced.length > 0 && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-red-700">Introduced</p>
-              <ul className="space-y-0.5">
-                {delta.introduced.map((issue, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-red-700">+</span>
-                    <span>
-                      <span className="font-medium">{issue.category}</span>
-                      {": "}
-                      {issue.description}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {delta.persisted.length > 0 && (delta.resolved.length > 0 || delta.introduced.length > 0) && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-zinc-600">Still present</p>
-              <ul className="space-y-0.5">
-                {delta.persisted.map((issue, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0">→</span>
-                    <span>
-                      <span className="font-medium">{issue.category}</span>
-                      {": "}
-                      {issue.description}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {delta.docsResolved.length > 0 && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-green-700">Resolved documents</p>
-              <ul className="space-y-0.5">
-                {delta.docsResolved.map((doc, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-green-700">✓</span>
-                    {doc}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {delta.docsAdded.length > 0 && (
-            <div>
-              <p className="mb-1 text-xs font-medium text-amber-700">Newly missing documents</p>
-              <ul className="space-y-0.5">
-                {delta.docsAdded.map((doc, i) => (
-                  <li key={i} className="flex items-start gap-1.5 text-xs text-zinc-600">
-                    <span className="mt-0.5 shrink-0 font-semibold text-amber-700">+</span>
-                    {doc}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
+    <div className="py-5">
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <VerdictBadge verdict={review.verdict} className="px-3 py-1 text-sm font-semibold" />
+        <SeverityCounts issues={review.issues} />
+        <span className="text-sm text-zinc-600">
+          Revision {review.revisionNumber} · {formatDate(review.createdAt)}
+        </span>
+      </div>
+      <p className="mb-5 text-sm leading-relaxed text-zinc-700">{review.summary}</p>
+
+      {delta && (
+        <p className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-700">
+          <span>
+            Since revision {previousReview.revisionNumber}:{" "}
+            {delta.hasChanges || delta.persisted.length > 0
+              ? `${delta.resolved.length} resolved, ${delta.persisted.length} still open, ${delta.introduced.length} new`
+              : "no changes"}
+          </span>
+          <Link
+            href={`${submissionHref}/compare?from=${previousReview.revisionNumber}&to=${review.revisionNumber}`}
+            className="tap-target font-medium text-zinc-900 underline underline-offset-4"
+          >
+            See what changed
+          </Link>
+        </p>
       )}
+
+      <NextSteps issues={review.issues} />
+      <MissingDocuments docs={review.missingDocs} />
+      <Findings issues={review.issues} />
+      <RuleSourceNote issues={review.issues} />
+      <ReviewRecordDetails review={review} />
     </div>
   );
 }
 
-export function ReviewCard({
+// Collapsed by default
+export function EarlierReview({
   review,
-  isLatest,
-  previousReview,
   submissionHref,
   nextRevisionNumber,
 }: {
   review: ReviewRecord;
-  isLatest: boolean;
-  previousReview?: ReviewRecord;
   submissionHref: string;
-  nextRevisionNumber?: number;
+  nextRevisionNumber: number;
 }) {
-  const header = (
-    <div className={`border-l-2 pl-3 ${VERDICT_BORDER[review.verdict]}`}>
-      <div className="flex items-center gap-2.5">
-        <span className="text-xs font-semibold text-zinc-600">
-          Revision {review.revisionNumber}
-        </span>
-        {isLatest && (
-          <span className="inline-flex items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">
-            Latest
-          </span>
-        )}
-        <span
-          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[review.verdict]}`}
-        >
-          {VERDICT_LABELS[review.verdict]}
-        </span>
-        <span className="ml-auto text-xs text-zinc-600">
-          {formatDate(review.createdAt)}
-        </span>
-      </div>
-    </div>
-  );
-
-  if (isLatest) {
-    return (
-      <div className="py-5 border-b border-zinc-100 last:border-0">
-        <div className="mb-4">{header}</div>
-        {previousReview && (
-          <ReviewDeltaSection review={review} previousReview={previousReview} />
-        )}
-        <ReviewBody review={review} />
-      </div>
-    );
-  }
-
-  // Older reviews: collapsed by default
   return (
     <details className="group border-b border-zinc-100 last:border-0">
       <summary className="flex cursor-pointer list-none items-center gap-3 py-4">
-        <div className={`flex-1 border-l-2 pl-3 ${VERDICT_BORDER[review.verdict]}`}>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-semibold text-zinc-600">
-              Revision {review.revisionNumber}
-            </span>
-            <span
-              className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${VERDICT_STYLES[review.verdict]}`}
-            >
-              {VERDICT_LABELS[review.verdict]}
-            </span>
-            <span className="text-xs text-zinc-600">{formatDate(review.createdAt)}</span>
-            <IssueSummaryChips issues={review.issues} />
-          </div>
+        <div className={`flex flex-1 flex-wrap items-center gap-2.5 border-l-2 pl-3 ${VERDICT_BORDER[review.verdict]}`}>
+          <span className="text-sm font-medium text-zinc-900">Revision {review.revisionNumber}</span>
+          <VerdictBadge verdict={review.verdict} />
+          <span className="text-xs text-zinc-600">{formatDate(review.createdAt)}</span>
+          <SeverityCounts issues={review.issues} />
         </div>
-        <span className="inline-block shrink-0 text-sm text-zinc-600 transition-transform group-open:rotate-90">
+        <span aria-hidden="true" className="inline-block shrink-0 text-sm text-zinc-600 transition-transform group-open:rotate-90">
           ›
         </span>
       </summary>
       <div className="pb-5">
-        <ReviewBody review={review} />
-        {nextRevisionNumber !== undefined && (
-          <div className="mt-3 pt-3 border-t border-zinc-100">
-            <Link
-              href={`${submissionHref}/compare?from=${review.revisionNumber}&to=${nextRevisionNumber}`}
-              className="text-xs text-zinc-600 hover:text-zinc-900"
-            >
-              Compare rev {review.revisionNumber} → rev {nextRevisionNumber}
-            </Link>
-          </div>
-        )}
+        <p className="mb-5 text-sm leading-relaxed text-zinc-700">{review.summary}</p>
+        <MissingDocuments docs={review.missingDocs} />
+        <Findings issues={review.issues} />
+        <RuleSourceNote issues={review.issues} />
+        <ReviewRecordDetails review={review} />
+        <Link
+          href={`${submissionHref}/compare?from=${review.revisionNumber}&to=${nextRevisionNumber}`}
+          className="tap-target mt-3 inline-block text-sm text-zinc-600 underline-offset-4 hover:text-zinc-900 hover:underline"
+        >
+          Compare revision {review.revisionNumber} with revision {nextRevisionNumber}
+        </Link>
       </div>
     </details>
   );

@@ -33,6 +33,7 @@ const getCompareData = cache(async (id: string) => {
           verdict: true,
           summary: true,
           missingDocs: true,
+          snapshotArtifacts: true,
           createdAt: true,
           issues: {
             orderBy: { severity: "asc" },
@@ -41,6 +42,10 @@ const getCompareData = cache(async (id: string) => {
               category: true,
               description: true,
               codeReference: true,
+              evidence: true,
+              remediationActionType: true,
+              remediationAction: true,
+              remediationTarget: true,
             },
           },
         },

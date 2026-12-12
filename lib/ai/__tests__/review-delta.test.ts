@@ -713,3 +713,24 @@ describe("computeDelta — family keywords in a description (regression)", () =>
     }
   });
 });
+
+describe("computeDelta — persistedGroups", () => {
+  it("pairs each remaining issue with its earlier wording", () => {
+    const before = issue({ description: "No structural calculations provided for the new roof beam." });
+    const after = issue({ description: "Structural calculations for the new roof beam are still not provided." });
+    expect(issueDelta([after], [before]).persistedGroups).toEqual([{ previous: [before], latest: [after] }]);
+  });
+
+  it("accounts for every earlier and later issue exactly once when findings are combined or split", () => {
+    const parts = ["Structural", "Electrical"].map((d) =>
+      issue({ category: `Missing Documents — ${d}`, description: `${d} sheets absent.` })
+    );
+    const umbrella = issue({ category: "No Documents Submitted", description: "Nothing is attached." });
+    const other = issue({ category: "Guards", description: "Deck guard height is not dimensioned on the plan." });
+    for (const [latest, previous] of [[[umbrella], parts], [parts, [umbrella]], [[umbrella, other], [...parts, other]]]) {
+      const r = issueDelta(latest, previous);
+      expect(r.persistedGroups.flatMap((g) => g.latest)).toEqual(r.persisted);
+      expect([...r.persistedGroups.flatMap((g) => g.previous), ...r.resolved]).toHaveLength(previous.length);
+    }
+  });
+});

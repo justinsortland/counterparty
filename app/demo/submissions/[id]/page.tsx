@@ -27,6 +27,12 @@ export default async function DemoSubmissionPage({ params, searchParams }: Props
       profile={selectProfile(submission.permitType, submission.projectType)}
       backUrl={safeDemoReturnTo((await searchParams).returnTo)}
       basePath={DEMO_BASE_PATH}
+      jurisdictionDetail={
+        <p className="py-3 text-sm text-zinc-600">
+          This sample address is fictional, so no permitting authority is shown. For a real address,
+          Counterparty looks up the permitting authority where that is supported.
+        </p>
+      }
       attachmentControls={
         <p className="text-xs text-zinc-600">
           Sample files are listed by name only. There is nothing to download.

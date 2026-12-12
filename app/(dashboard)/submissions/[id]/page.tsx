@@ -253,12 +253,13 @@ export default async function SubmissionDetailPage({
               Upload failed. Check that the file is valid and try again.
             </p>
           )}
-          <form action={uploadArtifact} className="flex items-center gap-3">
+          <form action={uploadArtifact} className="flex flex-wrap items-center gap-3">
             <input type="hidden" name="submissionId" value={submission.id} />
             <input
               type="file"
               name="file"
-              className="text-sm text-zinc-600 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-100 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 hover:file:bg-zinc-200"
+              aria-label="Choose a file to attach"
+              className="min-w-0 max-w-full text-sm text-zinc-600 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-100 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-zinc-700 hover:file:bg-zinc-200"
             />
             <UploadButton />
           </form>
@@ -270,9 +271,10 @@ export default async function SubmissionDetailPage({
             <input type="hidden" name="artifactId" value={a.id} />
             <input type="hidden" name="submissionId" value={submission.id} />
             <LabelSelect
+              aria-label={`Document type for ${a.fileName}`}
               name="documentLabel"
               defaultValue={a.documentLabel ?? ""}
-              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 outline-none focus:border-ring focus:ring-2 focus:ring-ring max-w-52"
+              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 outline-none focus:border-ring focus:ring-2 focus:ring-ring max-w-52 pointer-coarse:min-h-11"
             >
               <option value="">(unlabeled)</option>
               {profile.requiredDocuments.map((doc) => (
@@ -288,7 +290,8 @@ export default async function SubmissionDetailPage({
             <input type="hidden" name="submissionId" value={submission.id} />
             <button
               type="submit"
-              className="text-xs text-red-700 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={`Remove ${a.fileName}`}
+              className="tap-target text-xs text-red-700 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Remove
             </button>
@@ -302,7 +305,7 @@ export default async function SubmissionDetailPage({
               Review failed. Check server logs for details.
             </p>
           )}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <form action={requestReview}>
               <input type="hidden" name="submissionId" value={submission.id} />
               <input type="hidden" name="idempotencyToken" value={idempotencyToken} />
