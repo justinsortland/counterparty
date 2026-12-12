@@ -21,12 +21,58 @@ export type SubmissionRow = {
   reviewCount: number;
 };
 
-// Selection and row actions are optional; their columns are omitted when the
-// caller doesn't supply them.
+export type SubmissionSortKey = "title" | "permitType" | "projectType" | "status" | "reviews" | "updated";
+
+export type SubmissionSort = {
+  key: SubmissionSortKey;
+  direction: "asc" | "desc";
+};
+
+const COLUMNS: { key: SubmissionSortKey; label: string }[] = [
+  { key: "title", label: "Title" },
+  { key: "permitType", label: "Permit Type" },
+  { key: "projectType", label: "Project Type" },
+  { key: "status", label: "Status" },
+  { key: "reviews", label: "Reviews" },
+  { key: "updated", label: "Updated" },
+];
+
+function SortableHeader({
+  label,
+  direction,
+  href,
+}: {
+  label: string;
+  direction: "asc" | "desc" | null;
+  href: string;
+}) {
+  return (
+    <th
+      className={TH}
+      aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined}
+    >
+      <Link
+        href={href}
+        scroll={false}
+        className="inline-flex items-center gap-1 rounded-sm hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {label}
+        <span aria-hidden="true" className={direction ? "text-zinc-700" : "text-zinc-400"}>
+          {direction === "asc" ? "↑" : direction === "desc" ? "↓" : "↕"}
+        </span>
+      </Link>
+    </th>
+  );
+}
+
+// Sorting, selection and row actions are optional; headers are plain text and the
+// extra columns are omitted when the caller doesn't supply them.
 export function SubmissionsTableView({
   submissions,
   returnTo,
   basePath = "",
+  sort,
+  getSortHref,
   selectAllControl,
   renderSelectControl,
   isSelected,
@@ -35,6 +81,8 @@ export function SubmissionsTableView({
   submissions: SubmissionRow[];
   returnTo: string;
   basePath?: string;
+  sort?: SubmissionSort;
+  getSortHref?: (key: SubmissionSortKey) => string;
   selectAllControl?: React.ReactNode;
   renderSelectControl?: (submission: SubmissionRow) => React.ReactNode;
   isSelected?: (id: string) => boolean;
@@ -46,12 +94,18 @@ export function SubmissionsTableView({
         <thead>
           <tr className="border-b border-zinc-100 bg-zinc-50">
             {selectAllControl && <th className="px-4 py-2.5 w-8">{selectAllControl}</th>}
-            <th className={TH}>Title</th>
-            <th className={TH}>Permit Type</th>
-            <th className={TH}>Project Type</th>
-            <th className={TH}>Status</th>
-            <th className={TH}>Reviews</th>
-            <th className={TH}>Updated</th>
+            {COLUMNS.map(({ key, label }) =>
+              getSortHref ? (
+                <SortableHeader
+                  key={key}
+                  label={label}
+                  direction={sort?.key === key ? sort.direction : null}
+                  href={getSortHref(key)}
+                />
+              ) : (
+                <th key={key} className={TH}>{label}</th>
+              )
+            )}
             {renderActions && (
               <th className={`${TH} w-px`}><span className="sr-only">Actions</span></th>
             )}

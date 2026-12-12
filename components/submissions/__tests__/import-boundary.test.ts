@@ -3,16 +3,21 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// Shared views are rendered outside the authenticated app too, so nothing they
-// load at runtime may reach the database, auth, storage, AI, or a mutation.
+// The public demo renders the shared views without signing in, so nothing either
+// loads at runtime may reach the database, auth, storage, AI, or a mutation.
 // Type-only imports are erased at compile time and are ignored here.
 
 const ROOT = path.resolve(__dirname, "../../..");
-const SHARED_VIEWS = path.join(ROOT, "components/submissions");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(path.join(ROOT, dir), { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.tsx?$/.test(f) && !f.includes("__tests__"))
+    .map((f) => path.join(ROOT, dir, f));
+}
 
 const FORBIDDEN_PACKAGES = [/^@prisma\//, /^@supabase\//, /^@anthropic-ai\//, /^next\/headers$/];
 const FORBIDDEN_FILES = [
-  /^app\//,
+  /^app\/(?!demo\/)/,
   /^lib\/(actions|supabase|jobs|documents)\//,
   /^lib\/(db|workspace|bootstrap)\.ts$/,
   /^lib\/ai\/reviewer\.ts$/,
@@ -52,7 +57,10 @@ function findViolations(entries: string[]): string[] {
     seen.add(file);
     const name = path.relative(ROOT, file);
     if (FORBIDDEN_FILES.some((p) => p.test(name))) violations.push(name);
-    if (/^\s*["']use server["']/m.test(readFileSync(file, "utf8"))) violations.push(`${name} (use server)`);
+    const source = readFileSync(file, "utf8");
+    if (/^\s*["']use server["']/m.test(source)) violations.push(`${name} (use server)`);
+    if (/\bprocess\.env\b/.test(source)) violations.push(`${name} (process.env)`);
+    if (/\bfetch\(/.test(source)) violations.push(`${name} (fetch)`);
     for (const specifier of runtimeImports(file)) {
       const local = resolveLocal(specifier, file);
       if (local) queue.push(local);
@@ -62,22 +70,27 @@ function findViolations(entries: string[]): string[] {
   return violations;
 }
 
-describe("shared view import boundary", () => {
-  it("never reaches data access, auth, or server actions", () => {
-    const entries = readdirSync(SHARED_VIEWS)
-      .filter((f) => /\.tsx?$/.test(f))
-      .map((f) => path.join(SHARED_VIEWS, f));
-    entries.push(path.join(ROOT, "components/app-shell.tsx"));
+describe("import boundary", () => {
+  it("shared views never reach data access, auth, or server actions", () => {
+    const entries = [...sourceFiles("components/submissions"), path.join(ROOT, "components/app-shell.tsx")];
 
     expect(entries.length).toBeGreaterThan(5);
     expect(findViolations(entries)).toEqual([]);
   });
 
-  it("detects violations in the authenticated table", () => {
+  it("demo routes and fixtures never reach data access, auth, or server actions", () => {
+    const entries = [...sourceFiles("app/demo"), ...sourceFiles("lib/demo")];
+
+    expect(entries.length).toBeGreaterThan(8);
+    expect(findViolations(entries)).toEqual([]);
+  });
+
+  it("detects violations in authenticated code", () => {
     const table = path.join(ROOT, "app/(dashboard)/submissions/_components/submissions-table.tsx");
     const violations = findViolations([table]);
 
     expect(violations).toContain("lib/actions/submission.ts");
     expect(violations).toContain("lib/db.ts -> @prisma/client");
+    expect(violations).toContain("lib/supabase/server.ts (process.env)");
   });
 });

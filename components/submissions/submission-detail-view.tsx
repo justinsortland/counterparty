@@ -253,6 +253,7 @@ export function SubmissionDetailView({
   attachmentControls,
   renderAttachmentActions,
   reviewControls,
+  reviewNotice,
 }: {
   submission: SubmissionDetailData;
   attachments: AttachmentData[];
@@ -266,6 +267,7 @@ export function SubmissionDetailView({
   attachmentControls?: React.ReactNode;
   renderAttachmentActions?: (attachment: AttachmentData) => React.ReactNode;
   reviewControls?: React.ReactNode;
+  reviewNotice?: React.ReactNode;
 }) {
   const submissionHref = `${basePath}/submissions/${submission.id}`;
   const coverage = computeCoverage(profile.requiredDocuments, attachments);
@@ -466,6 +468,7 @@ export function SubmissionDetailView({
           {reviewControls && (
             <div className="py-4 border-b border-zinc-100">{reviewControls}</div>
           )}
+          {reviewNotice}
 
           {submission.reviews.length === 0 ? (
             <div className="py-8 text-center">

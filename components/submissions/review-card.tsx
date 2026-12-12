@@ -16,8 +16,9 @@ export type ReviewRecord = {
   summary: string;
   missingDocs: string[];
   snapshotArtifacts: string[];
-  modelVersion: string;
-  promptVersion: string;
+  // Null when no model produced the review; the line is then omitted
+  modelVersion: string | null;
+  promptVersion: string | null;
   reviewProfileId: string | null;
   reviewProfileVersion: string | null;
   createdAt: Date;
@@ -297,8 +298,8 @@ function ReviewBody({ review }: { review: ReviewRecord }) {
 
       {/* Review details — visually secondary execution provenance, not a debug panel */}
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-zinc-100 pt-3 text-xs text-zinc-300">
-        <span>Model: {review.modelVersion}</span>
-        <span>Prompt: {review.promptVersion}</span>
+        {review.modelVersion && <span>Model: {review.modelVersion}</span>}
+        {review.promptVersion && <span>Prompt: {review.promptVersion}</span>}
         <span>
           Profile: {formatReviewProfileLabel(review.reviewProfileId, review.reviewProfileVersion)}
         </span>

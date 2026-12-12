@@ -3,29 +3,15 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
+import { parseSubmissionFilters } from "@/lib/submissions/list-filters";
+import type { SubmissionFilters } from "@/lib/submissions/list-filters";
 import { buttonVariants } from "@/lib/button-variants";
 import { SubmissionsListView } from "@/components/submissions/submissions-list-view";
 import { SubmissionsTable } from "./_components/submissions-table";
-import type { PermitType, ProjectType, SubmissionStatus } from "@prisma/client";
-
-// ---------------------------------------------------------------------------
-// Validation sets (keeps Prisma types sound; unknown URL values are ignored)
-// ---------------------------------------------------------------------------
-
-const VALID_STATUSES = new Set<string>(["DRAFT", "REVIEWED", "NEEDS_REVISION"]);
-const VALID_PERMIT_TYPES = new Set<string>(["BUILDING", "ELECTRICAL", "PLUMBING", "MECHANICAL", "ZONING", "GRADING"]);
-const VALID_PROJECT_TYPES = new Set<string>(["REMODEL", "ADDITION", "ADU", "NEW_CONSTRUCTION", "DECK_PATIO", "FENCE_WALL", "POOL", "DEMOLITION", "OTHER"]);
 
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------
-
-interface SubmissionFilters {
-  q?: string;
-  status?: SubmissionStatus;
-  permitType?: PermitType;
-  projectType?: ProjectType;
-}
 
 async function getSubmissions(workspaceId: string, filters: SubmissionFilters = {}) {
   const { q, status, permitType, projectType } = filters;
@@ -73,19 +59,7 @@ export default async function SubmissionsPage({
 
   const workspaceId = await getWorkspaceId(user.id);
 
-  const { q: rawQ, status: rawStatus, permitType: rawPermit, projectType: rawProject } =
-    await searchParams;
-
-  const q = rawQ?.trim() || undefined;
-  const status = VALID_STATUSES.has(rawStatus ?? "")
-    ? (rawStatus as SubmissionStatus)
-    : undefined;
-  const permitType = VALID_PERMIT_TYPES.has(rawPermit ?? "")
-    ? (rawPermit as PermitType)
-    : undefined;
-  const projectType = VALID_PROJECT_TYPES.has(rawProject ?? "")
-    ? (rawProject as ProjectType)
-    : undefined;
+  const { q, status, permitType, projectType } = parseSubmissionFilters(await searchParams);
 
   const hasFilters = !!(q || status || permitType || projectType);
   const hasSearchOnly = !!q && !status && !permitType && !projectType;

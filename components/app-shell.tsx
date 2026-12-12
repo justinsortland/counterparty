@@ -1,11 +1,12 @@
 import { NavLinks } from "@/components/nav-links";
+import type { NavLink } from "@/components/nav-links";
 
 export function AppShell({
-  basePath = "",
+  navLinks,
   sidebarFooter,
   children,
 }: {
-  basePath?: string;
+  navLinks?: NavLink[];
   sidebarFooter: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -22,7 +23,7 @@ export function AppShell({
 
         {/* Nav */}
         <div className="flex-1 overflow-y-auto px-2 py-3">
-          <NavLinks basePath={basePath} />
+          <NavLinks links={navLinks} />
         </div>
 
         {/* Footer */}
