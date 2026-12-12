@@ -100,7 +100,15 @@
   - [x] WCAG AA text contrast, labeled filters, spelled-out severity counts, skip links, 44px touch targets
   - [x] Shorter landing page, comparison hero, coverage link, contact option, Counterparty icon
   - [x] Playwright browser tests (`e2e/`) in CI
-- [ ] **Required before deployment:** signed-in browser QA against a real Supabase development project (sign-up email, sign-in, upload, labeling, review polling, bulk delete). On 2026-12-12 these flows passed locally against a throwaway Postgres with stand-ins for Supabase auth and storage and the mock reviewer, which does not exercise real Supabase behavior
+- [ ] **Required before deployment:** signed-in QA against a real Supabase development project. On 2026-12-12 the signed-in flows passed locally with a throwaway Postgres, stand-ins for Supabase auth and storage, and the mock reviewer. That does not exercise real Supabase behavior. **Blocked:** no development project exists, and the Supabase free project limit has been reached.
+  - [ ] Choose a development environment. A project qualifies only if its reference ID is not used by Vercel or Railway. The project in us-east-2 serves the live site, so it does not qualify. The us-west-2 project is a candidate once its data and use are checked
+  - [ ] Supply its settings from a file outside the repo, with `MOCK_REVIEWER=true`, and create a private `artifacts` storage bucket
+  - [ ] Verify sign-up and the confirmation email, sign-in, session persistence, first workspace creation, upload, download, file deletion, review polling, bulk delete, and sign-out
+- [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
+  - [ ] The local `.env` is not safe for development: its database and Supabase URL are the live site's. Do not run `npm run dev`, `npm run worker`, `npm run db:seed`, or Prisma commands with it. Prisma and the worker read `.env` even when `.env.local` is set
+  - [ ] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the us-west-2 project while the URL and database are us-east-2. Uploads and signed file links are expected to fail with that pair. Check that Vercel and Railway use a key from the same project as their URL
+  - [ ] `DATABASE_URL` and `DIRECT_URL` in Vercel, and all Supabase settings on the Railway worker, could not be read. Confirm both services use the same project, or queued reviews will not be processed
+  - [ ] Sign-up does not set a redirect, so confirmation links follow the Supabase Site URL setting. Confirm that it leads to `/auth/callback`
 - [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
 - [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
 - [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
