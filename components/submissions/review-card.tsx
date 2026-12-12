@@ -126,7 +126,7 @@ export function IssueEvidence({ evidence, defaultOpen }: { evidence: unknown; de
   if (items.length === 0) return null;
 
   return (
-    <details className="group mt-2" open={defaultOpen}>
+    <details className="group mt-2 not-open:print:hidden" open={defaultOpen}>
       <summary className="tap-target inline-flex cursor-pointer list-none items-center gap-1 text-xs text-zinc-600 hover:text-zinc-900">
         Evidence
         <span className="inline-block text-[10px] transition-transform group-open:rotate-90">

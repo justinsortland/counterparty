@@ -149,7 +149,7 @@ function ChangeSection({
 }) {
   return (
     <section aria-labelledby={id}>
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-3 break-after-avoid">
         <h2 id={id} className="scroll-mt-16 text-base font-semibold text-zinc-900">{title}</h2>
         <p className="text-sm text-zinc-600">{description}</p>
       </div>
