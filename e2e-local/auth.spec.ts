@@ -82,7 +82,9 @@ test("signs out and ends the session", async ({ browser }) => {
 
 test("creates one workspace when a new account's first requests arrive together", async ({ browser }) => {
   const { context, id } = await account(browser, "race");
+  const { workspaceId } = await db.workspaceMember.findFirstOrThrow({ where: { userId: id } });
   await db.workspaceMember.deleteMany({ where: { userId: id } });
+  await db.workspace.delete({ where: { id: workspaceId } });
   await db.user.delete({ where: { id } });
 
   const paths = ["/dashboard", "/submissions", "/submissions/templates", "/submissions/new"];
