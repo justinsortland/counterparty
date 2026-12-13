@@ -3,7 +3,7 @@ import { admin, db, newEmail, PASSWORD, visitor } from "./support";
 
 // Supabase's data API roles. The app never uses them for tables.
 const API_ROLES = ["anon", "authenticated"];
-const PRIVILEGES = "SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER";
+const PRIVILEGES = "SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN";
 
 const tables = async () =>
   (

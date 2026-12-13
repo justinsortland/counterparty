@@ -8,15 +8,22 @@ Ownership is enforced in the app: every query filters by the signed-in user's `w
 
 ## Data API roles get no access
 
-Supabase grants its data API roles, `anon` and `authenticated`, full access to new tables in `public` by default. The publishable key in the browser acts as `anon`, so those defaults would let anyone holding it read and change every table.
+The browser's publishable key acts as the `anon` role, and signed-in users as `authenticated`. Neither needs any access to the app's tables.
 
-Migration `20261212210000_restrict_public_table_access` turns that off:
+What each environment grants:
+
+- **Local Supabase (`npm run local:start`):** `anon` and `authenticated` get every privilege on new tables in `public`, so before the migration below anyone with the publishable key could read and change every table.
+- **Production, checked read-only on 2026-12-12:** the dashboard showed 0 of 13 tables exposed and automatic exposure off, and the Security Advisor reported no errors. `anon` and `authenticated` had no `SELECT`, `INSERT`, `UPDATE`, or `DELETE` on any table, so the data API could not read or change them. Both still held `TRUNCATE`, `REFERENCES`, `TRIGGER`, and `MAINTAIN` on all 13 tables, which the data API doesn't offer. RLS was off on every table. There were no policies or functions in `public`, all tables were owned by `postgres` (which bypasses RLS), and the `artifacts` bucket was private with no `storage.objects` policies. The database runs Postgres 17, as does the local stack.
+
+So production was not open through the data API. It depended on a single dashboard setting: exposing a table there, or one later grant, would have opened it with RLS off.
+
+Migration `20261212210000_restrict_public_table_access` adds a second layer:
 
 - RLS is on for every table in `public`, with no policies. Roles that don't own the tables see no rows. Prisma's role owns them and has `BYPASSRLS`, so it is unaffected.
-- `anon`, `authenticated`, and `PUBLIC` lose every privilege on existing tables, sequences, and functions in `public`.
+- `anon`, `authenticated`, and `PUBLIC` lose every privilege on existing tables, sequences, and functions in `public`, including the leftover ones above.
 - The migration role's default privileges stop granting them access to tables, sequences, and functions that later migrations create.
 
-It doesn't change Supabase's own schemas (`auth`, `storage`, and others), `service_role`, or the default privileges of `supabase_admin`.
+It doesn't change Supabase's own schemas (`auth`, `storage`, and others), `service_role`, or the default privileges of `supabase_admin`. It was tested locally on a database set up to match production's privileges, on a database with data, and on a fresh database built from all migrations.
 
 `e2e-local/permissions.spec.ts` (`npm run local:test`) checks this. It fails if a table in `public` has RLS off, if `anon`, `authenticated`, or `PUBLIC` has any privilege there, or if the data API returns rows to a visitor or a signed-in user.
 
@@ -28,48 +35,92 @@ It doesn't change Supabase's own schemas (`auth`, `storage`, and others), `servi
 
 ## Production rollout
 
-Do these steps in order. Steps 1 to 3 change nothing.
+This is hardening, not an urgent fix. Steps 1 to 3 change nothing. Keep secrets out of chat, tickets, and shell history, and don't save them in the repo.
 
-1. In the Supabase SQL editor, record the current state. Keep the output; it's your rollback reference.
+### 1. Check what Vercel and Railway connect to
 
-   ```sql
-   select c.relname, c.relowner::regrole as owner, c.relrowsecurity as rls, c.relacl
-   from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r','p','v','m','S')
-   order by 1;
-   select * from pg_policies where schemaname = 'public';
-   select defaclrole::regrole, defaclobjtype, defaclacl from pg_default_acl
-   where defaclnamespace = 'public'::regnamespace;
-   select proname from pg_proc where pronamespace = 'public'::regnamespace;
-   ```
+Look at each variable's host and user part in the dashboards. Don't copy values anywhere, and don't use `vercel env pull` or `railway variables`, which print or save them.
 
-2. Check that the results match what the migration expects. It needs:
-   - only the 13 tables from `prisma/migrations`, all owned by `postgres`
-   - no policies and no functions
-   - Vercel and Railway connecting as `postgres` (the user part of `DATABASE_URL` and `DIRECT_URL` is `postgres` or `postgres.<project ref>`)
+- **Vercel:** Project → Settings → Environment Variables, for Production and for Preview.
+- **Railway:** the worker service → Variables.
 
-   Anything else, such as a table created in the dashboard, needs a decision first.
-3. In the dashboard's API settings, turn off the Data API. This is reversible and safe for the app, which never uses it.
-4. Apply the migration from a new terminal, without loading any env file. Use the direct connection or session pooler string for both variables, because the safety check accepts one host:
+For `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, check that:
+
+- All four belong to the production project. The project ID appears in the Supabase URL, in the database user (`postgres.<project id>` on the pooler), or in the host of a direct connection. To match the service role key, compare it with the keys listed under Settings → API keys.
+- The database user is `postgres` or `postgres.<project id>`. Any other role needs `BYPASSRLS` or table ownership before the migration.
+- The app's `DATABASE_URL` uses the transaction pooler (port 6543, with `pgbouncer=true`) or the session pooler (port 5432). The worker can use either.
+
+To see the roles connected right now, run this in the SQL editor:
+
+```sql
+select usename, application_name, count(*) from pg_stat_activity
+where datname = current_database() group by 1, 2 order by 1, 2;
+```
+
+Expect `postgres`. Any other role is something to look into first.
+
+### 2. Back up
+
+1. Under Database → Backups, note whether the plan includes daily backups or point-in-time recovery, and when the latest backup ran.
+2. Take your own logical backup of `public`, which is everything the migration changes. Use a `pg_dump` at least as new as the server. The local stack's image has 17.12. Use the session pooler connection string: direct connections are usually IPv6 only.
 
    ```bash
-   export DATABASE_URL='<direct or session pooler connection string>'
-   export DIRECT_URL="$DATABASE_URL"
-   export COUNTERPARTY_ALLOW_REMOTE_HOST='<host from that string>'
-   npx prisma migrate status    # expect exactly one pending migration
-   npx prisma migrate deploy
-   unset DATABASE_URL DIRECT_URL COUNTERPARTY_ALLOW_REMOTE_HOST
+   mkdir -m 700 ~/counterparty-backup && cd ~/counterparty-backup
+   read -s "PGURL?Session pooler connection string: "; export PGURL   # zsh; in bash: read -s -p "..." PGURL
+   docker run --rm -e PGURL -v "$PWD:/backup" --entrypoint sh public.ecr.aws/supabase/postgres:17.12.0.006 -c '
+     pg_dump "$PGURL" --schema=public --format=custom --file=/backup/public.dump &&
+     pg_dump "$PGURL" --schema=public --schema-only --file=/backup/public-schema.sql &&
+     pg_restore --list /backup/public.dump | grep -c "TABLE DATA"'
+   unset PGURL
    ```
 
-   The migration runs in one transaction and waits at most 5 seconds for each table lock. If it fails, nothing is changed. Run `npx prisma migrate resolve --rolled-back 20261212210000_restrict_public_table_access`, then deploy again when the database is quieter.
-5. Rerun the queries from step 1. Every table should show `rls = true`, and `relacl` should not name `anon` or `authenticated`.
-6. In the live app, sign in, open a submission and a file, upload and remove a file, and request a review. Then confirm the review completes. That checks the worker on Railway.
-7. Deploy the app code that contains this migration only after these steps, so the code and the database stay in step.
+   Expect `13`. `public-schema.sql` records every grant as it is now.
+3. Check that the backup can be restored. Use a scratch database on the local stack, never production:
+
+   ```bash
+   docker exec supabase_db_counterparty-local psql -U postgres -c "create database restore_check"
+   docker run --rm -v "$PWD:/backup" --entrypoint pg_restore public.ecr.aws/supabase/postgres:17.12.0.006 \
+     --dbname=postgresql://postgres:postgres@host.docker.internal:54322/restore_check /backup/public.dump
+   docker exec supabase_db_counterparty-local psql -U postgres -d restore_check -c "select count(*) from submissions"
+   docker exec supabase_db_counterparty-local psql -U postgres -c "drop database restore_check"
+   ```
+
+   Four errors are expected and harmless: the `public` schema already exists, and `postgres` can't change the defaults Supabase keeps for its own admin role.
+
+The backup holds user emails and submission content. Keep the folder outside the repo, and delete it once the rollout is confirmed.
+
+### 3. Final read-only check
+
+In the SQL editor, run the [verification query](#verification-query) again. The results should be the same as on 2026-12-12: 17 migrations applied, the same 13 tables owned by `postgres`, and no policies or functions.
+
+### 4. Apply the migration
+
+Choose a quiet moment; the migration waits at most 5 seconds for each table lock. Run it from a new terminal, so no env file is loaded. Use the session pooler string for both variables, because the safety check accepts one host:
+
+```bash
+read -s "DATABASE_URL?Session pooler connection string: "; export DATABASE_URL
+export DIRECT_URL="$DATABASE_URL"
+export COUNTERPARTY_ALLOW_REMOTE_HOST='<pooler host only, no user or password>'
+npx prisma migrate status    # expect exactly one pending migration
+npx prisma migrate deploy
+unset DATABASE_URL DIRECT_URL COUNTERPARTY_ALLOW_REMOTE_HOST
+```
+
+The migration runs in one transaction. If it fails, nothing is changed. Run `npx prisma migrate resolve --rolled-back 20261212210000_restrict_public_table_access` with the same variables, then try again.
+
+### 5. Verify
+
+1. Rerun the [verification query](#verification-query). You should see 18 migrations applied, `13 of 13` tables with RLS on, no data API role grants, and unchanged owners and storage settings.
+2. In the dashboard, the Security Advisor should report no new errors, and the table exposure settings should be unchanged.
+3. In the live app, sign in, open a submission and a file, upload and remove a file, and request a review. Then confirm the review completes, which checks the Railway worker.
+
+The migration works with the app code that's live now, so deploying this branch can follow separately.
 
 ## Rollback
 
-Prisma has no down migrations, and undoing this one reopens the tables to the publishable key, so fix forward when you can. If the app or worker can't reach its tables, the likeliest cause is that it connects as a role that neither owns the tables nor has `BYPASSRLS`. Point it at `postgres` rather than loosening the database.
+Prisma has no down migrations. If the app or worker loses access to its tables after the migration, the likeliest cause is that it connects as a role that neither owns the tables nor has `BYPASSRLS`. Point it at `postgres` rather than loosening the database.
 
-If you must undo it, turn off the Data API first, then run this in the SQL editor:
+If you must undo the migration in production, turn RLS off again in the SQL editor:
 
 ```sql
 do $$ declare t record; begin
@@ -77,17 +128,43 @@ do $$ declare t record; begin
     execute format('alter table public.%I disable row level security', t.tablename);
   end loop;
 end $$;
-grant all on all tables in schema public to anon, authenticated;
-grant all on all sequences in schema public to anon, authenticated;
-alter default privileges in schema public grant all on tables to anon, authenticated;
-alter default privileges in schema public grant all on sequences to anon, authenticated;
-alter default privileges in schema public grant all on functions to anon, authenticated;
 ```
 
-Prisma still records the migration as applied. To restore its protection later, run its `migration.sql` in the SQL editor. Every statement in it can safely be run again.
+That restores production's earlier behavior. The privileges the migration removed (`TRUNCATE`, `REFERENCES`, `TRIGGER`, and `MAINTAIN` for the data API roles) were never needed, so don't grant them back. If you need the exact earlier grants anyway, they're in `public-schema.sql` from the backup. Prisma still records the migration as applied. To restore its protection later, run its `migration.sql` in the SQL editor. Every statement in it can safely be run again.
 
 ## Remaining risks
 
-- The service role key bypasses RLS and has full table access through the data API while that API is on. Keep it server-only, and keep the Data API off.
+- `service_role` keeps its grants on all 13 tables, and the service role key bypasses RLS. Through the data API it can read and change every table. Keep it server-only, and consider turning off the Data API, which the app doesn't use.
+- The Security Advisor warns that Leaked Password Protection is off. It is a separate Auth setting, and may need a paid plan.
 - Storage files are protected because the `artifacts` bucket is private and has no policies. Check that both are true in production.
 - Anyone with database credentials bypasses all of this. Rotate the database password if it may have been shared.
+
+## Verification query
+
+This is a single read-only `SELECT`. Run it in the SQL editor before and after the rollout. It shows names and counts, never credentials or data.
+
+```sql
+-- Read only: a single SELECT, changes nothing
+with
+expected(name) as (values ('_prisma_migrations'),('artifact_extractions'),('artifacts'),('review_issues'),('review_jobs'),('review_rule_packs'),('reviews'),('submission_applicability_facts'),('submission_templates'),('submissions'),('users'),('workspace_members'),('workspaces')),
+objs as (select c.oid, c.relname, c.relkind, c.relowner::regrole::text as owner, c.relrowsecurity as rls, c.relacl from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r','p','v','m','S','f')),
+api_grants as (select o.relname, coalesce(r.rolname, 'PUBLIC') as grantee, a.privilege_type from objs o, aclexplode(o.relacl) a left join pg_roles r on r.oid = a.grantee where r.rolname in ('anon','authenticated') or a.grantee = 0)
+select '01 postgres version' as check, current_setting('server_version') as result
+union all select '02 checked as', current_user::text
+union all select '03 migrations applied', (select count(*) filter (where finished_at is not null and rolled_back_at is null)::text || ' applied; latest ' || max(migration_name) filter (where finished_at is not null) from _prisma_migrations)
+union all select '04 migrations failed or unfinished', coalesce((select string_agg(migration_name, ', ') from _prisma_migrations where finished_at is null or rolled_back_at is not null), 'none')
+union all select '05 unexpected objects in public', coalesce((select string_agg(relname || ' (' || relkind::text || ')', ', ') from objs where relname not in (select name from expected)), 'none')
+union all select '06 missing expected tables', coalesce((select string_agg(name, ', ') from expected where name not in (select relname from objs)), 'none')
+union all select '07 table owners', (select string_agg(distinct owner, ', ') from objs)
+union all select '08 owner roles bypass RLS', (select string_agg(rolname::text || '=' || rolbypassrls::text, ', ') from pg_roles where rolname in (select owner from objs))
+union all select '09 tables with RLS on', (select count(*) filter (where rls) || ' of ' || count(*) from objs where relkind in ('r','p'))
+union all select '10 data API role grants', coalesce((select string_agg(distinct grantee || ':' || privilege_type, ', ') || ' on ' || count(distinct relname) || ' objects' from api_grants), 'none')
+union all select '10b service_role grants', coalesce((select count(distinct o.relname)::text || ' objects' from objs o, aclexplode(o.relacl) a join pg_roles r on r.oid = a.grantee where r.rolname = 'service_role'), 'none')
+union all select '11 policies in public', coalesce((select string_agg(tablename::text || '.' || policyname::text, ', ') from pg_policies where schemaname = 'public'), 'none')
+union all select '12 functions in public', coalesce((select string_agg(proname, ', ') from pg_proc where pronamespace = 'public'::regnamespace), 'none')
+union all select '13 default privileges in public', coalesce((select string_agg(defaclrole::regrole::text || ' ' || defaclobjtype::text || ' ' || defaclacl::text, ' | ') from pg_default_acl where defaclnamespace = 'public'::regnamespace), 'none')
+union all select '14 artifacts bucket public', coalesce((select public::text from storage.buckets where id = 'artifacts'), 'bucket missing')
+union all select '15 storage.objects policies', coalesce((select string_agg(policyname || ' (' || cmd::text || ' to ' || array_to_string(roles, '/') || ')', ', ') from pg_policies where schemaname = 'storage' and tablename = 'objects'), 'none')
+union all select '16 roles connected now', coalesce((select string_agg(usename::text || ' x' || n::text, ', ') from (select usename, count(*) n from pg_stat_activity where datname = current_database() and usename is not null group by usename) s), 'none')
+order by 1;
+```
