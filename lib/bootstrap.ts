@@ -1,20 +1,29 @@
 import { db } from "./db";
+import { findWorkspaceId } from "./workspace";
 
+// Returns the user's workspace, creating it on their first visit. Next.js renders
+// a layout and its page in parallel, so pages call this too instead of assuming
+// the layout has already run.
 export async function bootstrapWorkspace(
   userId: string,
   email: string,
   name?: string | null
-) {
-  const existing = await db.workspaceMember.findFirst({
-    where: { userId },
-  });
-
-  if (existing) return;
+): Promise<string> {
+  const existing = await findWorkspaceId(userId);
+  if (existing) return existing;
 
   const workspaceName =
     email.split("@")[0].replace(/[._-]/g, " ") + "'s workspace";
 
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
+    // Concurrent first requests for the same user take turns. The lock is released
+    // when the transaction ends.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`;
+
+    // Another request may have created the workspace while this one waited.
+    const created = await findWorkspaceId(userId, tx);
+    if (created) return created;
+
     await tx.user.upsert({
       where: { id: userId },
       update: { email },
@@ -32,5 +41,7 @@ export async function bootstrapWorkspace(
         role: "OWNER",
       },
     });
+
+    return workspace.id;
   });
 }

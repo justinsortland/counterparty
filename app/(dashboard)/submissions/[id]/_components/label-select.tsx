@@ -6,11 +6,13 @@ export function LabelSelect({
   name,
   defaultValue,
   className,
+  "aria-label": ariaLabel,
   children,
 }: {
   name: string;
   defaultValue: string;
   className?: string;
+  "aria-label": string;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLSelectElement>(null);
@@ -21,6 +23,7 @@ export function LabelSelect({
       name={name}
       defaultValue={defaultValue}
       className={className}
+      aria-label={ariaLabel}
       onChange={() => ref.current?.form?.requestSubmit()}
     >
       {children}

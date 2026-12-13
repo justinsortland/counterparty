@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { buttonVariants } from "@/lib/button-variants";
 import { SubmissionForm } from "./form";
@@ -35,7 +35,7 @@ const SORT_OPTIONS: Record<string, Prisma.SubmissionTemplateOrderByWithRelationI
 };
 
 const INPUT_CLS =
-  "rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-2 focus:ring-ring/20";
+  "rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-700 outline-none placeholder:text-zinc-500 focus:border-ring focus:ring-2 focus:ring-ring";
 
 /**
  * Builds a `/submissions/new` URL from the given params, omitting falsy values
@@ -66,7 +66,7 @@ export default async function NewSubmissionPage({
   if (!user) redirect("/login");
 
   const { template: templateId, q: rawQ, sort: rawSort } = await searchParams;
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
 
   const q = rawQ?.trim() ?? "";
   const sort = rawSort && rawSort in SORT_OPTIONS ? rawSort : "newest";
@@ -111,9 +111,9 @@ export default async function NewSubmissionPage({
   const unselectedChips = templates.filter((t) => t.id !== selectedTemplate?.id);
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       <div className="mb-6">
-        <Link href="/submissions" className="text-sm text-zinc-400 hover:text-zinc-600">
+        <Link href="/submissions" className="tap-target text-sm text-zinc-600 hover:text-zinc-900">
           ← Submissions
         </Link>
         <h1 className="mt-2 text-lg font-semibold text-zinc-900">New Submission</h1>
@@ -128,12 +128,13 @@ export default async function NewSubmissionPage({
                 <input type="hidden" name="template" value={selectedTemplate.id} />
               )}
               <input
+                aria-label="Search templates"
                 name="q"
                 defaultValue={q}
                 placeholder="Search templates…"
                 className={`${INPUT_CLS} w-44`}
               />
-              <select name="sort" defaultValue={sort} className={INPUT_CLS}>
+              <select aria-label="Sort templates" name="sort" defaultValue={sort} className={INPUT_CLS}>
                 <option value="newest">Newest</option>
                 <option value="oldest">Oldest</option>
                 <option value="name">Name A → Z</option>
@@ -144,7 +145,7 @@ export default async function NewSubmissionPage({
               {hasFilters && (
                 <Link
                   href={pickerUrl({ template: selectedTemplate?.id, sort })}
-                  className="text-xs text-zinc-400 hover:text-zinc-600"
+                  className="text-xs text-zinc-600 hover:text-zinc-900"
                 >
                   × Clear
                 </Link>
@@ -152,7 +153,7 @@ export default async function NewSubmissionPage({
             </form>
 
             {/* Template chips */}
-            <p className="mb-2 text-xs text-zinc-400">Start from a template:</p>
+            <p className="mb-2 text-xs text-zinc-600">Start from a template:</p>
             <div className="grid grid-cols-[auto_1fr] gap-2">
               {/* Selected chip — always shown when a template is active, even if filtered out */}
               {selectedTemplate && (
@@ -163,13 +164,13 @@ export default async function NewSubmissionPage({
                     </span>
                     <Link
                       href={pickerUrl({ q, sort })}
-                      className="mt-px text-xs leading-none text-zinc-400 hover:text-zinc-600"
+                      className="mt-px text-xs leading-none text-zinc-600 hover:text-zinc-900"
                       aria-label="Clear template"
                     >
                       ×
                     </Link>
                   </span>
-                  <span className="mt-0.5 block text-xs text-zinc-400">
+                  <span className="mt-0.5 block text-xs text-zinc-600">
                     {PERMIT_TYPE_LABELS[selectedTemplate.permitType]} · {PROJECT_TYPE_LABELS[selectedTemplate.projectType]}{selectedTemplate.jurisdiction ? ` · ${selectedTemplate.jurisdiction}` : ""}
                   </span>
                 </span>
@@ -182,18 +183,18 @@ export default async function NewSubmissionPage({
                   className="block rounded-md px-2.5 py-1.5 hover:bg-zinc-100"
                 >
                   <span className="block text-xs font-medium text-zinc-700">{t.name}</span>
-                  <span className="mt-0.5 block text-xs text-zinc-400">
+                  <span className="mt-0.5 block text-xs text-zinc-600">
                     {PERMIT_TYPE_LABELS[t.permitType]} · {PROJECT_TYPE_LABELS[t.projectType]}{t.jurisdiction ? ` · ${t.jurisdiction}` : ""}
                   </span>
                 </Link>
               ))}
 
               {unselectedChips.length === 0 && !selectedTemplate && (
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-zinc-600">
                   No templates match.{" "}
                   <Link
                     href={pickerUrl({ sort })}
-                    className="text-zinc-500 hover:text-zinc-700"
+                    className="text-zinc-600 hover:text-zinc-900"
                   >
                     Clear search
                   </Link>
@@ -204,9 +205,9 @@ export default async function NewSubmissionPage({
         )}
 
         {totalTemplateCount === 0 && (
-          <p className="mb-5 text-xs text-zinc-400">
+          <p className="mb-5 text-xs text-zinc-600">
             No templates yet.{" "}
-            <Link href="/submissions/templates" className="text-zinc-400 hover:text-zinc-600">
+            <Link href="/submissions/templates" className="text-zinc-600 hover:text-zinc-900">
               Go to Templates →
             </Link>
           </p>

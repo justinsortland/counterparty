@@ -119,12 +119,28 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* The page behind printed content is white, including below the last line. */
+@media print {
+  :root {
+    --background: oklch(1 0 0);
+  }
+}
+
+/* 44px minimum height for text links and small controls on touch screens. */
+@utility tap-target {
+  @media (pointer: coarse) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
   }
 }

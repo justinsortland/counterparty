@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 
 const INPUT_CLS =
-  "rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-2 focus:ring-ring/20";
+  "w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-base sm:w-auto sm:text-sm pointer-coarse:min-h-11 text-zinc-700 outline-none placeholder:text-zinc-500 focus:border-ring focus:ring-2 focus:ring-ring";
 
-export function FilterBar() {
+export function FilterBar({ clearHref }: { clearHref: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -29,8 +29,10 @@ export function FilterBar() {
   }
 
   return (
-    <div className="mb-5 flex flex-wrap items-center gap-2">
+    <div className="mb-5 grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
       <form
+        role="search"
+        className="col-span-2"
         onSubmit={(e) => {
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
@@ -41,12 +43,14 @@ export function FilterBar() {
           key={q}
           name="q"
           defaultValue={q}
+          aria-label="Search by title"
           placeholder="Search by title…"
-          className={`${INPUT_CLS} w-52`}
+          className={`${INPUT_CLS} sm:w-52`}
         />
       </form>
 
       <select
+        aria-label="Filter by status"
         value={status}
         onChange={(e) => applyUpdate({ status: e.target.value })}
         className={INPUT_CLS}
@@ -58,6 +62,7 @@ export function FilterBar() {
       </select>
 
       <select
+        aria-label="Filter by permit type"
         value={permitType}
         onChange={(e) => applyUpdate({ permitType: e.target.value })}
         className={INPUT_CLS}
@@ -72,6 +77,7 @@ export function FilterBar() {
       </select>
 
       <select
+        aria-label="Filter by project type"
         value={projectType}
         onChange={(e) => applyUpdate({ projectType: e.target.value })}
         className={INPUT_CLS}
@@ -89,8 +95,8 @@ export function FilterBar() {
       </select>
 
       {hasFilters && (
-        <Link href="/submissions" className="text-sm text-zinc-400 hover:text-zinc-600">
-          × Clear
+        <Link href={clearHref} className="tap-target text-sm text-zinc-600 hover:text-zinc-900">
+          Clear filters
         </Link>
       )}
     </div>

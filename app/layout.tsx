@@ -14,7 +14,10 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Counterparty",
-  description: "Relationship and deal tracking",
+  description:
+    "Review residential permit applications, identify missing documents, and track issues across revisions with AI-assisted document analysis.",
+  openGraph: { siteName: "Counterparty", type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({
@@ -27,7 +30,7 @@ export default function RootLayout({
       lang="en"
       className={`${inter.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col print:block print:min-h-0">{children}</body>
     </html>
   );
 }

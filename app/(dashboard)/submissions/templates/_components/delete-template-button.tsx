@@ -4,7 +4,7 @@ import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { deleteTemplate } from "@/lib/actions/template";
 
-const DESTRUCTIVE_TEXT_CLS = "text-sm text-red-500 hover:text-red-700 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const DESTRUCTIVE_TEXT_CLS = "tap-target text-sm text-red-700 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function DeleteTemplateButton({
   templateId,

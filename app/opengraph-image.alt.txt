@@ -1,0 +1,1 @@
+Counterparty: Catch permit issues before you submit. Shown beside a comparison of two permit reviews.

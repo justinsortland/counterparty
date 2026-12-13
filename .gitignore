@@ -6,6 +6,9 @@ node_modules/
 
 # testing
 /coverage
+/test-results/
+/test-results-local/
+/playwright-report/
 
 # next.js build artifacts
 /out/

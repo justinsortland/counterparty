@@ -40,6 +40,7 @@ export async function deleteSubmissions(ids: string[]): Promise<void> {
   }
 
   await db.$transaction([
+    db.reviewJob.deleteMany({ where: { submissionId: { in: validIds } } }),
     db.reviewIssue.deleteMany({ where: { review: { submissionId: { in: validIds } } } }),
     db.review.deleteMany({ where: { submissionId: { in: validIds } } }),
     db.artifact.deleteMany({ where: { submissionId: { in: validIds } } }),
@@ -128,6 +129,7 @@ export async function deleteSubmission(formData: FormData): Promise<void> {
 
   // Transactional deletion in dependency order
   await db.$transaction([
+    db.reviewJob.deleteMany({ where: { submissionId } }),
     db.reviewIssue.deleteMany({ where: { review: { submissionId } } }),
     db.review.deleteMany({ where: { submissionId } }),
     db.artifact.deleteMany({ where: { submissionId } }),

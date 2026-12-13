@@ -48,6 +48,11 @@ Ownership enforcement in V1 is at the application layer: every Prisma query filt
 
 | Path | Purpose |
 |------|---------|
+| `/app/page.tsx`, `/app/_landing/` | Public landing page (static). Middleware sends signed-in visitors to `/dashboard` |
+| `/app/demo/`, `/lib/demo/` | Public read-only demo and its fictional fixtures. Excluded from middleware; must never import auth, Prisma, or server actions (enforced by `import-boundary.test.ts`) |
+| `/components/submissions/` | Props-only views shared by the signed-in app and the demo |
+| `/lib/reviews/resolved-evidence.ts` | Finds recorded document changes related to a resolved issue. Reports changes only, never a reason for the resolution |
+| `/e2e/`, `/playwright.config.ts` | Browser tests (`npm run test:e2e`) |
 | `/app/(auth)` | Sign in / sign up pages (Supabase Auth) |
 | `/app/(dashboard)/layout.tsx` | Main shell: sidebar, nav, workspace bootstrap |
 | `/app/(dashboard)/dashboard` | Home: submission counts, critical issues, recent activity |

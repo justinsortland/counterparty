@@ -57,7 +57,7 @@ User ──< WorkspaceMember >── Workspace
 
 For the current MVP: one user, one workspace. The workspace is created automatically on first login via `lib/bootstrap.ts`. The `WorkspaceMember` join table is in place so that adding multi-user access in a future version requires only new membership rows and Supabase RLS policies, with no entity schema changes.
 
-Ownership enforcement is at the application layer. Every Prisma query that reads or writes application data includes a `where: { workspaceId }` filter. Supabase RLS is not enforced; the workspaceId filter in application code is the sole ownership boundary in the current version.
+Ownership enforcement is at the application layer. Every Prisma query that reads or writes application data includes a `where: { workspaceId }` filter. The `workspaceId` filter is the only boundary between users; the database adds no per-user rules. RLS is on for every table with no policies, and the Supabase data API roles have no access, so only Prisma can read or write application data; see [Database Access](SECURITY.md).
 
 ## User Flow
 

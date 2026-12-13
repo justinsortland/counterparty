@@ -11,10 +11,13 @@ export type DeltaIssue = {
   codeReference: string | null;
 };
 
-export type ReviewDelta = {
-  resolved: DeltaIssue[];
-  persisted: DeltaIssue[];
-  introduced: DeltaIssue[];
+export type ReviewDelta<T extends DeltaIssue = DeltaIssue> = {
+  resolved: T[];
+  persisted: T[];
+  introduced: T[];
+  // The same persisted issues with their earlier wording. Usually one to one, but
+  // a review can split one finding into several, or combine several into one.
+  persistedGroups: { previous: T[]; latest: T[] }[];
   docsResolved: string[];
   docsAdded: string[];
   hasChanges: boolean;
@@ -150,6 +153,7 @@ function issueTopicKey(issue: DeltaIssue): { key: string; classified: boolean } 
 
 function issueHasMatchIn(issue: DeltaIssue, candidates: DeltaIssue[]): boolean {
   const { key: topicKey, classified: isClassified } = issueTopicKey(issue);
+  const normCategory = normalizeStr(issue.category);
 
   // Missing-docs family: the model non-deterministically uses either a broad umbrella
   // issue ("No documents of any kind…") or per-domain children ("Missing Documents —
@@ -169,7 +173,11 @@ function issueHasMatchIn(issue: DeltaIssue, candidates: DeltaIssue[]): boolean {
     : null;
 
   for (const candidate of candidates) {
-    if (issueTopicKey(candidate).key !== topicKey) continue;
+    // An identical category is enough to be comparable. The description fallback
+    // can give the two sides different topics when only one description happens
+    // to contain a family keyword.
+    const sameTopic = issueTopicKey(candidate).key === topicKey;
+    if (!sameTopic && normalizeStr(candidate.category) !== normCategory) continue;
 
     // Tier 1: topic key + normalized code reference — fires when both sides
     // carry the same non-null code reference.
@@ -180,10 +188,10 @@ function issueHasMatchIn(issue: DeltaIssue, candidates: DeltaIssue[]): boolean {
     // Tier 2: topic key + description token overlap.
     // Guard: only enforce for unclassified issues (exact category string) where
     // conflicting code bodies (IBC vs CBC) signal genuinely different requirements.
-    // For classified issues, K=4 token overlap is sufficient.
+    // For issues classified under the same topic, K=4 token overlap is sufficient.
     const bothHaveRefs = normCodeRef !== null && candidate.codeReference !== null;
     const refsConflict =
-      !isClassified &&
+      !(isClassified && sameTopic) &&
       bothHaveRefs &&
       codeBodyOf(normCodeRef!) !== codeBodyOf(normalizeCodeReference(candidate.codeReference!));
     if (!refsConflict && descTokensOverlap(issue.description, candidate.description)) {
@@ -239,14 +247,33 @@ function buildDocFamilyMap(docs: string[]): Map<string, string> {
 // computeDelta
 // ---------------------------------------------------------------------------
 
-export function computeDelta(
-  latest: { issues: DeltaIssue[]; missingDocs: string[] },
-  previous: { issues: DeltaIssue[]; missingDocs: string[] }
-): ReviewDelta {
+function groupPersisted<T extends DeltaIssue>(latest: T[], previous: T[]): { previous: T[]; latest: T[] }[] {
+  const groups: { previous: T[]; latest: T[] }[] = [];
+  for (const issue of latest) {
+    const matches = previous.filter((p) => issueHasMatchIn(issue, [p]));
+    if (matches.length === 0) continue;
+    const overlapping = groups.filter((g) => g.previous.some((p) => matches.includes(p)));
+    const merged = overlapping[0] ?? { previous: [], latest: [] };
+    if (overlapping.length === 0) groups.push(merged);
+    for (const extra of overlapping.slice(1)) {
+      merged.previous.push(...extra.previous);
+      merged.latest.push(...extra.latest);
+      groups.splice(groups.indexOf(extra), 1);
+    }
+    merged.previous.push(...matches.filter((p) => !merged.previous.includes(p)));
+    merged.latest.push(issue);
+  }
+  return groups;
+}
+
+export function computeDelta<T extends DeltaIssue>(
+  latest: { issues: T[]; missingDocs: string[] },
+  previous: { issues: T[]; missingDocs: string[] }
+): ReviewDelta<T> {
   // Issues
-  const resolved: DeltaIssue[] = previous.issues.filter((i) => !issueHasMatchIn(i, latest.issues));
-  const persisted: DeltaIssue[] = latest.issues.filter((i) => issueHasMatchIn(i, previous.issues));
-  const introduced: DeltaIssue[] = latest.issues.filter((i) => !issueHasMatchIn(i, previous.issues));
+  const resolved: T[] = previous.issues.filter((i) => !issueHasMatchIn(i, latest.issues));
+  const persisted: T[] = latest.issues.filter((i) => issueHasMatchIn(i, previous.issues));
+  const introduced: T[] = latest.issues.filter((i) => !issueHasMatchIn(i, previous.issues));
 
   // Missing docs — family-aware matching, longest string as representative
   const prevFamilyMap = buildDocFamilyMap(previous.missingDocs);
@@ -268,5 +295,7 @@ export function computeDelta(
     docsResolved.length > 0 ||
     docsAdded.length > 0;
 
-  return { resolved, persisted, introduced, docsResolved, docsAdded, hasChanges };
+  const persistedGroups = groupPersisted(latest.issues, previous.issues);
+
+  return { resolved, persisted, introduced, persistedGroups, docsResolved, docsAdded, hasChanges };
 }

@@ -28,7 +28,12 @@ export default function SignupPage() {
     setLoading(true);
 
     const supabase = createClient();
-    const { error } = await supabase.auth.signUp({ email, password });
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+      // Without this, the link opens the home page and the user isn't signed in
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+    });
 
     if (error) {
       setError(error.message);
@@ -42,9 +47,9 @@ export default function SignupPage() {
 
   if (success) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-8 shadow-sm">
+      <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
         <h1 className="text-xl font-semibold text-zinc-900 mb-2">Check your email</h1>
-        <p className="text-sm text-zinc-500">
+        <p className="text-sm text-zinc-600">
           We sent a confirmation link to <span className="font-medium text-zinc-700">{email}</span>.
           Click the link to activate your account.
         </p>
@@ -53,12 +58,12 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-8 shadow-sm">
+    <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
       <div className="mb-6">
         <h1 className="text-xl font-semibold text-zinc-900">Create an account</h1>
-        <p className="mt-1 text-sm text-zinc-500">
+        <p className="mt-1 text-sm text-zinc-600">
           Already have an account?{" "}
-          <Link href="/login" className="text-zinc-900 underline underline-offset-4">
+          <Link href="/login" className="tap-target text-zinc-900 underline underline-offset-4">
             Sign in
           </Link>
         </p>
@@ -66,7 +71,7 @@ export default function SignupPage() {
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         {error && (
-          <p className="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <p className="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
             {error}
           </p>
         )}
@@ -82,7 +87,7 @@ export default function SignupPage() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-ring/20 bg-white placeholder:text-zinc-400"
+            className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-base text-zinc-900 sm:text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring bg-white placeholder:text-zinc-500"
           />
         </div>
 
@@ -98,7 +103,7 @@ export default function SignupPage() {
             minLength={6}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-ring/20 bg-white placeholder:text-zinc-400"
+            className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-base text-zinc-900 sm:text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring bg-white placeholder:text-zinc-500"
           />
         </div>
 

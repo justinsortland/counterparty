@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { getWorkspaceId } from "@/lib/workspace";
+import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { EditSubmissionForm } from "./form";
 
@@ -37,17 +37,17 @@ export default async function EditSubmissionPage({
   const { id } = await params;
   const { returnTo: rawReturnTo } = await searchParams;
   const returnTo = /^\/submissions(\?.*)?$/.test(rawReturnTo ?? "") ? rawReturnTo : undefined;
-  const workspaceId = await getWorkspaceId(user.id);
+  const workspaceId = await bootstrapWorkspace(user.id, user.email!, user.user_metadata?.name);
   const submission = await getSubmissionForEdit(id, workspaceId);
 
   if (!submission) redirect("/submissions");
 
   return (
-    <div className="p-8">
+    <div className="px-4 py-6 sm:p-8">
       <div className="mb-6">
         <Link
           href={`/submissions/${id}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
-          className="text-sm text-zinc-400 hover:text-zinc-600"
+          className="tap-target text-sm text-zinc-600 hover:text-zinc-900"
         >
           ← Submission
         </Link>

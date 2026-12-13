@@ -651,3 +651,87 @@ describe("computeDelta — remediation fields do not affect issue identity/match
     expect(r.introduced).toHaveLength(0);
   });
 });
+
+describe("computeDelta — family keywords in a description (regression)", () => {
+  const make = (category: string, description: string, codeReference: string | null = null): DeltaIssue => ({
+    severity: "MAJOR",
+    category,
+    description,
+    codeReference,
+  });
+  // Runs the comparison both ways, so neither revision order hides a mismatch.
+  const compare = (a: DeltaIssue, b: DeltaIssue) =>
+    [[a, b], [b, a]].map(([previous, latest]) =>
+      computeDelta({ issues: [latest], missingDocs: [] }, { issues: [previous], missingDocs: [] })
+    );
+
+  it.each([
+    ["scope", "The scope of work calls for a separate water connection."],
+    ["application", "The application lists a separate water connection."],
+    ["jurisdiction", "Confirm the requirement with the jurisdiction."],
+    ["structural", "This does not affect the structural drawings."],
+    ["foundation", "The new line runs beside the foundation."],
+  ])("an unchanged issue still matches when only one description mentions '%s'", (_word, sentence) => {
+    const base = "Water and sewer service capacity documentation for the added unit is not provided.";
+    for (const delta of compare(make("Utility Service", base), make("Utility Service", `${base} ${sentence}`))) {
+      expect(delta.persisted).toHaveLength(1);
+      expect(delta.resolved).toEqual([]);
+      expect(delta.introduced).toEqual([]);
+    }
+  });
+
+  // Wording from saved evaluation runs: the same finding, with its category renamed
+  it("a finding still matches when its category is reworded and both descriptions mention 'scope'", () => {
+    const a = make("Setback Verification", "The scope claims 4-foot side and rear setbacks under state ADU provisions.");
+    const b = make("Setback Basis", "The scope claims 4-foot side and rear setbacks under state ADU provisions, but cites no section.");
+    for (const delta of compare(a, b)) {
+      expect(delta.persisted).toHaveLength(1);
+      expect(delta.resolved).toEqual([]);
+      expect(delta.introduced).toEqual([]);
+    }
+  });
+
+  it("distinct issues in one category stay separate when both mention 'scope'", () => {
+    const a = make("Utility Service", "The scope adds a water connection without a capacity letter.");
+    const b = make("Utility Service", "The scope omits the gas meter location from the site drawing.");
+    for (const delta of compare(a, b)) {
+      expect(delta.resolved).toHaveLength(1);
+      expect(delta.introduced).toHaveLength(1);
+    }
+  });
+
+  it("one category with different topics still respects conflicting code references", () => {
+    const base = "Guard height along the raised deck edge is not dimensioned";
+    const a = make("Guards", base, "IRC R312.1");
+    const b = make("Guards", `${base} on the structural sheet`, "CBC 1015.3");
+    for (const delta of compare(a, b)) expect(delta.persisted).toEqual([]);
+  });
+
+  it("categories that name the family themselves still collapse", () => {
+    const text = "Applicant has not identified the contractor license number on the form.";
+    for (const delta of compare(make("Scope of Work", text), make("Application Completeness", text))) {
+      expect(delta.persisted).toHaveLength(1);
+    }
+  });
+});
+
+describe("computeDelta — persistedGroups", () => {
+  it("pairs each remaining issue with its earlier wording", () => {
+    const before = issue({ description: "No structural calculations provided for the new roof beam." });
+    const after = issue({ description: "Structural calculations for the new roof beam are still not provided." });
+    expect(issueDelta([after], [before]).persistedGroups).toEqual([{ previous: [before], latest: [after] }]);
+  });
+
+  it("accounts for every earlier and later issue exactly once when findings are combined or split", () => {
+    const parts = ["Structural", "Electrical"].map((d) =>
+      issue({ category: `Missing Documents — ${d}`, description: `${d} sheets absent.` })
+    );
+    const umbrella = issue({ category: "No Documents Submitted", description: "Nothing is attached." });
+    const other = issue({ category: "Guards", description: "Deck guard height is not dimensioned on the plan." });
+    for (const [latest, previous] of [[[umbrella], parts], [parts, [umbrella]], [[umbrella, other], [...parts, other]]]) {
+      const r = issueDelta(latest, previous);
+      expect(r.persistedGroups.flatMap((g) => g.latest)).toEqual(r.persisted);
+      expect([...r.persistedGroups.flatMap((g) => g.previous), ...r.resolved]).toHaveLength(previous.length);
+    }
+  });
+});

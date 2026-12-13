@@ -87,11 +87,43 @@
 
 **Next up:** the first genuinely unfinished item in this file's own ordering is the remaining Backlog (V2+) document-understanding gap: photo/image understanding and non-DOCX non-PDF document-content understanding (see the reworded Backlog item below — text-layer PDF extraction, scanned-PDF OCR, grounded document excerpts, and DOCX extraction are already implemented; photo/image understanding and TXT/CSV/XLSX/legacy `.doc` content understanding are not). Nationwide AHJ mapping coverage and a manual AHJ override picker (see "Address → jurisdiction/AHJ resolution" above) remain open but are not next in this file's ordering.
 
+## Public Landing Page and Guest Demo
+
+- [x] Phase 1: extract shared, props-only views (`components/submissions/`, `components/app-shell.tsx`) from the authenticated pages; auth, Prisma queries and server actions stay in `app/(dashboard)/`. Boundary enforced by `components/submissions/__tests__/import-boundary.test.ts`
+- [x] Phase 2: synthetic fixtures (`lib/demo/`), public `/demo` routes (`app/demo/`), middleware exclusion, isolation tests. `prisma/seed.ts` is unchanged, so seed and demo data differ
+- [x] Phase 3: public landing page (`app/page.tsx`, `app/_landing/`), metadata, social preview image, product screenshots captured from the demo
+- [x] Phase 4:
+  - [x] Responsive app shell, navigation, tables, filters, forms, and reports (app and demo)
+  - [x] Submission detail leads with the latest verdict, next steps, and findings
+  - [x] Side-by-side revision comparison on wide screens and in print, stacked on small screens
+  - [x] Issue matching no longer splits unchanged issues when a description mentions "scope" or another family keyword (`lib/ai/review-delta.ts`), with regression tests
+  - [x] WCAG AA text contrast, labeled filters, spelled-out severity counts, skip links, 44px touch targets
+  - [x] Shorter landing page, comparison hero, coverage link, contact option, Counterparty icon
+  - [x] Playwright browser tests (`e2e/`) in CI
+- [x] Signed-in QA against real Supabase services, running locally in Docker (2026-12-12). `npm run local:test` covers sign-up and email confirmation, sessions, first workspace creation, separation between users, private file storage, PDF extraction, review processing, two workers on one queue, bulk delete, and sign-out. Reviews use the mock reviewer. See "Local Development" in `README.md`
+  - [x] Found and fixed: submissions with a review job could not be deleted
+  - [x] Found and fixed: confirmation links opened the home page without signing the user in
+- [x] Database commands, the worker, the seed script, and the local servers refuse hosted addresses on a developer machine (`lib/safety/environment.ts`, `prisma.config.ts`). Vercel, Railway, and CI behavior checked in a Linux container with fake credentials
+- [x] RLS on every table, and no table access for the Supabase data API roles (migration `20261212210000_restrict_public_table_access`, tests in `e2e-local/permissions.spec.ts`)
+  - [x] Production checked read-only on 2026-12-12: the data API roles cannot read or change any table, RLS is off, and the migration is compatible. It is defense in depth, not an urgent fix
+  - [ ] Production: verify the Vercel and Railway connections, back up, apply, and verify, following `docs/SECURITY.md`
+- [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
+  - [x] The local `.env` is not safe for development: its database and Supabase URL are the live site's. The safety checks now refuse it, and `npm run local:*` doesn't use it
+  - [x] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the other project, so don't use it. Vercel's key matches the live project: on 2026-12-12 an uploaded PDF opened on the live site, and file links are signed with that key. Railway's key is unchecked; it is used only to download files for extraction
+  - [x] Vercel and Railway use the live database (2026-12-12): Railway's settings point to it, and live page loads showed up in its query statistics under `postgres`. Vercel's values remain unreadable
+  - [ ] Sign-up now asks for confirmation links to open `/auth/callback`. Confirm that Supabase's Auth redirect URLs allow `https://<live domain>/auth/callback`, or links fall back to the Site URL
+- [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
+- [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
+- [x] A file uploaded under a name already used in the same submission is shown as `name (2).ext`, `name (3).ext`, and so on. Storage was already safe: every upload has its own path and can't replace or delete another. Attachments that already share a name keep it
+- [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
+- [ ] Check production for accounts that already have two workspaces from the old first-login race (read-only query on `workspace_members`)
+- [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
+
 ## CI
 
 - [x] Added GitHub Actions CI (`.github/workflows/ci.yml`, commit `ca24905`), running on pull requests and pushes to `main` on Node `22.13.0`. Fixed the two pre-existing `react-hooks/set-state-in-effect` lint violations first (commit `484d0e2`) so full-project lint is clean. Lint, typecheck (`tsc --noEmit`), unit tests (`vitest run`), Prisma schema validation (`prisma validate`), the eval harness mock smoke test (`npm run eval -- --mock --repeat 1`), and the Next.js build now all gate CI. The workflow uses zero real secrets (fake, non-routable placeholder DB/Supabase env values only) and makes no paid Anthropic calls and no live Supabase calls.
-- [ ] Known gap: real Postgres `FOR UPDATE SKIP LOCKED` job-claim concurrency behavior is not currently exercised by the standard GitHub CI workflow. It has prior DEV/manual verification from earlier phases (see "Review Job Queue" above); this gap is specifically about standard CI coverage, not a claim that it has never been checked.
-- [ ] Known gap: migration bootstrap (`prisma migrate deploy`) against an ephemeral Postgres instance is not currently exercised by the standard GitHub CI workflow.
+- [ ] Known gap: real Postgres `FOR UPDATE SKIP LOCKED` job-claim concurrency is covered by `npm run local:test`, not by the standard GitHub CI workflow.
+- [ ] Known gap: migration bootstrap (`prisma migrate deploy`) on an empty Postgres is exercised by `npm run local:start`, not by the standard GitHub CI workflow.
 
 ## Backlog (V2+)
 
