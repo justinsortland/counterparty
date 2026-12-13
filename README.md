@@ -10,7 +10,7 @@ Watch the short walkthrough: [Counterparty Demo](https://www.youtube.com/watch?v
 
 ## Interactive Demo
 
-The app serves a public landing page at `/` and a read-only demo at `/demo`. The demo needs no account, database, or API key. It uses hand-written, fictional projects and reviews (`lib/demo/fixtures.ts`), so nothing in it is model output. To see it locally, run `npm run dev` and open http://localhost:3000/demo.
+The app serves a public landing page at `/` and a read-only demo at `/demo`. The demo needs no account, database, or API key. It uses hand-written, fictional projects and reviews (`lib/demo/fixtures.ts`), so nothing in it is model output. To see it locally, run `npm run local:start` followed by `npm run local:dev` (see [Local Development](#local-development)), then open http://localhost:3000/demo.
 
 ## Overview
 
