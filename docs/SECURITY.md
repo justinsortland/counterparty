@@ -143,7 +143,7 @@ npx prisma migrate deploy
 unset DATABASE_URL DIRECT_URL COUNTERPARTY_ALLOW_REMOTE_HOST
 ```
 
-The migration runs in one transaction. If it fails, nothing is changed. Run `npx prisma migrate resolve --rolled-back 20261212210000_restrict_public_table_access` with the same variables, then try again.
+The migration runs in one transaction. If it fails, nothing is changed, but Prisma records the failed attempt and blocks later deploys. Check that RLS is still off on every table, find the cause, run `npx prisma migrate resolve --rolled-back 20261212210000_restrict_public_table_access` with the same variables, then deploy again. After that, Prisma 6.19's `migrate status` reports "Database schema is up to date!" even though the migration is still pending; `migrate deploy` applies it correctly, and the verification query shows the true state.
 
 ### 5. Verify
 
