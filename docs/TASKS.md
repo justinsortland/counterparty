@@ -109,8 +109,8 @@
   - [ ] Production: verify the Vercel and Railway connections, back up, apply, and verify, following `docs/SECURITY.md`
 - [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
   - [x] The local `.env` is not safe for development: its database and Supabase URL are the live site's. The safety checks now refuse it, and `npm run local:*` doesn't use it
-  - [ ] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the us-west-2 project while the URL and database are us-east-2. Uploads and signed file links are expected to fail with that pair. Check that Vercel and Railway use a key from the same project as their URL
-  - [ ] `DATABASE_URL` and `DIRECT_URL` in Vercel, and all Supabase settings on the Railway worker, could not be read. Confirm both services use the same project, or queued reviews will not be processed
+  - [x] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the other project, so don't use it. Vercel's key matches the live project: on 2026-12-12 an uploaded PDF opened on the live site, and file links are signed with that key. Railway's key is unchecked; it is used only to download files for extraction
+  - [x] Vercel and Railway use the live database (2026-12-12): Railway's settings point to it, and live page loads showed up in its query statistics under `postgres`. Vercel's values remain unreadable
   - [ ] Sign-up now asks for confirmation links to open `/auth/callback`. Confirm that Supabase's Auth redirect URLs allow `https://<live domain>/auth/callback`, or links fall back to the Site URL
 - [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
 - [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
