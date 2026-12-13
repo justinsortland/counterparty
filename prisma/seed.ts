@@ -19,6 +19,7 @@
  */
 
 import { PrismaClient } from "@prisma/client";
+import { assertLocalEnvironment } from "../lib/safety/environment";
 
 const db = new PrismaClient();
 
@@ -72,6 +73,8 @@ async function cleanPartialDemoData(workspaceId: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  assertLocalEnvironment("the seed script");
+
   // -------------------------------------------------------------------------
   // Discover the target workspace
   // Priority: DEMO_WORKSPACE_ID > DEMO_EMAIL > first workspace (fallback)

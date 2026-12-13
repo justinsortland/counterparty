@@ -12,8 +12,13 @@
 
 import { randomUUID } from "node:crypto";
 import { runReviewWorker } from "../lib/jobs/review-worker";
+import { assertLocalEnvironment } from "../lib/safety/environment";
 
 async function main(): Promise<void> {
+  // Importing the Prisma client has already loaded .env, so this sees the values
+  // the worker would use. Nothing has connected yet.
+  assertLocalEnvironment("the review worker");
+
   const workerId = `review-worker-${randomUUID()}`;
   const controller = new AbortController();
 
