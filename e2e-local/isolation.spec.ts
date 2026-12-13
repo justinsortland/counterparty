@@ -43,6 +43,14 @@ test("keeps one workspace's submissions and files away from another user", async
     expect(await db.artifact.count({ where: { submissionId: aliceId } })).toBe(1);
   });
 
+  await test.step("label a file", async () => {
+    await bob.page.goto(`/submissions/${bobId}`);
+    await setHidden(bob.page, "artifactId", bobFile.id, aliceFile.id);
+    await bob.page.getByLabel("Document type for Bob notes.txt").selectOption({ index: 1 });
+    await bob.page.waitForLoadState("networkidle");
+    expect((await db.artifact.findUniqueOrThrow({ where: { id: aliceFile.id } })).documentLabel).toBeNull();
+  });
+
   await test.step("remove a file", async () => {
     await bob.page.goto(`/submissions/${bobId}`);
     await setHidden(bob.page, "artifactId", bobFile.id, aliceFile.id);
