@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getWorkspaceId } from "@/lib/workspace";
 import { db } from "@/lib/db";
 import { selectProfile } from "@/lib/ai/review-profiles";
+import { makeUniqueFileName } from "@/lib/copy-name";
 
 const BUCKET = "artifacts";
 
@@ -52,15 +53,20 @@ export async function uploadArtifact(formData: FormData): Promise<void> {
 
   // If DB insert fails, remove the uploaded object to avoid orphans
   try {
-    await db.artifact.create({
-      data: {
-        workspaceId,
-        submissionId,
-        fileName: file.name,
-        mimeType: file.type || "application/octet-stream",
-        sizeBytes: file.size,
-        storagePath,
-      },
+    await db.$transaction(async (tx) => {
+      // Uploads to one submission take turns, so two files can't get the same name
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`artifact-names:${submissionId}`}, 0))`;
+      const siblings = await tx.artifact.findMany({ where: { submissionId }, select: { fileName: true } });
+      await tx.artifact.create({
+        data: {
+          workspaceId,
+          submissionId,
+          fileName: makeUniqueFileName(file.name, siblings.map((s) => s.fileName)),
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: file.size,
+          storagePath,
+        },
+      });
     });
   } catch {
     await adminClient.storage.from(BUCKET).remove([storagePath]).catch(() => {});

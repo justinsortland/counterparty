@@ -114,6 +114,7 @@
   - [ ] Sign-up now asks for confirmation links to open `/auth/callback`. Confirm that Supabase's Auth redirect URLs allow `https://<live domain>/auth/callback`, or links fall back to the Site URL
 - [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
 - [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
+- [x] A file uploaded under a name already used in the same submission is shown as `name (2).ext`, `name (3).ext`, and so on. Storage was already safe: every upload has its own path and can't replace or delete another. Attachments that already share a name keep it
 - [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
 - [ ] Check production for accounts that already have two workspaces from the old first-login race (read-only query on `workspace_members`)
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
