@@ -85,64 +85,127 @@ See [`evals/README.md`](evals/README.md) for full benchmark methodology and metr
 | AI | Anthropic Claude | Structured permit review output with zero-temperature JSON responses |
 | Hosting | Vercel | Zero-config Next.js deployment |
 
-## Local Setup
+## Local Development
+
+Local development runs against a private copy of Supabase in Docker, on your own machine. It needs no Supabase account and no Anthropic key, and it doesn't touch any hosted project.
 
 ### Prerequisites
 
 - Node.js 22.13.0 (matches CI; also compatible with Node 20.16+ per `pdfjs-dist`'s current `engines.node` requirement, `>=20.16.0 || >=22.3.0`)
-- A Supabase project (free tier works)
-- An Anthropic API key
+- [Docker Desktop](https://docs.docker.com/desktop/) (tested with 28.0.4), with about 6 GB of free disk space
+- [Supabase CLI](https://supabase.com/docs/guides/local-development) 3.6 or later (tested with 3.6.0)
 
-### Install
+### Quick start
 
 ```bash
 git clone <repo-url>
 cd counterparty
 npm install
+npm run local:start   # the first run downloads the images and can take over 20 minutes
+npm run local:dev     # the app and the review worker, until you press Ctrl+C
 ```
 
-### Environment Variables
+1. Open `http://localhost:3000` and sign up with any address, such as `me@example.test`. Use `localhost`, not `127.0.0.1`, or sign-in won't carry across pages.
+2. Open Mailpit at `http://127.0.0.1:54324` and click the confirmation link **in the same browser**. No real email is sent.
+3. Optionally, add sample data: `DEMO_EMAIL=me@example.test npm run local:seed`.
 
-Create a `.env` file in the project root with the following variables. Next.js also reads `.env.local`, but Prisma commands, the seed script, and the review worker read only `.env`, so values set only in `.env.local` do not apply to them. Use a development Supabase project, not production.
+### Commands
+
+| Command | What it does | Local data |
+|---------|--------------|------------|
+| `npm run local:start` | Starts the containers, checks their ports, and applies Prisma migrations | Kept |
+| `npm run local:dev` | Runs Next.js and the review worker | Kept |
+| `npm run local:seed` | Adds the demo data (see [Demo Data](#demo-data)) | Adds to it |
+| `npm run local:test` | Runs the integration tests (see [Testing and CI](#testing-and-ci)) | Removes only its own test accounts |
+| `npm run local:status` | Lists the containers, ports, and addresses | Kept |
+| `npm run local:stop` | **Stops** the containers | **Kept** for the next start |
+| `npm run local:reset` | **Deletes** every local account, submission, and file, then starts again | **Deleted permanently** |
+
+### How the Docker setup works
+
+**Images** are read-only packages of software, downloaded once. **Containers** are running copies of images. They are disposable: stopping the stack removes them, and starting it creates new ones. The stack has eight:
+
+| Container | Role | Address on your machine |
+|-----------|------|-------------------------|
+| `supabase_kong_…` | Gateway that routes requests to Auth, Storage, and the data API | `127.0.0.1:54321` |
+| `supabase_db_…` | Postgres 17 | `127.0.0.1:54322` |
+| `supabase_studio_…` | Web page for browsing the database | `127.0.0.1:54323` |
+| `supabase_inbucket_…` | Mailpit, which catches all email | `127.0.0.1:54324` |
+| `supabase_auth_…` | Accounts and sessions | Through the gateway |
+| `supabase_storage_…` | Uploaded files | Through the gateway |
+| `supabase_rest_…` | Data API, which Studio and the gateway expect. Counterparty doesn't use it | Through the gateway |
+| `supabase_pg_meta_…` | Database details for Studio | None |
+
+**Volumes** hold the data that must outlive a container. `supabase_db_counterparty-local` holds the database and `supabase_storage_counterparty-local` holds uploaded files. This is why `local:stop` is safe and `local:reset` is not: stopping removes containers, resetting also removes these volumes.
+
+**Networks** let containers reach each other by name. These share one called `counterparty-local`.
+
+**Ports** connect a container to your machine: `127.0.0.1:54322->5432/tcp` means port 54322 here reaches port 5432 in the container. Docker normally publishes ports to every device on your network. The `counterparty-local` network limits them to `127.0.0.1`, and every `local:*` command that uses the stack refuses to continue if it finds one that isn't.
+
+Next.js and the worker run directly on your machine, not in containers.
+
+To look around:
 
 ```bash
-# Supabase
+npm run local:status
+docker ps                                         # running containers and ports
+docker logs supabase_auth_counterparty-local      # one container's log
+docker exec -it supabase_db_counterparty-local psql -U postgres
+docker volume ls                                  # saved data
+docker network inspect counterparty-local
+docker stats                                      # memory and CPU
+docker system df                                  # disk space
+```
+
+Avoid `docker volume prune --all` and `docker system prune --volumes` while the stack is stopped. They can delete its data.
+
+### Configuration
+
+The stack is configured in `local/supabase/config.jsonc`. It sits in its own folder so the Supabase CLI never sees the root `.env`. Don't run `supabase link` in this repo.
+
+`scripts/local.ts` reads the addresses and keys from the running containers each time and passes them to the app. It doesn't use values from `.env` files, and it writes nothing to disk. Reviews use the mock reviewer, so the result is a fixed sample.
+
+The app still looks up addresses with the US Census Geocoder when you save a submission. That is the only outside service a local session should contact.
+
+If port 3000 or a 5432x port is in use, stop the other program first. If you change `config.jsonc`, run `local:stop` and then `local:start`.
+
+### Safety checks
+
+On a developer machine, these refuse to run unless the database and Supabase addresses point to that machine:
+
+- `npm run dev` and `npm start`
+- `npm run worker`
+- `npm run db:seed`
+- Prisma commands that use a database, such as `migrate`, `db push`, and `studio`
+
+Missing settings also count as a refusal. Vercel and Railway are recognized by their own variables on Linux with no `.env` file, so deployments aren't affected. The check is in `lib/safety/environment.ts`. It doesn't cover one-off scripts that import `lib/db.ts` directly.
+
+To use a hosted project on purpose, name its exact host for that one command:
+
+```bash
+COUNTERPARTY_ALLOW_REMOTE_HOST=<host from the refusing variable> <command>
+```
+
+Don't put this variable in a file or a shell profile.
+
+Prisma commands don't load `.env` in this repo, because `prisma.config.ts` is present. Set `DATABASE_URL` and `DIRECT_URL` in the shell when you run one by hand.
+
+### Environment variables for a deployment
+
+```bash
 DATABASE_URL=your_supabase_pooled_connection_string
 DIRECT_URL=your_supabase_direct_connection_string
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
-
-# Anthropic
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_secret_key   # server only; must be from the same project
 ANTHROPIC_API_KEY=your_anthropic_api_key
+
+# Optional
+REVIEW_MODEL=claude-sonnet-4-6   # the default
+MOCK_REVIEWER=true               # skip Anthropic and return a fixed sample review
 ```
 
-Optional variables:
-
-```bash
-# Override the Claude model used for reviews (defaults to claude-sonnet-4-6)
-REVIEW_MODEL=claude-sonnet-4-6
-
-# Set to "true" to skip Anthropic API calls and return mock review data
-MOCK_REVIEWER=true
-```
-
-`DATABASE_URL` and `DIRECT_URL` are both available in your Supabase project under Settings > Database > Connection string. Use the pooled connection string for `DATABASE_URL` and the direct connection string for `DIRECT_URL`.
-
-### Database Setup
-
-Apply the Prisma migrations to your Supabase database:
-
-```bash
-npx prisma migrate deploy
-```
-
-### Run the App
-
-```bash
-npm run dev
-```
-
-The app runs at `http://localhost:3000`. Sign up for an account and log in. The app will automatically create a workspace for your account on first login.
+Supabase also needs a private Storage bucket named `artifacts`, and `https://<your-domain>/auth/callback` in the Auth redirect URLs.
 
 ## Testing and CI
 
@@ -158,7 +221,16 @@ npm run build
 npm run test:e2e                     # Playwright, desktop and mobile
 ```
 
-The browser tests (`e2e/`) cover the landing page, the demo, revision comparison, filters, reports, and redirects from private pages. They build and serve the app themselves with placeholder values that point at closed local ports, so they cannot reach a real database, Supabase project, or Anthropic account. Install the browser once with `npx playwright install chromium`. The run leaves a build with placeholder values in `.next`, so run `npm run build` again before `npm start`. Signed-in pages are not covered, because they need a Supabase project.
+The browser tests (`e2e/`) cover the landing page, the demo, revision comparison, filters, reports, and redirects from private pages. They build and serve the app themselves with placeholder values that point at closed local ports, so they cannot reach a real database, Supabase project, or Anthropic account. Install the browser once with `npx playwright install chromium`. The run leaves a build with placeholder values in `.next`, so run `npm run build` again before `npm start`. Signed-in pages are covered by the integration tests below.
+
+Signed-in flows have separate integration tests (`e2e-local/`), which need the Docker stack and don't run in CI:
+
+```bash
+npm run local:start
+npm run local:test    # stop local:dev first; both use port 3000
+```
+
+They cover sign-up with email confirmation, sessions, separation between users, private file storage, PDF extraction, the review worker, and two workers sharing a queue. Connections from the app and worker to anything outside your machine are blocked and recorded.
 
 The eval harness step runs with `MOCK_REVIEWER=true` (via `--mock`). It is a plumbing/regression smoke test that checks fixture parsing, runner execution, metric calculation, and formatter output — it does not measure real model quality, since mock mode always returns one fixed hardcoded response. Real-model benchmark runs are a separate manual step (see [Evaluation & Reliability](#evaluation--reliability) above).
 
@@ -173,7 +245,7 @@ The repo includes a seed script that creates a realistic demo dataset so you can
 Once logged in, run:
 
 ```bash
-npm run db:seed
+DEMO_EMAIL=you@example.test npm run local:seed
 ```
 
 The seed creates:
@@ -188,7 +260,7 @@ The seed is idempotent. Running it again after a full seed will print "Demo data
 
 ## Demo Walkthrough
 
-This walkthrough uses the data created by `npm run db:seed`.
+This walkthrough uses the data created by `npm run local:seed`.
 
 **1. Dashboard**
 

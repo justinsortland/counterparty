@@ -100,15 +100,15 @@
   - [x] WCAG AA text contrast, labeled filters, spelled-out severity counts, skip links, 44px touch targets
   - [x] Shorter landing page, comparison hero, coverage link, contact option, Counterparty icon
   - [x] Playwright browser tests (`e2e/`) in CI
-- [ ] **Required before deployment:** signed-in QA against a real Supabase development project. On 2026-12-12 the signed-in flows passed locally with a throwaway Postgres, stand-ins for Supabase auth and storage, and the mock reviewer. That does not exercise real Supabase behavior. **Blocked:** no development project exists, and the Supabase free project limit has been reached.
-  - [ ] Choose a development environment. A project qualifies only if its reference ID is not used by Vercel or Railway. The project in us-east-2 serves the live site, so it does not qualify. The us-west-2 project is a candidate once its data and use are checked
-  - [ ] Supply its settings from a file outside the repo, with `MOCK_REVIEWER=true`, and create a private `artifacts` storage bucket
-  - [ ] Verify sign-up and the confirmation email, sign-in, session persistence, first workspace creation, upload, download, file deletion, review polling, bulk delete, and sign-out
+- [x] Signed-in QA against real Supabase services, running locally in Docker (2026-12-12). `npm run local:test` covers sign-up and email confirmation, sessions, first workspace creation, separation between users, private file storage, PDF extraction, review processing, two workers on one queue, bulk delete, and sign-out. Reviews use the mock reviewer. See "Local Development" in `README.md`
+  - [x] Found and fixed: submissions with a review job could not be deleted
+  - [x] Found and fixed: confirmation links opened the home page without signing the user in
+- [x] Database commands, the worker, the seed script, and the local servers refuse hosted addresses on a developer machine (`lib/safety/environment.ts`, `prisma.config.ts`). Vercel, Railway, and CI behavior checked in a Linux container with fake credentials
 - [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
-  - [ ] The local `.env` is not safe for development: its database and Supabase URL are the live site's. Do not run `npm run dev`, `npm run worker`, `npm run db:seed`, or Prisma commands with it. Prisma and the worker read `.env` even when `.env.local` is set
+  - [x] The local `.env` is not safe for development: its database and Supabase URL are the live site's. The safety checks now refuse it, and `npm run local:*` doesn't use it
   - [ ] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the us-west-2 project while the URL and database are us-east-2. Uploads and signed file links are expected to fail with that pair. Check that Vercel and Railway use a key from the same project as their URL
   - [ ] `DATABASE_URL` and `DIRECT_URL` in Vercel, and all Supabase settings on the Railway worker, could not be read. Confirm both services use the same project, or queued reviews will not be processed
-  - [ ] Sign-up does not set a redirect, so confirmation links follow the Supabase Site URL setting. Confirm that it leads to `/auth/callback`
+  - [ ] Sign-up now asks for confirmation links to open `/auth/callback`. Confirm that Supabase's Auth redirect URLs allow `https://<live domain>/auth/callback`, or links fall back to the Site URL
 - [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
 - [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
 - [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
@@ -118,8 +118,8 @@
 ## CI
 
 - [x] Added GitHub Actions CI (`.github/workflows/ci.yml`, commit `ca24905`), running on pull requests and pushes to `main` on Node `22.13.0`. Fixed the two pre-existing `react-hooks/set-state-in-effect` lint violations first (commit `484d0e2`) so full-project lint is clean. Lint, typecheck (`tsc --noEmit`), unit tests (`vitest run`), Prisma schema validation (`prisma validate`), the eval harness mock smoke test (`npm run eval -- --mock --repeat 1`), and the Next.js build now all gate CI. The workflow uses zero real secrets (fake, non-routable placeholder DB/Supabase env values only) and makes no paid Anthropic calls and no live Supabase calls.
-- [ ] Known gap: real Postgres `FOR UPDATE SKIP LOCKED` job-claim concurrency behavior is not currently exercised by the standard GitHub CI workflow. It has prior DEV/manual verification from earlier phases (see "Review Job Queue" above); this gap is specifically about standard CI coverage, not a claim that it has never been checked.
-- [ ] Known gap: migration bootstrap (`prisma migrate deploy`) against an ephemeral Postgres instance is not currently exercised by the standard GitHub CI workflow.
+- [ ] Known gap: real Postgres `FOR UPDATE SKIP LOCKED` job-claim concurrency is covered by `npm run local:test`, not by the standard GitHub CI workflow.
+- [ ] Known gap: migration bootstrap (`prisma migrate deploy`) on an empty Postgres is exercised by `npm run local:start`, not by the standard GitHub CI workflow.
 
 ## Backlog (V2+)
 
