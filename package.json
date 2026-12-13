@@ -12,6 +12,13 @@
     "eval": "tsx scripts/run-eval.ts",
     "worker": "tsx scripts/review-worker.ts",
     "db:seed": "prisma db seed",
+    "local:start": "tsx scripts/local.ts start",
+    "local:dev": "tsx scripts/local.ts dev",
+    "local:seed": "tsx scripts/local.ts seed",
+    "local:test": "tsx scripts/local.ts test",
+    "local:status": "tsx scripts/local.ts status",
+    "local:stop": "tsx scripts/local.ts stop",
+    "local:reset": "tsx scripts/local.ts reset",
     "postinstall": "prisma generate"
   },
   "dependencies": {
