@@ -230,7 +230,7 @@ npm run local:start
 npm run local:test    # stop local:dev first; both use port 3000
 ```
 
-They cover sign-up with email confirmation, sessions, separation between users, private file storage, PDF extraction, the review worker, and two workers sharing a queue. Connections from the app and worker to anything outside your machine are blocked and recorded.
+They cover database permissions, sign-up with email confirmation, sessions, separation between users, private file storage, PDF extraction, the review worker, and two workers sharing a queue. Connections from the app and worker to anything outside your machine are blocked and recorded.
 
 The eval harness step runs with `MOCK_REVIEWER=true` (via `--mock`). It is a plumbing/regression smoke test that checks fixture parsing, runner execution, metric calculation, and formatter output — it does not measure real model quality, since mock mode always returns one fixed hardcoded response. Real-model benchmark runs are a separate manual step (see [Evaluation & Reliability](#evaluation--reliability) above).
 
@@ -315,6 +315,7 @@ Selected improvements planned for future versions:
 - [Eval Harness](evals/README.md): benchmark methodology and metric definitions
 - [Eval Experiment History](evals/EXPERIMENTS.md): frozen v5→v8 prompt-calibration experiment record
 - [Demo Script](docs/DEMO_SCRIPT.md): walkthrough guide for recording or live demos
+- [Database Access](docs/SECURITY.md): permissions, production rollout, and rollback
 - [Product Requirements](docs/PRD.md)
 - [Architecture](docs/ARCHITECTURE.md): historical planning document; may not reflect the current implementation
 - [Tasks](docs/TASKS.md)

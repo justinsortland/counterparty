@@ -104,6 +104,8 @@
   - [x] Found and fixed: submissions with a review job could not be deleted
   - [x] Found and fixed: confirmation links opened the home page without signing the user in
 - [x] Database commands, the worker, the seed script, and the local servers refuse hosted addresses on a developer machine (`lib/safety/environment.ts`, `prisma.config.ts`). Vercel, Railway, and CI behavior checked in a Linux container with fake credentials
+- [x] RLS on every table, and no table access for the Supabase data API roles (migration `20261212210000_restrict_public_table_access`, tests in `e2e-local/permissions.spec.ts`)
+  - [ ] Production: follow the rollout in `docs/SECURITY.md` before deploying this branch
 - [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
   - [x] The local `.env` is not safe for development: its database and Supabase URL are the live site's. The safety checks now refuse it, and `npm run local:*` doesn't use it
   - [ ] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the us-west-2 project while the URL and database are us-east-2. Uploads and signed file links are expected to fail with that pair. Check that Vercel and Railway use a key from the same project as their URL
