@@ -50,14 +50,51 @@ For `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `SUPABASE_SERV
 - The database user is `postgres` or `postgres.<project id>`. Any other role needs `BYPASSRLS` or table ownership before the migration.
 - The app's `DATABASE_URL` uses the transaction pooler (port 6543, with `pgbouncer=true`) or the session pooler (port 5432). The worker can use either.
 
-To see the roles connected right now, run this in the SQL editor:
+Then run two read-only queries in the SQL editor. Neither returns SQL text or application data.
+
+**Who can be affected.** This lists every role that can read or write an app table today, and whether RLS would hide rows from it:
 
 ```sql
-select usename, application_name, count(*) from pg_stat_activity
-where datname = current_database() group by 1, 2 order by 1, 2;
+-- Read only. Every role that can read or write an app table today, and whether RLS would hide rows from it.
+select r.rolname as role,
+  r.rolcanlogin as can_log_in,
+  count(*) as app_tables_accessible,
+  bool_and(r.rolsuper or r.rolbypassrls or pg_has_role(r.oid, c.relowner, 'USAGE')) as unaffected_by_rls
+from pg_roles r
+cross join pg_class c
+where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+  and has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE')
+group by 1, 2
+order by 4, 1;
 ```
 
-Expect `postgres`. Any other role is something to look into first.
+The migration is safe for the app if every role that can log in, plus `service_role`, shows `unaffected_by_rls = true`. `pg_read_all_data` and `pg_write_all_data` are group roles; any login role that belongs to them gets its own row. The reasoning:
+
+- Enabling RLS only changes what roles with table privileges can see, and these rows are those roles.
+- The revoked privileges belong to roles that can't currently read or write the tables.
+
+So a role that works today keeps working, whichever role the web app uses.
+
+**Whether the web app uses this database.** These counters come from `pg_stat_statements`. Run the query, load about ten signed-in pages of the live app, then run it again:
+
+```sql
+-- Read only. Returns roles and counts; query text is used only to filter.
+select r.rolname as role,
+  case when s.query like '%"public"."workspace_members"%' then '1 web app page loads (workspace lookup)'
+       when s.query like '%"review_jobs"%' then '2 review queue (worker and web app)'
+       else '3 other app tables' end as activity,
+  sum(s.calls) as statements_run,
+  (select stats_reset from extensions.pg_stat_statements_info) as counters_since
+from extensions.pg_stat_statements s
+join pg_roles r on r.oid = s.userid
+where s.dbid = (select oid from pg_database where datname = current_database())
+  and s.query ~ '"(public"\."(workspace_members|workspaces|submissions|reviews|review_issues|artifacts|submission_templates|users)|review_jobs)"'
+  and s.query not like '%pg_stat_statements%'
+group by 1, 2
+order by 1, 2;
+```
+
+Every signed-in page looks up the workspace, which the worker never does. So the `1 web app page loads` row should rise by at least the number of pages you loaded, under the role the web app connects as. If it doesn't rise, the web app may use another database. Other visitors can add to the count, and the public demo pages don't touch the database. If `counters_since` changes between runs, the statistics were reset: start again.
 
 ### 2. Back up
 
