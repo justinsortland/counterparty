@@ -322,7 +322,7 @@ Each step can be repeated safely and records its time on the deletion row:
 
 1. **Auth.** Deletes the Supabase Auth user. "Not found" counts as done. Afterwards `auth.users` is checked through the database, and a row still there means the API reached another project.
 2. **Database.** One transaction locks the workspace rows, checks again that no one else belongs to them, and deletes, in order: review jobs, issues, reviews (with rule-pack rows), artifacts (with extractions), submissions (with applicability facts), templates, memberships, workspaces, and the `users` row.
-3. **Files.** Only for workspaces whose rows are gone. Every file under `<workspace id>/` is listed from `storage.objects`, which also finds files in subfolders, and removed through the Storage API in batches of 100. Each batch is checked in the database afterwards.
+3. **Files.** Only for workspaces whose rows are gone. Every file under `<workspace id>/` is listed from `storage.objects`, which also finds files in subfolders, and removed through the Storage API (`storage.from('artifacts').remove()`) in batches of 100. Afterwards the database is checked to confirm each batch is gone. The database is only ever read: deleting `storage.objects` rows with SQL would remove the record of a file but not the stored file, which nothing could then find. The same holds for every other place the app removes files (deleting an artifact or a submission).
 4. **Final sweep.** The worker repeats step 3 at least 15 minutes after the request and the database step. Uploads that passed their checks before the request end within the dashboard's 60-second `maxDuration`, so any file they wrote is there by then. Only this run marks the deletion completed.
 5. **Purge.** 30 days after completion, the worker checks the files once more, in case a Storage call still under way somewhere wrote one late, logs any it removes, and then deletes the row.
 
@@ -396,6 +396,8 @@ select (select count(*) from auth.users where id::text = d."userId") as auth_use
 from account_deletions d where d.id = '<id>';
 ```
 
+Never delete `storage.objects` rows with SQL to clear `FILES_REMAIN`: the stored files would stay, with no record left to find them. Remove a leftover file through the Storage API or the dashboard's Storage page, which delete both.
+
 Once the cause is fixed, the next retry picks the deletion up. To retry sooner, set `"nextAttemptAt" = now()` on that row. Don't edit or delete other columns or rows by hand: the steps rely on them to know what is left. Never clear `"claimToken"` while `"claimExpiresAt"` is in the future, because that run may still be working.
 
 ### What remains after deletion
@@ -412,7 +414,7 @@ Once the cause is fixed, the next retry picks the deletion up. To retry sooner, 
 Production checks before any release, all read-only:
 
 1. Railway's worker and Vercel's production variables name one project, the one that owns the live database. If they don't, the same-project check refuses every deletion, and requests stay pending.
-2. The production database role can read `auth.users`, `storage.buckets` and `storage.objects` (`select has_table_privilege('auth.users', 'SELECT'), has_table_privilege('storage.objects', 'SELECT'), has_table_privilege('storage.objects', 'DELETE')` run as that role). Without these, the check reports `CONFIG_MISMATCH` and nothing is deleted.
+2. The production database role can read `auth.users`, `storage.buckets` and `storage.objects`: `select has_table_privilege('auth.users', 'SELECT'), has_table_privilege('storage.buckets', 'SELECT'), has_table_privilege('storage.objects', 'SELECT')`, run as the role in `DATABASE_URL`. Only `SELECT` is needed: files are removed through the Storage API, never with SQL. Without these, the same-project check reports `CONFIG_MISMATCH` before any step, and nothing is deleted.
 3. Which database Vercel preview deployments use. The flag check refuses previews anyway, but previews should not point at production.
 
 **Release 3a, dormant.** Deploy everything except the Danger Zone, with `ACCOUNT_DELETION_ENABLED` unset:
@@ -421,11 +423,41 @@ Production checks before any release, all read-only:
 2. The worker (Railway). Its log should show `0 deletion(s) pending`.
 3. The app (Vercel). All checks for pending accounts are live, but with the flag unset the Danger Zone stays hidden and the action refuses.
 
-**Release 3b.** Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, and redeploy. Test with a disposable account on the live site, then confirm with the queries above that it completes.
+**Release 3b.** Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, then redeploy production. Vercel applies a variable change only to deployments created after it, so nothing changes until the new deployment is live. Test with a disposable account on the live site, then confirm with the queries above that it completes.
+
+### Stopping new requests in an emergency
+
+Changing `ACCOUNT_DELETION_ENABLED` on Vercel doesn't change any running deployment. Every deployment keeps the variables it was created with, so the change takes effect only after a new production deployment is live. Even then, deployments created while the flag was `true` still accept requests:
+
+- Each one stays reachable at its own generated `*.vercel.app` address, and its `VERCEL_ENV` is still `production`, so the flag check passes. Whether those addresses need a Vercel login depends on the project's Deployment Protection setting.
+- With Skew Protection on, a tab opened before the change can keep sending its server actions to the deployment it loaded from, for the configured maximum age.
+- Instant Rollback to one of them brings its `true` back to the production domain.
+
+The stop that covers all of them is in the database, since they all write to `account_deletions`. Run this in the Supabase SQL editor for the live project:
+
+```sql
+create function public.account_deletion_requests_paused() returns trigger language plpgsql as $$
+begin raise exception 'account deletion requests are paused'; end $$;
+create trigger account_deletion_requests_paused before insert on public.account_deletions
+  for each row execute function public.account_deletion_requests_paused();
+```
+
+From the next request on, every deployment refuses with "Account deletion isn't available right now. Try again later." and changes nothing, because the record and the scrub are one transaction. The log shows `[account-deletion] request refused: requests are paused`. The worker never inserts rows, so pending deletions still finish. Tested on the local stack (`e2e-local/account-deletion.spec.ts`, "pausing requests…").
+
+`revoke insert … from postgres` does **not** work instead: on Supabase, `postgres` also gets `INSERT` through its membership in `service_role`.
+
+Then:
+
+1. Unset the flag for Production on Vercel and redeploy, so the Danger Zone disappears from the production domain.
+2. Don't use Instant Rollback to a deployment created while the flag was `true` while the trigger is gone. Delete those deployments, or make sure Deployment Protection covers their generated addresses.
+3. Leave the trigger in place until those deployments are deleted, or deletion is meant to come back.
+
+To resume, run `drop trigger account_deletion_requests_paused on public.account_deletions; drop function public.account_deletion_requests_paused();`. The trigger is not part of the Prisma migrations: `prisma migrate deploy` ignores it, but `prisma migrate diff` and `migrate dev` report it as drift.
 
 ### Rollback
 
-- Unsetting the flag stops new requests at once. Pending deletions still finish, because the worker doesn't check the flag.
+- To stop new requests, use the pause above. Unsetting the flag alone doesn't stop them.
+- Pending deletions keep running either way, because the worker doesn't check the flag.
 - Rolling the app or worker back to a version before 3a is safe only while `select count(*) from account_deletions where "completedAt" is null` returns 0. Older app versions don't check for pending deletions and would let a signed-in user back in and recreate a workspace. An older worker doesn't finish deletions. Otherwise, roll forward.
 - Prisma has no down migrations. The table can stay after a code rollback. Removing it would be a manual `drop table account_deletions` once no deletion is pending.
 - A completed deletion can't be undone: Supabase deletes the Auth user permanently, and restoring a backup would also undo every other account's changes since then.
