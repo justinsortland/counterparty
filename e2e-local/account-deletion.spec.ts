@@ -803,3 +803,35 @@ test("the same address can sign up again while the old deletion is pending, and 
   const page = await freshSession(browser, old.email);
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 });
+
+// The emergency stop in docs/SECURITY.md: it reaches every deployment at once,
+// old ones included, because they all write to this one table.
+test("pausing requests in the database refuses every new request and lets pending deletions finish", async ({ browser }) => {
+  const pending = await account(browser, "pause-pending");
+  const pendingWorkspace = (await seed(pending.page, pending.id)).workspaceId;
+  const pendingId = await recordDirectly(pending.id);
+  const { page, id, email } = await account(browser, "pause-request");
+  const { workspaceId } = await seed(page, id);
+  const before = await snapshot(id, workspaceId);
+
+  await db.$executeRawUnsafe(`CREATE FUNCTION public.account_deletion_requests_paused() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'account deletion requests are paused'; END $$`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER account_deletion_requests_paused BEFORE INSERT ON public.account_deletions
+    FOR EACH ROW EXECUTE FUNCTION public.account_deletion_requests_paused()`);
+  try {
+    await requestDeletion(page, email);
+    await expect(page.getByText("Account deletion isn't available right now. Try again later.")).toBeVisible();
+    expect(await db.accountDeletion.count({ where: { userId: id } })).toBe(0);
+    expect(await snapshot(id, workspaceId)).toEqual(before);
+    await page.goto("/submissions");
+    await expect(page.getByText("To be deleted")).toBeVisible();
+
+    await finish(pendingId);
+    expect(await snapshot(pending.id, pendingWorkspace)).toEqual(EMPTY);
+  } finally {
+    await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS account_deletion_requests_paused ON public.account_deletions");
+    await db.$executeRawUnsafe("DROP FUNCTION IF EXISTS public.account_deletion_requests_paused()");
+  }
+
+  await deleteThroughSettings(page, id, email);
+});

@@ -131,6 +131,17 @@ describe("checkStorageProject", () => {
     expect(await checkStorageProject(storageClient({ data: { created_at: "2026-12-13T03:20:59.556Z" }, error: null }))).toBe("mismatch");
   });
 
+  it("needs attention, before any step, when the database can't read storage.objects", async () => {
+    m.queryRaw.mockResolvedValueOnce([bucket]);
+    const getBucket = vi.fn();
+    failWith(
+      new Prisma.PrismaClientKnownRequestError("permission denied for table objects", { code: "P2010", clientVersion: "6", meta: { code: "42501" } })
+    );
+    expect(await checkStorageProject({ storage: { getBucket } } as never)).toBe("mismatch");
+    expect(getBucket).not.toHaveBeenCalled();
+    expect(String(m.queryRaw.mock.calls[1][0].join("?"))).toContain("storage.objects");
+  });
+
   it("is temporary when Storage can't be reached", async () => {
     m.queryRaw.mockResolvedValue([bucket]);
     expect(await checkStorageProject(storageClient({ data: null, error: { status: 503 } }))).toBe("unavailable");

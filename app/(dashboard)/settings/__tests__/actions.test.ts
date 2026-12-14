@@ -229,6 +229,14 @@ describe("deleteAccount", () => {
     expect(m.run).not.toHaveBeenCalled();
   });
 
+  it("answers, without running or signing out, when the request can't be recorded", async () => {
+    m.recent.mockResolvedValue(user);
+    m.record.mockRejectedValue(new Error("account deletion requests are paused"));
+    expect((await deleteAccount({}, confirm)).error).toMatch(/isn't available right now/);
+    expect(m.run).not.toHaveBeenCalled();
+    expect(m.signOut).not.toHaveBeenCalled();
+  });
+
   it("records it, runs it, signs out everywhere, and shows the status page", async () => {
     m.recent.mockResolvedValue(user);
     m.run.mockRejectedValue(new Error("boom"));

@@ -103,6 +103,9 @@ export async function checkStorageProject(client: SupabaseClient): Promise<Healt
   let rows: { id: string; created_at: Date | null }[];
   try {
     rows = await db.$queryRaw`SELECT id, created_at FROM storage.buckets WHERE id = ${BUCKET}`;
+    // The files step lists files here. Without this, a role that can't read
+    // them would let Auth and data go, then fail at the files.
+    await db.$queryRaw`SELECT 1 FROM storage.objects WHERE bucket_id = ${BUCKET} LIMIT 1`;
   } catch (error) {
     return isPermissionError(error) ? "mismatch" : "unavailable";
   }

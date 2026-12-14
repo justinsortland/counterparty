@@ -141,7 +141,13 @@ export async function deleteAccount(_state: SettingsState, formData: FormData): 
     return { error: "We couldn't reach our account service. Nothing was changed. Try again in a few minutes." };
   }
 
-  const outcome = await recordDeletion(user.id);
+  // Also refused while requests are paused in the database (docs/SECURITY.md)
+  const outcome = await recordDeletion(user.id).catch((error: unknown) => {
+    const paused = error instanceof Error && error.message.includes("account deletion requests are paused");
+    console.error(`[account-deletion] request ${paused ? "refused: requests are paused" : `failed: ${error instanceof Error ? error.name : "unknown"}`}`);
+    return null;
+  });
+  if (!outcome) return { error: "Account deletion isn't available right now. Try again later." };
   if ("error" in outcome) {
     return { error: "You own a workspace that other people belong to, so your account can't be deleted yet." };
   }
