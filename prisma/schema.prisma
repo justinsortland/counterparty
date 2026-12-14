@@ -524,3 +524,29 @@ model ReviewJob {
   @@index([submissionId])
   @@map("review_jobs")
 }
+
+// ---------------------------------------------------------------------------
+// Account deletion — one row per requested deletion. No foreign keys: the row
+// outlives the user, workspaces, and Auth account it describes, so retries
+// know what is left. See "Account deletion" in docs/SECURITY.md.
+// ---------------------------------------------------------------------------
+
+model AccountDeletion {
+  id             String    @id // random UUID, also the status link
+  userId         String    @unique
+  workspaceIds   String[] // workspaces only this user belonged to, fixed at request time
+  requestedAt    DateTime  @default(now())
+  authDeletedAt  DateTime?
+  dataDeletedAt  DateTime?
+  filesClearedAt DateTime?
+  completedAt    DateTime?
+  claimToken     String?
+  claimExpiresAt DateTime?
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now())
+  lastError      String? // a category, never a message or content
+  lastErrorAt    DateTime?
+
+  @@index([completedAt, nextAttemptAt])
+  @@map("account_deletions")
+}
