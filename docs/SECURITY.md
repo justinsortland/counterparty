@@ -205,3 +205,46 @@ union all select '15 storage.objects policies', coalesce((select string_agg(poli
 union all select '16 roles connected now', coalesce((select string_agg(usename::text || ' x' || n::text, ', ') from (select usename, count(*) n from pg_stat_activity where datname = current_database() and usename is not null group by usename) s), 'none')
 order by 1;
 ```
+
+# Authentication
+
+## Email links
+
+- Confirmation and reset emails link to `/auth/confirm?token_hash=…&type=…` (templates in `local/supabase/templates/`). The token is verified on the server with `verifyOtp`, so a link works in any browser or device.
+- Opening the link only shows a page with a button. The token is used when the button is pressed (a server action, so a POST), so mail scanners and link previews that fetch the address don't use it up. The page sends no Referer header.
+- Supabase makes each link single-use and expires it after the email OTP lifetime (one hour by default). Sending a new confirmation email makes the older link stop working.
+- `/auth/callback` still accepts links sent with Supabase's default templates. Those only work in the browser that asked for them. It redirects only to allowlisted paths (`lib/auth/redirects.ts`), which closed an open redirect through its `next` parameter.
+- The app never logs tokens, links, or Supabase error text.
+
+## Password reset
+
+- A session from a reset link has the same `otp` sign-in method as one from a confirmation link. So `/auth/confirm` also sets an httpOnly `cp_recovery` cookie, limited to `/reset-password`, that holds the session's id. Changing the password requires a session confirmed by `getUser()`, that cookie matching the session, and an `otp` sign-in less than 15 minutes old (`lib/auth/recovery.ts`).
+- After the change, every session of the account is signed out, including the one that made the change. Access tokens already issued stay valid until they expire (one hour). Counterparty checks each request with `getUser()`, which asks Supabase and refuses a session that was signed out. The data API roles have no table access and the storage bucket has no policies, so an unexpired token reaches nothing else. Later work must keep using `getUser()`, not `getClaims()` alone, to decide access.
+- Opening a reset link signs the user in, as Supabase does. The cookie limits only who can change the password without the old one.
+
+## Account enumeration
+
+Sign-up, resend confirmation, and forgot password show the same message whatever happened. That covers an existing account (`user_already_exists`), a repeated request that Supabase rate limits only because the account exists (`over_email_send_rate_limit`), and failures to send email. Sign-in says only "Incorrect email or password." It offers a new confirmation link only after the correct password for an unconfirmed account.
+
+## Passwords
+
+New passwords need at least 15 characters and at most 72 bytes (bcrypt's limit), on sign-up and reset. Existing shorter passwords still sign in. The page checks this, but only Supabase's minimum password length setting enforces it for requests that skip the page. It is 15 in the local stack.
+
+## Production configuration (not yet applied)
+
+Make these changes in the Supabase dashboard for the live project, in this order:
+
+1. Before or with the deployment: **Authentication → Emails → Reset Password**. Subject `Reset your password`, body from `local/supabase/templates/recovery.html`. The live site sends no reset emails yet, so this can be done in advance.
+2. Immediately after the deployment: **Authentication → Emails → Confirm signup**. Subject `Confirm your email`, body from `local/supabase/templates/confirmation.html`. Doing this before the deployment would send links to a page that doesn't exist yet. Emails sent before the change keep working through `/auth/callback`.
+3. After the deployment: **Authentication → Sign In / Providers → Email → Minimum password length** to `15`. It affects only new passwords.
+4. Check, without changing: **Authentication → URL Configuration → Site URL** is the live address, because the templates build links from `{{ .SiteURL }}`. Keep `https://<live domain>/auth/callback` in the redirect URLs for older links. No new redirect URL is needed.
+5. Check: **Email OTP Expiration** is 3600 seconds, which the emails promise ("expires in one hour").
+6. Check: a custom SMTP server is configured. Supabase's built-in email service sends very few messages an hour and may deliver only to the project's team members. Because the pages show the same message whatever happens, a failed send would not be visible to users.
+
+## Remaining risks
+
+- Supabase's API itself still reveals whether an account exists, through the error and rate-limit responses above, to anyone who calls it directly. The pages hide it, but the API doesn't.
+- Until step 3, a direct API request can still create an account with a 6-character password.
+- `/auth/confirm` addresses, including the token, can appear in the hosting provider's request logs. They are usable by someone with log access until the user presses the button, the token is used, or it expires.
+- A mail scanner that runs JavaScript and presses buttons would still use up a link. The user can request a new one.
+- The "Change email address" template is unchanged. It belongs to the settings work.

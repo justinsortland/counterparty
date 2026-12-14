@@ -123,13 +123,26 @@
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
 - [x] Merged to `main` (PR #1) and deployed. Production verification passed on 2026-12-13, including email confirmation, numbering of attachments that share a name, and the duplicate workspace cleanup
 
-## Account Management (planned, not approved)
+## Account Management
 
-Branch `account-management`. Plan only; nothing is implemented yet.
+Branch `account-management`. Phase 1 is implemented and tested locally. Phases 2 and 3 are not started and need approval first.
 
-- [ ] Phase 1 — Authentication: forgot password and email reset, duplicate sign-up messaging without account enumeration, resend confirmation email
+- [x] Phase 1 — Authentication (2026-12-13, local only; see "Authentication" in `docs/SECURITY.md`)
+  - [x] Forgot password and reset by email (`/forgot-password`, `/auth/confirm`, `/reset-password`), checked on the server with a session-bound cookie, then every session signed out
+  - [x] Resend confirmation email (`/resend-confirmation`, after sign-up, and when signing in to an unconfirmed account), with a 60-second wait
+  - [x] Sign-up, resend, and reset show the same message for existing and new addresses; sign-in errors in plain language
+  - [x] Email links work in any browser and survive mail scanners: token-hash templates and a confirm button
+  - [x] Open redirect in `/auth/callback` closed with an allowlist; older links still accepted
+  - [x] New passwords need 15 characters; existing passwords still sign in
+  - [x] Tests: `lib/auth/__tests__/`, `app/auth/confirm/__tests__/`, `e2e-local/auth.spec.ts`, `e2e-local/account-recovery.spec.ts`
+  - [ ] Production: email templates and minimum password length (the user applies them, in the order given in `docs/SECURITY.md`)
 - [ ] Phase 2 — Settings: settings page in the app navigation, display name, email and password changes, workspace rename
 - [ ] Phase 3 — Account deletion: reauthentication and confirmation, review jobs in progress, database and storage cleanup, Supabase Auth deletion, retry after a partial failure
+  - Approved in principle: a `users.deletionRequestedAt` column. Removing the unique constraint on `users.email` waits for the Phase 2 review. Deletion accepts requests while reviews run. The design is reviewed before Phase 3 starts
+  - Unresolved: recovery must stay possible when the Auth account is deleted but the database cleanup fails, after which the user can no longer sign in to retry
+  - Unresolved: once some storage files are deleted, the data is no longer intact, so a failure after that point can't simply leave the account as it was
+  - Unresolved: uploads and reviews in progress must be coordinated with deletion, so nothing is written for the account after cleanup has passed it
+  - Unresolved: retries must be durable and safe to repeat, including after the user's session is gone
 
 ## Authorization review (2026-12-15)
 
