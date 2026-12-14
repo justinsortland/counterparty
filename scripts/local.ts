@@ -129,6 +129,8 @@ function appEnv(): Env {
     SUPABASE_SERVICE_ROLE_KEY: SERVICE_ROLE_KEY,
     ANTHROPIC_API_KEY: "local-mock-reviewer-only",
     MOCK_REVIEWER: "true",
+    // Only ever on for the local stack. See "Account deletion" in docs/SECURITY.md.
+    ACCOUNT_DELETION_ENABLED: "true",
     NEXT_TELEMETRY_DISABLED: "1",
     CHECKPOINT_DISABLE: "1",
     LOCAL_MAILPIT_URL: MAILPIT_URL,
