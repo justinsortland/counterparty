@@ -125,7 +125,7 @@
 
 ## Account Management
 
-Branch `account-management`. Phase 1 is implemented and tested locally. Phases 2 and 3 are not started and need approval first.
+Branch `account-management`. Phases 1 and 2 are implemented and tested locally. Phase 3 is not started and needs approval first.
 
 - [x] Phase 1 — Authentication (2026-12-13, local only; see "Authentication" in `docs/SECURITY.md`)
   - [x] Forgot password and reset by email (`/forgot-password`, `/auth/confirm`, `/reset-password`), checked on the server with a session-bound cookie, then every session signed out
@@ -136,7 +136,17 @@ Branch `account-management`. Phase 1 is implemented and tested locally. Phases 2
   - [x] New passwords need 15 characters; existing passwords still sign in
   - [x] Tests: `lib/auth/__tests__/`, `app/auth/confirm/__tests__/`, `e2e-local/auth.spec.ts`, `e2e-local/account-recovery.spec.ts`
   - [ ] Production: email templates and minimum password length (the user applies them, in the order given in `docs/SECURITY.md`)
-- [ ] Phase 2 — Settings: settings page in the app navigation, display name, email and password changes, workspace rename
+- [x] Phase 2 — Settings (2026-12-13, local only; see "Settings" and "users.email" in `docs/SECURITY.md`)
+  - [x] `/settings` in the app navigation, on wide and narrow screens
+  - [x] Display name, shown in the sidebar
+  - [x] Workspace rename, owner only, checked on the server
+  - [x] Password change after re-entering the current password; other sessions signed out
+  - [x] Email change confirmed from both addresses; `users.email` follows
+  - [x] A used link opened while signed in explains itself instead of opening the dashboard
+  - [x] Stale `users.email` copies refreshed from Supabase Auth, so an old address can't block a new account. The unique index stays
+  - [x] Tests: `app/(dashboard)/settings/__tests__/`, `lib/__tests__/users.test.ts`, `lib/__tests__/profile.test.ts`, `lib/auth/__tests__/recent-auth.test.ts`, `e2e-local/settings.spec.ts`
+  - [ ] Decision: keep or remove the unique index on `users.email` (not changed; needs approval)
+  - [ ] Production: change email template and secure email change (the user applies them; see `docs/SECURITY.md`)
 - [ ] Phase 3 — Account deletion: reauthentication and confirmation, review jobs in progress, database and storage cleanup, Supabase Auth deletion, retry after a partial failure
   - Approved in principle: a `users.deletionRequestedAt` column. Removing the unique constraint on `users.email` waits for the Phase 2 review. Deletion accepts requests while reviews run. The design is reviewed before Phase 3 starts
   - Unresolved: recovery must stay possible when the Auth account is deleted but the database cleanup fails, after which the user can no longer sign in to retry

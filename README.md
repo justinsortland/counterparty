@@ -109,6 +109,8 @@ npm run local:dev     # the app and the review worker, until you press Ctrl+C
 2. Open Mailpit at `http://127.0.0.1:54324`, click the confirmation link, and press **Confirm email**. Any browser works. No real email is sent. Password reset emails arrive in Mailpit the same way.
 3. Optionally, add sample data: `DEMO_EMAIL=me@example.test npm run local:seed`.
 
+For about 10 seconds after `npm run local:start`, Supabase may send emails with its default templates, whose links only work in the same browser. Wait a moment before signing up.
+
 ### Commands
 
 | Command | What it does | Local data |

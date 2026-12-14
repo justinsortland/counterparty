@@ -57,7 +57,9 @@ That `workspaceId` always comes from the signed-in user's membership on the serv
 | `/e2e/`, `/playwright.config.ts` | Browser tests (`npm run test:e2e`) |
 | `/app/(auth)` | Sign in, sign up, forgot password, reset password, and resend confirmation pages (Supabase Auth) |
 | `/app/auth/confirm` | Opens confirmation and reset links from email after a button press; `/app/auth/callback` still accepts links sent before the email templates changed. See "Authentication" in `docs/SECURITY.md` |
-| `/lib/auth/` | Redirect allowlist, password policy, error messages, and the reset-link check |
+| `/lib/auth/` | Redirect allowlist, password policy, error messages, the reset-link check, and the recent-password check |
+| `/app/(dashboard)/settings` | Display name, workspace name (owner only), email change, and password change |
+| `/lib/users.ts` | Keeps `users.email` in step with Supabase Auth |
 | `/app/(dashboard)/layout.tsx` | Main shell: sidebar, nav, workspace bootstrap |
 | `/app/(dashboard)/dashboard` | Home: submission counts, critical issues, recent activity |
 | `/app/(dashboard)/submissions` | Submission list page |

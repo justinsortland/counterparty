@@ -230,6 +230,20 @@ Sign-up, resend confirmation, and forgot password show the same message whatever
 
 New passwords need at least 15 characters and at most 72 bytes (bcrypt's limit), on sign-up and reset. Existing shorter passwords still sign in. The page checks this, but only Supabase's minimum password length setting enforces it for requests that skip the page. It is 15 in the local stack.
 
+## Settings
+
+- `/settings` changes the display name (`users.name`), the workspace name (owner only), the email, and the password. Every action takes the user and workspace from the session, never from the form.
+- Changing the email or password needs the current password. The browser signs in again with it, so it never reaches Counterparty's server and Supabase's per-address sign-in limits still apply. The server action then requires a password sign-in less than 5 minutes old in the session (`lib/auth/recent-auth.ts`).
+- A password change signs out every other session. The current one stays signed in.
+- An email change sends a link to both addresses (Supabase's secure email change), and the email changes only after both are opened. The first link opens a "one address confirmed" page without signing anyone in; the second signs that browser in and lands on the settings page. Supabase refuses an address another account uses (`email_exists`) and sends no email. The page shows the same message as for a successful request.
+- A used or expired link opened by someone who is already signed in shows an explanation, instead of the sign-in page sending them to the dashboard.
+
+## users.email
+
+Supabase Auth owns the email address and keeps it unique. `users.email` is a copy with a unique index. Each signed-in page load compares the two and updates the copy when they differ, and a confirmed email change updates it at once.
+
+A copy can still be stale: an account that changes its email and doesn't come back keeps its old address in `users`. If a new account then signs up with that address, the unique index would block it. So before any row takes an address, another row holding it is refreshed from Supabase Auth (`lib/users.ts`). An account deleted from Supabase Auth outside the app gets `<id>@deleted.invalid`, which can't belong to anyone.
+
 ## Production configuration (not yet applied)
 
 Make these changes in the Supabase dashboard for the live project, in this order:
@@ -239,7 +253,9 @@ Make these changes in the Supabase dashboard for the live project, in this order
 3. After the deployment: **Authentication → Sign In / Providers → Email → Minimum password length** to `15`. It affects only new passwords.
 4. Check, without changing: **Authentication → URL Configuration → Site URL** is the live address, because the templates build links from `{{ .SiteURL }}`. Keep `https://<live domain>/auth/callback` in the redirect URLs for older links. No new redirect URL is needed.
 5. Check: **Email OTP Expiration** is 3600 seconds, which the emails promise ("expires in one hour").
-6. Check: a custom SMTP server is configured. Supabase's built-in email service sends very few messages an hour and may deliver only to the project's team members. Because the pages show the same message whatever happens, a failed send would not be visible to users.
+6. Any time: **Authentication → Emails → Change Email Address**. Subject `Confirm your email change`, body from `local/supabase/templates/email-change.html`. The live site can't start an email change before this deployment, so it is safe in advance, but the links need the new `/auth/confirm` page.
+7. Check: **Authentication → Sign In / Providers → Email → Secure email change** is on, so both addresses must confirm. Without it, only the new address confirms.
+8. Check: a custom SMTP server is configured. Supabase's built-in email service sends very few messages an hour and may deliver only to the project's team members. Because the pages show the same message whatever happens, a failed send would not be visible to users.
 
 ## Remaining risks
 
@@ -247,4 +263,8 @@ Make these changes in the Supabase dashboard for the live project, in this order
 - Until step 3, a direct API request can still create an account with a 6-character password.
 - `/auth/confirm` addresses, including the token, can appear in the hosting provider's request logs. They are usable by someone with log access until the user presses the button, the token is used, or it expires.
 - A mail scanner that runs JavaScript and presses buttons would still use up a link. The user can request a new one.
-- The "Change email address" template is unchanged. It belongs to the settings work.
+- Re-entering the password on the settings page starts a new session in that browser. The session it replaces is no longer in any cookie, and it ends when its refresh token expires.
+- Whoever opens the second email-change link is signed in, in that browser. The link itself proves access to the address, as with a reset link.
+- A pending email change can't be cancelled, only replaced by starting another.
+- A signed-in user who re-enters their password can still find out whether an address belongs to another account: Supabase's API returns `email_exists` to them directly, and no pending change appears after reloading the settings page. The page's message doesn't reveal it.
+- The service role key is now also used on signed-in page loads, but only when a stale address has to be refreshed.
