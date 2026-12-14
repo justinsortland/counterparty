@@ -1,11 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
+import { safeNext } from "@/lib/auth/redirects";
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/dashboard";
+  // Only allowlisted paths, so the link can't send the user to another site
+  const next = safeNext(searchParams.get("next"));
 
   if (code) {
     const cookieStore = await cookies();
@@ -32,6 +34,7 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // Confirmation failed — send back to login with an error hint
+  // Older confirmation links from Supabase's default template open the
+  // browser that signed up. Confirmation failed, so send back to login.
   return NextResponse.redirect(new URL("/login?error=confirmation_failed", origin));
 }
