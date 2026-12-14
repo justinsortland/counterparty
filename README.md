@@ -205,7 +205,10 @@ ANTHROPIC_API_KEY=your_anthropic_api_key
 # Optional
 REVIEW_MODEL=claude-sonnet-4-6   # the default
 MOCK_REVIEWER=true               # skip Anthropic and return a fixed sample review
+ACCOUNT_DELETION_ENABLED=true    # show the Danger Zone; Vercel production only (see docs/SECURITY.md)
 ```
+
+Account deletion stays off unless `ACCOUNT_DELETION_ENABLED` is `true`, and even then only on Vercel production or a machine whose database and Supabase are local. `npm run local:dev` turns it on for the Docker stack. The worker finishes pending deletions whatever the flag says, so it must run with the same Supabase project as the app.
 
 Supabase also needs a private Storage bucket named `artifacts`, and `https://<your-domain>/auth/callback` in the Auth redirect URLs.
 
@@ -232,7 +235,7 @@ npm run local:start
 npm run local:test    # stop local:dev first; both use port 3000
 ```
 
-They cover database permissions, sign-up with email confirmation, sessions, separation between users, private file storage, PDF extraction, the review worker, and two workers sharing a queue. Connections from the app and worker to anything outside your machine are blocked and recorded.
+They cover database permissions, sign-up with email confirmation, sessions, separation between users, private file storage, PDF extraction, the review worker, two workers sharing a queue, and account deletion, including races and Supabase failures injected by `e2e-local/faults.mjs`. Anthropic is replaced by a stand-in server on your machine. Connections from the app and worker to anything outside your machine are blocked and recorded.
 
 The eval harness step runs with `MOCK_REVIEWER=true` (via `--mock`). It is a plumbing/regression smoke test that checks fixture parsing, runner execution, metric calculation, and formatter output — it does not measure real model quality, since mock mode always returns one fixed hardcoded response. Real-model benchmark runs are a separate manual step (see [Evaluation & Reliability](#evaluation--reliability) above).
 

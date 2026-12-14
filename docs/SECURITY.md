@@ -297,3 +297,143 @@ Links already sent to `/auth/confirm` fail while the older app is live. People w
 - A pending email change can't be cancelled, only replaced by starting another.
 - A signed-in user who re-enters their password can still find out whether an address belongs to another account: Supabase's API returns `email_exists` to them directly, and no pending change appears after reloading the settings page. The page's message doesn't reveal it.
 - The service role key is now also used on signed-in page loads, but only when a stale address has to be refreshed.
+
+## Account deletion
+
+Settings → Danger zone deletes the signed-in account, immediately and permanently. The code is in `lib/account-deletion/`. The request runs every step at once, and the review worker retries whatever is left.
+
+### The request
+
+1. The action refuses unless `ACCOUNT_DELETION_ENABLED` is `true` **and** the app is Vercel production (`VERCEL=1`, `VERCEL_ENV=production`, on Vercel's Linux) or a machine whose database and Supabase are all local. A Vercel preview refuses even if it inherited every production variable. Anywhere else, including Railway, refuses. The check is `accountDeletionAllowed()` and runs inside the action, not only in the page.
+2. The current password, entered in the browser within 5 minutes (as for email and password changes), and the email typed exactly (case and surrounding spaces ignored).
+3. The same-project check below, for Auth and Storage. A mismatch or an unreachable service refuses the request and **changes nothing**.
+4. One transaction, the point of no return:
+   - takes the user's lock and locks each of the user's workspace rows
+   - refuses an owner of a workspace that has other members
+   - records the deletion in `account_deletions`, with the workspaces only this user belongs to
+   - replaces `users.email` with `<id>@deleted.invalid` and clears `users.name`
+   - removes the user's memberships in workspaces others own
+   - deletes queued review jobs
+5. The steps below, given 20 seconds. Then the user is signed out everywhere (`signOut({ scope: "global" })`), the session cookies are deleted, and the user goes to `/account-deleted?id=<deletion id>`.
+
+### The steps
+
+Each step can be repeated safely and records its time on the deletion row:
+
+1. **Auth.** Deletes the Supabase Auth user. "Not found" counts as done. Afterwards `auth.users` is checked through the database, and a row still there means the API reached another project.
+2. **Database.** One transaction locks the workspace rows, checks again that no one else belongs to them, and deletes, in order: review jobs, issues, reviews (with rule-pack rows), artifacts (with extractions), submissions (with applicability facts), templates, memberships, workspaces, and the `users` row.
+3. **Files.** Only for workspaces whose rows are gone. Every file under `<workspace id>/` is listed from `storage.objects`, which also finds files in subfolders, and removed through the Storage API in batches of 100. Each batch is checked in the database afterwards.
+4. **Final sweep.** The worker repeats step 3 at least 15 minutes after the request and the database step. Uploads that passed their checks before the request end within the dashboard's 60-second `maxDuration`, so any file they wrote is there by then. Only this run marks the deletion completed.
+5. **Purge.** 30 days after completion, the worker checks the files once more, in case a Storage call still under way somewhere wrote one late, logs any it removes, and then deletes the row.
+
+Auth deletion never blocks the other steps. Counterparty's files have no owner, because uploads use the service role key and users can't upload with their own session (verified on the local stack). `storage.objects` also has no foreign key to `auth.users`, so files can't stop the Auth user from being deleted.
+
+### Claims
+
+A run first claims the row: a random token, valid for 10 minutes. Every database write checks the token while locking the row, so a run that lost its claim can't write. Before each call to Auth or Storage, the run extends its claim or stops. Each call gives up after 30 seconds. A run that has lost its claim can finish at most one idempotent call already under way, and only on IDs the row names.
+
+### While a deletion is pending
+
+Supabase accepts a session until its Auth user is deleted, and an access token's signature stays valid for up to an hour after that. Every server path calls `getUser()` first, which refuses a deleted or signed-out session at once. Never trust `getClaims()` without it: it checks the signature locally, and a deleted user's token still passes. Until Auth is deleted, these checks also refuse the account:
+
+| Where | Covers |
+|---|---|
+| `lib/workspace.ts` (`getWorkspaceId`, `getMembership`) | every dashboard page and every server action |
+| `bootstrapWorkspace` (before and inside the user's lock) | dashboard layout; recreating a user or workspace |
+| `signedInUser` and `recentUser` in `settings/actions.ts` | name, workspace name, password, email |
+| `recoveryUser` | password reset |
+| `syncUserEmail`, `releaseEmail` | the stored email (below) |
+
+They send the user to the status page. A write that passed these checks just before the request committed either commits first and is deleted by the database step, or waits on the workspace lock and then fails because the workspace is gone.
+
+**Personal details.** The name, the stored-email sync and workspace creation all take the user's lock and check for a deletion before writing. The request takes the same lock. When `releaseEmail` refreshes another account's row, it locks that row first, and gives an account pending deletion `<id>@deleted.invalid`, never the address from Auth. So nothing can write a scrubbed name or address back.
+
+**Reviews.** Right before calling Anthropic, the worker runs a check under a share lock on the workspace row, which waits for a request that holds it. A pending deletion fails the job for good, with nothing sent. A review that passed the check first finishes its call, then fails to save, or its result is deleted. The Anthropic SDK no longer retries by itself (`maxRetries: 0`), so every send goes through this check. Transient failures (429, 408, 409, 5xx, 529, connection errors) are retried by the job instead: up to 3 attempts, 30 then 60 seconds apart, then `DEAD_LETTER`. Before, the SDK also retried twice within each attempt, after a delay of a second or so. Now a review that hits a transient error waits at least 30 seconds for its next attempt.
+
+### Same-project check
+
+The deletion runs only if the database it uses and the Supabase project its keys reach are the same project:
+
+- Project IDs that can be read from `NEXT_PUBLIC_SUPABASE_URL`, `DATABASE_URL`, `DIRECT_URL` and a JWT-format service key must agree. `sb_secret_` keys carry none.
+- **Auth:** the user's `auth.users` row, read through the database, must match `auth.admin.getUserById` on `created_at` and email. "Missing from both" counts as a match.
+- **Storage:** the `artifacts` row in `storage.buckets` must match `storage.getBucket` on `created_at`.
+
+A 401 or 403, a missing bucket, or a difference is a **mismatch**. A mismatch stops every step of that run, including the database step. The network, 408, 429 and 5xx count as **unavailable**: only the step that needs that service is skipped, and it is retried soon.
+
+### Failures and investigating them
+
+Failed runs are retried forever: after 1, 2, 4… minutes, at most hourly. Problems a retry won't fix are retried hourly. Every failure is logged by the worker (Railway) or the app (Vercel):
+
+```
+[account-deletion] <id> attempt <n> failed: <CODE>, will retry
+[account-deletion] <id> attempt <n> failed: <CODE> — NEEDS ATTENTION, see docs/SECURITY.md
+```
+
+A deletion needs attention when its code is in the table below, after 5 attempts, or a day after the request. The worker also lists those deletions each time it starts (`deletion(s) NEED ATTENTION: <id> (<code>)`).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `AUTH_UNAVAILABLE`, `STORAGE_UNAVAILABLE` | Supabase couldn't be reached | Nothing, unless it persists |
+| `UNEXPECTED` | Anything else, often the database | Read the worker log around it |
+| `CONFIG_MISMATCH` | The keys reach another project, or the database role can't read `auth.users` or `storage.*` | Fix the worker's or the app's variables. Nothing was deleted by that run |
+| `WORKSPACE_NOW_SHARED` | Someone joined a workspace after the request | Decide by hand. Nothing in it was deleted |
+| `WORKSPACE_STILL_EXISTS` | A workspace row survived the database step | Investigate before anything else. Files are never deleted while it exists |
+| `FILES_REMAIN` | Storage said files were removed, but they are still listed | Check the Storage API and the bucket |
+
+Read-only queries, for the Supabase SQL editor:
+
+```sql
+-- Pending deletions, oldest first
+select id, "requestedAt", "authDeletedAt", "dataDeletedAt", "filesClearedAt", attempts, "lastError", "lastErrorAt", "nextAttemptAt", "claimExpiresAt"
+from account_deletions where "completedAt" is null order by "requestedAt";
+
+-- What is left of one deletion
+select (select count(*) from auth.users where id::text = d."userId") as auth_users,
+       (select count(*) from users where id = d."userId") as users,
+       (select count(*) from workspaces where id = any(d."workspaceIds")) as workspaces,
+       (select count(*) from storage.objects o, unnest(d."workspaceIds") w
+         where o.bucket_id = 'artifacts' and starts_with(o.name, w || '/')) as files
+from account_deletions d where d.id = '<id>';
+```
+
+Once the cause is fixed, the next retry picks the deletion up. To retry sooner, set `"nextAttemptAt" = now()` on that row. Don't edit or delete other columns or rows by hand: the steps rely on them to know what is left. Never clear `"claimToken"` while `"claimExpiresAt"` is in the future, because that run may still be working.
+
+### What remains after deletion
+
+- **Database backups** keep the rows until they expire. A row can't be removed from a backup on its own. Check the project's backup and point-in-time recovery retention.
+- **Supabase Auth's audit log** (`auth.audit_log_entries`) keeps sign-in events, which can include the email. The app doesn't delete them.
+- **Anthropic** keeps what was sent for review (submission text and extracted document text) under its API data retention terms, which the account's agreement sets. Deletion can't recall it.
+- **Email** already sent stays with the email provider and in the recipient's mailbox. Hosting logs (Vercel, Railway) have IDs, and status-page addresses, but no content.
+- `account_deletions` keeps IDs and timestamps, no email or content, for 30 days after completion.
+- Delete any local `pg_dump` taken for an earlier rollout, such as `~/counterparty-backup`.
+
+### Deployment
+
+Production checks before any release, all read-only:
+
+1. Railway's worker and Vercel's production variables name one project, the one that owns the live database. If they don't, the same-project check refuses every deletion, and requests stay pending.
+2. The production database role can read `auth.users`, `storage.buckets` and `storage.objects` (`select has_table_privilege('auth.users', 'SELECT'), has_table_privilege('storage.objects', 'SELECT'), has_table_privilege('storage.objects', 'DELETE')` run as that role). Without these, the check reports `CONFIG_MISMATCH` and nothing is deleted.
+3. Which database Vercel preview deployments use. The flag check refuses previews anyway, but previews should not point at production.
+
+**Release 3a, dormant.** Deploy everything except the Danger Zone, with `ACCOUNT_DELETION_ENABLED` unset:
+
+1. Migration `20261214120000_add_account_deletions`. It only adds a table. Older code ignores it.
+2. The worker (Railway). Its log should show `0 deletion(s) pending`.
+3. The app (Vercel). All checks for pending accounts are live, but with the flag unset the Danger Zone stays hidden and the action refuses.
+
+**Release 3b.** Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, and redeploy. Test with a disposable account on the live site, then confirm with the queries above that it completes.
+
+### Rollback
+
+- Unsetting the flag stops new requests at once. Pending deletions still finish, because the worker doesn't check the flag.
+- Rolling the app or worker back to a version before 3a is safe only while `select count(*) from account_deletions where "completedAt" is null` returns 0. Older app versions don't check for pending deletions and would let a signed-in user back in and recreate a workspace. An older worker doesn't finish deletions. Otherwise, roll forward.
+- Prisma has no down migrations. The table can stay after a code rollback. Removing it would be a manual `drop table account_deletions` once no deletion is pending.
+- A completed deletion can't be undone: Supabase deletes the Auth user permanently, and restoring a backup would also undo every other account's changes since then.
+
+### Remaining risks
+
+- A file written by a Storage call that outlives both its request's time limit and the 15-minute wait is found only by the purge-time reconciliation, 30 days later.
+- With the Anthropic SDK's retries off, a review hitting a brief overload waits at least 30 seconds for its next attempt, and gives up after 3 attempts instead of up to 9 sends.
+- `WORKSPACE_NOW_SHARED` can't happen today, since nothing adds members. Any future code that adds or changes memberships must lock the workspace row and refuse while a deletion names it.
+- The status-page address works for anyone who has it, and shows only whether a deletion was requested, is in progress, or has completed.
+- Old access tokens stay cryptographically valid for up to an hour after deletion. Every current path calls `getUser()`, and a unit test or review should keep it that way.

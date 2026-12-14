@@ -125,7 +125,7 @@
 
 ## Account Management
 
-Branch `account-management`. Phases 1 and 2 are implemented and tested locally. Phase 3 is not started and needs approval first.
+Branch `account-management`. Phases 1 and 2 are implemented and tested locally. Phase 3 is on branch `account-deletion`, implemented and tested locally.
 
 - [x] Phase 1 — Authentication (2026-12-13, local only; see "Authentication" in `docs/SECURITY.md`)
   - [x] Forgot password and reset by email (`/forgot-password`, `/auth/confirm`, `/reset-password`), checked on the server with a session-bound cookie, then every session signed out
@@ -148,18 +148,20 @@ Branch `account-management`. Phases 1 and 2 are implemented and tested locally. 
   - [x] Tests: `app/(dashboard)/settings/__tests__/`, `lib/__tests__/users.test.ts`, `lib/__tests__/profile.test.ts`, `lib/auth/__tests__/recent-auth.test.ts`, `e2e-local/settings.spec.ts`
   - [ ] Decision: keep or remove the unique index on `users.email` (not changed; needs approval)
   - [ ] Production: change email template and secure email change (the user applies them; see `docs/SECURITY.md`)
-- [ ] Phase 3 — Account deletion (branch `account-deletion`, design revision 2 approved 2026-12-14 for local implementation)
+- [x] Phase 3 — Account deletion (branch `account-deletion`, design revision 2 approved 2026-12-14). Implemented and tested locally on 2026-12-14. Not deployed
   - Ticket. Scope: delete an account from Settings, immediately and irreversibly, with retries by the existing review worker. Out of scope: grace period, undo, ownership transfer, notification emails, production changes
-  - [ ] Migration: `account_deletions` (id, userId, workspaceIds, step timestamps, claim token and expiry, attempts, next attempt, last error), RLS on, no grants to `anon`, `authenticated`, or `PUBLIC`. No change to existing tables
-  - [ ] `ACCOUNT_DELETION_ENABLED`, off by default. The request action refuses unless it is `true` and the app runs on Vercel production or entirely on this machine. Vercel previews always refuse
-  - [ ] Request: password entered within 5 minutes, typed email, project check of Auth and Storage first (a mismatch or an unreachable service changes nothing). One transaction locks the user and workspaces, records the deletion, scrubs the email and name, leaves shared workspaces, deletes queued jobs. An owner of a workspace with other members is refused
-  - [ ] Steps, each idempotent and fenced by a claim token: delete the Auth user; delete the database rows under row locks after checking again that the workspace is not shared; delete files only for workspaces whose rows are gone; a final file sweep at least 15 minutes after the request and the database step; reconcile files again before purging the record 30 days after completion
-  - [ ] Project check before every step that reaches Auth or Storage: `CONFIG_MISMATCH` stops every step for that run, an unreachable service only skips its own step
-  - [ ] Guards for an account pending deletion: workspace lookups, workspace creation, settings actions, the stored email sync, password reset, email change links. Name and email writes take the user lock and recheck
-  - [ ] Worker: deletion sweep at start and every minute, a check before each Anthropic call, Anthropic SDK retries off (job retries remain), failing deletions retried forever with backoff and logged as needing attention
-  - [ ] UI: Danger Zone in Settings, `/account-deleted?id=` showing requested, pending, or completed
-  - [ ] Tests: unit tests, the integration and failure plan in `e2e-local/account-deletion.spec.ts`, permission tests for the new table
-  - [ ] Docs: `docs/SECURITY.md` (deletion, retention, investigating stuck deletions, deployment and rollback), `docs/ARCHITECTURE.md`, `README.md`
+  - [x] Migration: `account_deletions` (id, userId, workspaceIds, step timestamps, claim token and expiry, attempts, next attempt, last error), RLS on, no grants to `anon`, `authenticated`, or `PUBLIC`. No change to existing tables
+  - [x] `ACCOUNT_DELETION_ENABLED`, off by default. The request action refuses unless it is `true` and the app runs on Vercel production or entirely on this machine. Vercel previews always refuse
+  - [x] Request: password entered within 5 minutes, typed email, project check of Auth and Storage first (a mismatch or an unreachable service changes nothing). One transaction locks the user and workspaces, records the deletion, scrubs the email and name, leaves shared workspaces, deletes queued jobs. An owner of a workspace with other members is refused
+  - [x] Steps, each idempotent and fenced by a claim token: delete the Auth user; delete the database rows under row locks after checking again that the workspace is not shared; delete files only for workspaces whose rows are gone; a final file sweep at least 15 minutes after the request and the database step; reconcile files again before purging the record 30 days after completion
+  - [x] Project check before every step that reaches Auth or Storage: `CONFIG_MISMATCH` stops every step for that run, an unreachable service only skips its own step
+  - [x] Guards for an account pending deletion: workspace lookups, workspace creation, settings actions, the stored email sync, password reset, email change links. Name and email writes take the user lock and recheck
+  - [x] Worker: deletion sweep at start and every minute, a check before each Anthropic call, Anthropic SDK retries off (job retries remain), failing deletions retried forever with backoff and logged as needing attention
+  - [x] UI: Danger Zone in Settings, `/account-deleted?id=` showing requested, pending, or completed
+  - [x] Tests: unit tests, the integration and failure plan in `e2e-local/account-deletion.spec.ts`, permission tests for the new table
+  - [x] Docs: `docs/SECURITY.md` (deletion, retention, investigating stuck deletions, deployment and rollback), `docs/ARCHITECTURE.md`, `README.md`
+  - [ ] Manual browser QA
+  - [ ] Production read-only checks, then release 3a (migration, worker, app, with the flag unset) and 3b (flag on for Vercel production only), as in `docs/SECURITY.md`
 
 ## Authorization review (2026-12-15)
 
