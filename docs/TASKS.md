@@ -144,6 +144,7 @@ Branch `account-management`. Phases 1 and 2 are implemented and tested locally. 
   - [x] Email change confirmed from both addresses; `users.email` follows
   - [x] A used link opened while signed in explains itself instead of opening the dashboard
   - [x] Stale `users.email` copies refreshed from Supabase Auth, so an old address can't block a new account. The unique index stays
+  - [x] Email and password forms open from "Change email" and "Change password", with Cancel clearing them; show/hide on password fields; primary submit buttons (2026-12-14)
   - [x] Tests: `app/(dashboard)/settings/__tests__/`, `lib/__tests__/users.test.ts`, `lib/__tests__/profile.test.ts`, `lib/auth/__tests__/recent-auth.test.ts`, `e2e-local/settings.spec.ts`
   - [ ] Decision: keep or remove the unique index on `users.email` (not changed; needs approval)
   - [ ] Production: change email template and secure email change (the user applies them; see `docs/SECURITY.md`)

@@ -78,12 +78,113 @@ test("refuses to rename for a member who isn't the owner", async ({ browser }) =
   await expect(page.getByLabel("Workspace name")).toHaveCount(0);
 });
 
+test.describe("sensitive forms", () => {
+  test("stay closed until asked, so nothing is filled in on load", async ({ browser }) => {
+    const { page } = await account(browser, "closed");
+    await openSettings(page);
+    await expect(page.getByLabel("New email")).toHaveCount(0);
+    await expect(page.locator("input[type=password]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Change email" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Change password" })).toBeVisible();
+  });
+
+  test("Cancel closes the email form and clears what was typed", async ({ browser }) => {
+    const { email, page } = await account(browser, "cancel-email");
+    await openSettings(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    const form = page.getByRole("form", { name: "Change email" });
+    await expect(page.getByLabel("New email")).toBeFocused();
+    await expect(page.getByLabel("New email")).toHaveAttribute("autocomplete", "off");
+    await expect(form.locator("input[autocomplete=username]")).toHaveValue(email);
+
+    await page.getByLabel("New email").fill("someone@example.test");
+    await page.getByLabel("Current password").fill("typed-secret");
+    await page.getByRole("button", { name: "Send confirmation links" }).click();
+    await expect(page.getByText("Your current password is incorrect.")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText("Your current password is incorrect.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Change email" })).toBeFocused();
+    await page.getByRole("button", { name: "Change email" }).click();
+    await expect(page.getByLabel("New email")).toHaveValue("");
+    await expect(page.getByLabel("Current password")).toHaveValue("");
+  });
+
+  test("Cancel closes the password form and clears what was typed", async ({ browser }) => {
+    const { page } = await account(browser, "cancel-password");
+    await openSettings(page);
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByLabel("Current password")).toBeFocused();
+    await page.getByLabel("Current password").fill("typed-secret");
+    await page.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
+    await page.getByLabel("Confirm new password").fill(NEW_PASSWORD);
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await expect(page.locator("input[type=password]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Change password" })).toBeFocused();
+    await page.getByRole("button", { name: "Change password" }).click();
+    for (const label of ["Current password", "Confirm new password"]) await expect(page.getByLabel(label)).toHaveValue("");
+    await expect(page.getByLabel("New password", { exact: true })).toHaveValue("");
+  });
+
+  test("password fields can be shown and hidden, one at a time", async ({ browser }) => {
+    const { page } = await account(browser, "reveal");
+    await openSettings(page);
+    await page.getByRole("button", { name: "Change password" }).click();
+    const toggles = page.getByRole("button", { name: "Show password" });
+    await expect(toggles).toHaveCount(3);
+    const current = page.getByLabel("Current password");
+    await current.fill("typed-secret");
+
+    await expect(toggles.first()).toHaveAttribute("aria-pressed", "false");
+    await expect(toggles.first()).toHaveAttribute("aria-controls", "password-current");
+    await toggles.first().click();
+    await expect(toggles.first()).toHaveAttribute("aria-pressed", "true");
+    await expect(current).toHaveAttribute("type", "text");
+    await expect(current).toHaveValue("typed-secret");
+    await expect(page.getByLabel("New password", { exact: true })).toHaveAttribute("type", "password");
+
+    await toggles.first().focus();
+    await page.keyboard.press("Enter");
+    await expect(current).toHaveAttribute("type", "password");
+
+    // Hidden again after the form is closed and opened
+    await toggles.first().click();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByLabel("Current password")).toHaveAttribute("type", "password");
+  });
+
+  test("submit buttons use the primary style, and open forms fit a phone", async ({ browser }) => {
+    const { page } = await account(browser, "primary");
+    await openSettings(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByRole("button", { name: "Change password" }).click();
+    for (const name of ["Send confirmation links", "Update password"]) {
+      await expect(page.getByRole("button", { name })).toHaveClass(/\bbg-primary\b/);
+    }
+    for (const save of await page.getByRole("button", { name: "Save", exact: true }).all()) {
+      await expect(save).toHaveClass(/\bbg-primary\b/);
+    }
+    for (const cancel of await page.getByRole("button", { name: "Cancel" }).all()) {
+      await expect(cancel).not.toHaveClass(/\bbg-primary\b/);
+    }
+
+    await page.setViewportSize({ width: 390, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+});
+
 test.describe("password", () => {
   async function submit(page: Page, current: string, next: string, confirm = next) {
-    await page.getByLabel("Current password").last().fill(current);
+    const open = page.getByRole("button", { name: "Change password" });
+    if (await open.isVisible()) await open.click();
+    await page.getByLabel("Current password").fill(current);
     await page.getByLabel("New password", { exact: true }).fill(next);
     await page.getByLabel("Confirm new password").fill(confirm);
-    await page.getByRole("button", { name: "Change password" }).click();
+    await page.getByRole("button", { name: "Update password" }).click();
   }
 
   test("changes after checking the current one, and signs out other devices", async ({ browser }) => {
@@ -105,6 +206,7 @@ test.describe("password", () => {
 
     await submit(page, PASSWORD, NEW_PASSWORD);
     await expect(page.getByText("Password changed. You were signed out on your other devices.")).toBeVisible();
+    await expect(page.getByLabel("New password", { exact: true })).toHaveCount(0);
 
     await page.reload();
     await expect(page).toHaveURL("/settings");
@@ -124,9 +226,10 @@ test.describe("email", () => {
     const newAddress = newEmail("email-new");
 
     await openSettings(page);
-    await page.getByLabel("New email").fill(newAddress);
-    await page.getByLabel("Current password").first().fill(PASSWORD);
     await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill(newAddress);
+    await page.getByLabel("Current password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Send confirmation links" }).click();
     await expect(page.getByText(`We sent a link to ${oldEmail} and to ${newAddress}`)).toBeVisible();
     await page.reload();
     await expect(page.getByText(`Waiting for confirmation of ${newAddress}`)).toBeVisible();
@@ -160,9 +263,10 @@ test.describe("email", () => {
     const { page } = await account(browser, "email-wrong");
     const newAddress = newEmail("email-never");
     await openSettings(page);
-    await page.getByLabel("New email").fill(newAddress);
-    await page.getByLabel("Current password").first().fill("not-the-current-password");
     await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill(newAddress);
+    await page.getByLabel("Current password").fill("not-the-current-password");
+    await page.getByRole("button", { name: "Send confirmation links" }).click();
     await expect(page.getByText("Your current password is incorrect.")).toBeVisible();
     expect(await emailCount(newAddress, "Confirm your email change")).toBe(0);
   });
@@ -171,9 +275,10 @@ test.describe("email", () => {
     const { email: taken } = await account(browser, "email-taken-owner");
     const { email, page } = await account(browser, "email-taken-asker");
     await openSettings(page);
-    await page.getByLabel("New email").fill(taken);
-    await page.getByLabel("Current password").first().fill(PASSWORD);
     await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill(taken);
+    await page.getByLabel("Current password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Send confirmation links" }).click();
     await expect(page.getByText(`We sent a link to ${email} and to ${taken}`)).toBeVisible();
     expect(await emailCount(taken, "Confirm your email change")).toBe(0);
     expect(await emailCount(email, "Confirm your email change")).toBe(0);
