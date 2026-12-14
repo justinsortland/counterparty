@@ -4,7 +4,8 @@ import { bootstrapWorkspace } from "@/lib/bootstrap";
 import { db } from "@/lib/db";
 import { getMembership } from "@/lib/workspace";
 import { Notice } from "@/components/auth/auth-ui";
-import { ChangeEmailForm, ChangePasswordForm, DisplayNameForm, WorkspaceNameForm } from "./forms";
+import { accountDeletionAllowed } from "@/lib/account-deletion/state";
+import { ChangeEmailForm, ChangePasswordForm, DeleteAccountForm, DisplayNameForm, WorkspaceNameForm } from "./forms";
 
 const NOTICES: Record<string, string> = {
   email_changed: "Your email address was changed.",
@@ -75,6 +76,40 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <Section title="Password" description="Changing it signs you out on your other devices.">
           <ChangePasswordForm email={email} />
         </Section>
+
+        {accountDeletionAllowed() && (
+          <section aria-labelledby="danger-zone-heading" className="mt-10 rounded-lg border border-red-200 bg-white p-4 sm:p-6">
+            <h2 id="danger-zone-heading" className="text-base font-semibold text-red-800">
+              Danger zone
+            </h2>
+            <div className="mt-2 space-y-3 text-sm text-zinc-700">
+              <p>
+                Deleting your account is <strong>permanent and can&apos;t be undone</strong>. It starts as soon as you confirm, and you are
+                signed out everywhere at once.
+              </p>
+              <div>
+                <p className="font-medium text-zinc-900">What is deleted</p>
+                <ul className="mt-1 list-disc space-y-1 pl-5">
+                  <li>Your sign-in, email address, and display name</li>
+                  <li>
+                    {membership.role === "OWNER" ? "Your workspace" : "Workspaces only you belong to"}, with every submission, uploaded
+                    file, extracted document text, review, issue, and template in it
+                  </li>
+                  <li>Reviews waiting to run. A review already running finishes, and its result is deleted.</li>
+                </ul>
+              </div>
+              <p>In a workspace other people own, only your membership is removed and their data stays.</p>
+              <p>
+                Copies can remain for a while after deletion: in database backups until they expire, in records of past sign-ins, and with
+                Anthropic, which processed documents sent for review under its own retention terms. You can sign up again with the same email
+                address, as a new, empty account.
+              </p>
+            </div>
+            <div className="mt-4">
+              <DeleteAccountForm email={email} />
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );
