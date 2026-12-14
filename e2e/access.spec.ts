@@ -10,6 +10,7 @@ test("sends signed-out visitors from private pages to sign in", async ({ page })
     "/submissions/maple-street-adu/edit",
     "/submissions/maple-street-adu/compare",
     "/submissions/maple-street-adu/report",
+    "/settings",
   ]) {
     await page.goto(path);
     await expect(page, path).toHaveURL("/login");

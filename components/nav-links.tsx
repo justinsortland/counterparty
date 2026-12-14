@@ -14,6 +14,7 @@ export type NavLink = {
 const APP_LINKS: NavLink[] = [
   { label: "Dashboard", href: "/dashboard" },
   { label: "Submissions", href: "/submissions" },
+  { label: "Settings", href: "/settings" },
 ];
 
 export function NavLinks({ links = APP_LINKS }: { links?: NavLink[] }) {
