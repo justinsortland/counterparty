@@ -19,11 +19,14 @@ import type { ReviewProfile } from "../review-profiles";
 // test wants to exercise.
 // ---------------------------------------------------------------------------
 
-const { mockCreate } = vi.hoisted(() => ({ mockCreate: vi.fn() }));
+const { mockCreate, mockConstruct } = vi.hoisted(() => ({ mockCreate: vi.fn(), mockConstruct: vi.fn() }));
 
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class MockAnthropic {
     messages = { create: mockCreate };
+    constructor(options?: unknown) {
+      mockConstruct(options);
+    }
   },
 }));
 
@@ -68,6 +71,16 @@ const VALID_PAYLOAD = {
 
 beforeEach(() => {
   mockCreate.mockReset();
+});
+
+describe("runReview — Anthropic client", () => {
+  // Every send goes through the job's own retry, which checks first that the
+  // workspace isn't being deleted (lib/jobs/process-review-job.ts)
+  it("turns off the SDK's own retries", async () => {
+    mockCreate.mockResolvedValue(mockResponse({ text: JSON.stringify(VALID_PAYLOAD) }));
+    await runReview(TEST_INPUT);
+    expect(mockConstruct).toHaveBeenCalledWith({ maxRetries: 0 });
+  });
 });
 
 describe("runReview — successful parse is unaffected", () => {

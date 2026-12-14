@@ -31,7 +31,9 @@ const {
   mockPersistReviewResultAndCompleteJob,
   mockFailReviewJob,
   mockEnsureArtifactExtraction,
+  mockBeingDeleted,
 } = vi.hoisted(() => ({
+  mockBeingDeleted: vi.fn(),
   mockFindUnique: vi.fn(),
   mockRunReview: vi.fn(),
   mockBuildReviewInput: vi.fn(),
@@ -75,6 +77,10 @@ vi.mock("@/lib/reviews/persist-review", () => ({
 
 vi.mock("@/lib/jobs/review-jobs", () => ({
   failReviewJob: mockFailReviewJob,
+}));
+
+vi.mock("@/lib/account-deletion/state", () => ({
+  workspaceBeingDeleted: mockBeingDeleted,
 }));
 
 const { processReviewJob } = await import("../process-review-job");
@@ -125,6 +131,58 @@ beforeEach(() => {
   mockPersistReviewResultAndCompleteJob.mockResolvedValue(undefined);
   mockFailReviewJob.mockResolvedValue({});
   mockEnsureArtifactExtraction.mockResolvedValue(undefined);
+  mockBeingDeleted.mockReset();
+  mockBeingDeleted.mockResolvedValue(false);
+});
+
+describe("processReviewJob — account deletion", () => {
+  const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+  it("checks the workspace right before calling Anthropic", async () => {
+    await processReviewJob(job as never);
+    expect(mockBeingDeleted).toHaveBeenCalledWith("ws-1");
+    expect(mockBeingDeleted.mock.invocationCallOrder[0]).toBeLessThan(mockRunReview.mock.invocationCallOrder[0]);
+    expect(mockEnsureArtifactExtraction.mock.invocationCallOrder.every((o) => o < mockBeingDeleted.mock.invocationCallOrder[0])).toBe(true);
+  });
+
+  it("sends nothing and fails the job for good when the workspace is being deleted", async () => {
+    mockBeingDeleted.mockResolvedValue(true);
+    await processReviewJob(job as never);
+    expect(mockRunReview).not.toHaveBeenCalled();
+    expect(mockPersistReviewResultAndCompleteJob).not.toHaveBeenCalled();
+    expect(mockFailReviewJob).toHaveBeenCalledWith(job, "Workspace is being deleted", false);
+  });
+
+  it("sends nothing, and retries later, when the check itself fails", async () => {
+    mockBeingDeleted.mockRejectedValue(new Error("connection lost"));
+    await processReviewJob(job as never);
+    expect(mockRunReview).not.toHaveBeenCalled();
+    expect(mockFailReviewJob).toHaveBeenCalledWith(job, "connection lost", true);
+  });
+});
+
+describe("processReviewJob — transient Anthropic failures with SDK retries off", () => {
+  const job = { id: "job-1", submissionId: "sub-1", attempts: 1, maxAttempts: 3, lockedBy: "worker-1" };
+
+  // Each of these used to be retried inside the SDK. Now the job retries them.
+  it.each([
+    ["overloaded (529)", 529],
+    ["server error (500)", 500],
+    ["rate limited (429)", 429],
+    ["request timeout (408)", 408],
+    ["conflict (409)", 409],
+  ])("requeues the job after %s", async (_label, status) => {
+    mockRunReview.mockRejectedValue(new APIError(status, { type: "error" }, "transient", new Headers()));
+    await processReviewJob(job as never);
+    expect(mockFailReviewJob).toHaveBeenCalledWith(job, expect.any(String), true);
+  });
+
+  it("requeues the job after a connection failure", async () => {
+    const { APIConnectionError } = await import("@anthropic-ai/sdk");
+    mockRunReview.mockRejectedValue(new APIConnectionError({ message: "socket hang up" }));
+    await processReviewJob(job as never);
+    expect(mockFailReviewJob).toHaveBeenCalledWith(job, expect.any(String), true);
+  });
 });
 
 describe("processReviewJob — success path", () => {
