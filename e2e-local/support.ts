@@ -74,7 +74,7 @@ export const resetLink = (email: string, previous?: string) => emailLink(email, 
 // Opens an email link in a page and presses the button that uses it
 export async function openLink(page: Page, link: string) {
   await page.goto(link);
-  await page.getByRole("button", { name: /^(Confirm email|Continue)$/ }).click();
+  await page.getByRole("button", { name: /^(Confirm email|Continue|Confirm change)$/ }).click();
 }
 
 export async function setPassword(userId: string, password: string) {
@@ -97,8 +97,7 @@ export async function signIn(page: Page, email: string, password = PASSWORD) {
 }
 
 // A confirmed account in its own browser session
-export async function account(browser: Browser, name: string) {
-  const email = newEmail(name);
+export async function account(browser: Browser, name: string, email = newEmail(name)) {
   const { data, error } = await admin.auth.admin.createUser({ email, password: PASSWORD, email_confirm: true });
   if (error) throw error;
   const context = await browser.newContext();

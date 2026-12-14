@@ -44,6 +44,21 @@ test("rejects a confirmation link that was already used", async ({ page, browser
   await expect(other.getByText("That link is invalid, expired, or already used")).toBeVisible();
 });
 
+test("explains a used confirmation link to someone already signed in", async ({ page }) => {
+  const email = newEmail("reuse-signed-in");
+  await signUp(page, email);
+  const link = await confirmationLink(email);
+  await openLink(page, link);
+  await expect(page).toHaveURL("/dashboard");
+
+  await openLink(page, link);
+  await expect(page).toHaveURL("/auth/confirm?result=link_invalid");
+  await expect(page.getByText("It is invalid, expired, or already used.")).toBeVisible();
+  await expect(page.getByText(`You're signed in as ${email}`)).toBeVisible();
+  await page.getByRole("link", { name: "Go to the dashboard" }).click();
+  await expect(page).toHaveURL("/dashboard");
+});
+
 test("rejects incomplete and forged confirmation links", async ({ page }) => {
   await page.goto("/auth/confirm?type=email&token_hash=abc");
   await expect(page.getByRole("heading", { name: "This link doesn't work" })).toBeVisible();
