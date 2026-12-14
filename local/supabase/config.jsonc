@@ -63,7 +63,8 @@
       // doesn't use up the single-use token. Production must use the same templates.
       "template": {
         "confirmation": { "subject": "Confirm your email", "content_path": "./supabase/templates/confirmation.html" },
-        "recovery": { "subject": "Reset your password", "content_path": "./supabase/templates/recovery.html" }
+        "recovery": { "subject": "Reset your password", "content_path": "./supabase/templates/recovery.html" },
+        "email_change": { "subject": "Confirm your email change", "content_path": "./supabase/templates/email-change.html" }
       }
     }
   },
