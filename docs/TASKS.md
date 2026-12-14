@@ -109,18 +109,27 @@
 - [x] Database commands, the worker, the seed script, and the local servers refuse hosted addresses on a developer machine (`lib/safety/environment.ts`, `prisma.config.ts`). Vercel, Railway, and CI behavior checked in a Linux container with fake credentials
 - [x] RLS on every table, and no table access for the Supabase data API roles (migration `20261212210000_restrict_public_table_access`, tests in `e2e-local/permissions.spec.ts`)
   - [x] Production checked read-only on 2026-12-12: the data API roles cannot read or change any table, RLS is off, and the migration is compatible. It is defense in depth, not an urgent fix
-  - [ ] Production: verify the Vercel and Railway connections, back up, apply, and verify, following `docs/SECURITY.md`
-- [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
+  - [x] Production: Vercel and Railway connections verified, backed up, migration applied, and verified, following `docs/SECURITY.md` (done by the user, 2026-12-13)
+- [x] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
   - [x] The local `.env` is not safe for development: its database and Supabase URL are the live site's. The safety checks now refuse it, and `npm run local:*` doesn't use it
   - [x] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the other project, so don't use it. Vercel's key matches the live project: on 2026-12-12 an uploaded PDF opened on the live site, and file links are signed with that key. Railway's key is unchecked; it is used only to download files for extraction
   - [x] Vercel and Railway use the live database (2026-12-12): Railway's settings point to it, and live page loads showed up in its query statistics under `postgres`. Vercel's values remain unreadable
-  - [ ] Sign-up now asks for confirmation links to open `/auth/callback`. Confirm that Supabase's Auth redirect URLs allow `https://<live domain>/auth/callback`, or links fall back to the Site URL
+  - [x] Sign-up now asks for confirmation links to open `/auth/callback`. Supabase's Auth redirect URLs allow the live `/auth/callback`, and email confirmation was verified in production after deployment (2026-12-13)
 - [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
 - [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
 - [x] A file uploaded under a name already used in the same submission is shown as `name (2).ext`, `name (3).ext`, and so on. Storage was already safe: every upload has its own path and can't replace or delete another. Attachments that already share a name keep it
 - [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
-- [ ] Check production for accounts that already have two workspaces from the old first-login race (read-only query on `workspace_members`)
+- [x] Check production for accounts that already have two workspaces from the old first-login race. One account had an empty duplicate workspace; the user removed it after deployment and verified the cleanup (2026-12-13)
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
+- [x] Merged to `main` (PR #1) and deployed. Production verification passed on 2026-12-13, including email confirmation, numbering of attachments that share a name, and the duplicate workspace cleanup
+
+## Account Management (planned, not approved)
+
+Branch `account-management`. Plan only; nothing is implemented yet.
+
+- [ ] Phase 1 — Authentication: forgot password and email reset, duplicate sign-up messaging without account enumeration, resend confirmation email
+- [ ] Phase 2 — Settings: settings page in the app navigation, display name, email and password changes, workspace rename
+- [ ] Phase 3 — Account deletion: reauthentication and confirmation, review jobs in progress, database and storage cleanup, Supabase Auth deletion, retry after a partial failure
 
 ## Authorization review (2026-12-15)
 
