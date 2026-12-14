@@ -58,7 +58,13 @@
       "enabled": true,
       "enable_confirmations": true,
       "double_confirm_changes": true,
-      "max_frequency": "1s"
+      "max_frequency": "1s",
+      // Links open a page with a button, so a mail scanner that follows them
+      // doesn't use up the single-use token. Production must use the same templates.
+      "template": {
+        "confirmation": { "subject": "Confirm your email", "content_path": "./supabase/templates/confirmation.html" },
+        "recovery": { "subject": "Reset your password", "content_path": "./supabase/templates/recovery.html" }
+      }
     }
   },
   // Not used by Counterparty
