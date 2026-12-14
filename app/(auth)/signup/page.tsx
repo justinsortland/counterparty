@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
+import { AuthCard, Notice, TextField, TextLink } from "@/components/auth/auth-ui";
+import { ResendConfirmation } from "@/components/auth/resend-confirmation";
+import { CONFIRMATION_SENT, INVALID_EMAIL, looksLikeEmail, signUpError } from "@/lib/auth/messages";
+import { MIN_PASSWORD_LENGTH, PASSWORD_HINT, newPasswordError } from "@/lib/auth/password-policy";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -20,8 +23,17 @@ export default function SignupPage() {
       setError("Email is required.");
       return;
     }
+    if (!looksLikeEmail(email)) {
+      setError(INVALID_EMAIL);
+      return;
+    }
     if (!password) {
       setError("Password is required.");
+      return;
+    }
+    const passwordError = newPasswordError(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 
@@ -29,14 +41,16 @@ export default function SignupPage() {
 
     const supabase = createClient();
     const { error } = await supabase.auth.signUp({
-      email,
+      email: email.trim(),
       password,
-      // Without this, the link opens the home page and the user isn't signed in
+      // Used by Supabase's default email template. Counterparty's own template
+      // links to /auth/confirm instead, which works in any browser.
       options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
     });
 
-    if (error) {
-      setError(error.message);
+    const message = signUpError(error);
+    if (message) {
+      setError(message);
       setLoading(false);
       return;
     }
@@ -47,70 +61,64 @@ export default function SignupPage() {
 
   if (success) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
-        <h1 className="text-xl font-semibold text-zinc-900 mb-2">Check your email</h1>
-        <p className="text-sm text-zinc-600">
-          We sent a confirmation link to <span className="font-medium text-zinc-700">{email}</span>.
-          Click the link to activate your account.
-        </p>
-      </div>
+      <AuthCard
+        title="Check your email"
+        description={
+          <>
+            <p>{CONFIRMATION_SENT}</p>
+            <p className="mt-2">
+              Address: <span className="font-medium text-zinc-700 break-all">{email.trim()}</span>
+            </p>
+          </>
+        }
+      >
+        <ResendConfirmation email={email.trim()} />
+        <div className="mt-6 flex flex-col gap-1 border-t border-zinc-100 pt-4 text-sm text-zinc-600">
+          <TextLink href="/login">Sign in</TextLink>
+          <TextLink href="/forgot-password">Reset your password</TextLink>
+        </div>
+      </AuthCard>
     );
   }
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold text-zinc-900">Create an account</h1>
-        <p className="mt-1 text-sm text-zinc-600">
-          Already have an account?{" "}
-          <Link href="/login" className="tap-target text-zinc-900 underline underline-offset-4">
-            Sign in
-          </Link>
-        </p>
-      </div>
-
+    <AuthCard
+      title="Create an account"
+      description={
+        <>
+          Already have an account? <TextLink href="/login">Sign in</TextLink>
+        </>
+      }
+    >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {error && (
-          <p className="rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <Notice tone="error">{error}</Notice>}
 
-        <div>
-          <label htmlFor="email" className="block text-sm font-medium text-zinc-700 mb-1">
-            Email
-          </label>
-          <input
-            id="email"
-            type="email"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-base text-zinc-900 sm:text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring bg-white placeholder:text-zinc-500"
-          />
-        </div>
+        <TextField
+          id="email"
+          label="Email"
+          type="email"
+          required
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
 
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium text-zinc-700 mb-1">
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            required
-            autoComplete="new-password"
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-base text-zinc-900 sm:text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring bg-white placeholder:text-zinc-500"
-          />
-        </div>
+        <TextField
+          id="password"
+          label="Password"
+          type="password"
+          required
+          autoComplete="new-password"
+          minLength={MIN_PASSWORD_LENGTH}
+          hint={PASSWORD_HINT}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
 
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Creating account…" : "Create account"}
         </Button>
       </form>
-    </div>
+    </AuthCard>
   );
 }
