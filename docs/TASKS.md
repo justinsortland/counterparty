@@ -123,7 +123,7 @@
 
 - [x] Every server action, page, and signed download link checked for workspace scoping. One finding: `getActiveReviewJobStatus` was exported from the `"use server"` module `lib/actions/review.ts`, so it was a callable action that trusted a `workspaceId` argument and needed no sign-in. It returned only whether a review was queued or running, for ids the caller already knew. No longer exported (branch `authz-hardening`)
 - [x] Tests: a check that no server action takes a workspace, user, or role parameter, and local integration tests sending another workspace's ids to every action
-- [ ] Decide whether `VIEWER` should be read-only. It exists in the schema, but nothing creates such members and no action restricts them
+- [ ] Before workspace sharing is introduced: make `VIEWER` read-only, checked on the server in every action that writes or starts work (submissions, files, reviews, templates, settings), with tests. Today `VIEWER` exists in the schema, but nothing creates such members, and only renaming the workspace checks a role (OWNER)
 
 ## CI
 
