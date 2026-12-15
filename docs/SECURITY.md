@@ -416,6 +416,9 @@ Production checks before any release, all read-only:
 1. Railway's worker and Vercel's production variables name one project, the one that owns the live database. If they don't, the same-project check refuses every deletion, and requests stay pending.
 2. The production database role can read `auth.users`, `storage.buckets` and `storage.objects`: `select has_table_privilege('auth.users', 'SELECT'), has_table_privilege('storage.buckets', 'SELECT'), has_table_privilege('storage.objects', 'SELECT')`, run as the role in `DATABASE_URL`. Only `SELECT` is needed: files are removed through the Storage API, never with SQL. Without these, the same-project check reports `CONFIG_MISMATCH` before any step, and nothing is deleted.
 3. Which database Vercel preview deployments use. The flag check refuses previews anyway, but previews should not point at production.
+4. **Still to verify: Railway's pre-deploy command** (worker service → Settings → Deploy). On 2026-12-15 Railway's production deployment logs showed "18 migrations found in prisma/migrations" and "No pending migrations to apply", so something in that deployment runs `prisma migrate deploy`. Nothing in this repository does. Find out what runs it, against which database, and whether a failed migration stops the deployment.
+
+   Until that is known, assume that merging to `main` applies the migration below from Railway while Vercel deploys on its own schedule. If the app goes live before the table exists, every signed-in page fails. So apply the migration by itself before merging, following [Apply the migration](#4-apply-the-migration). Railway then finds nothing pending, as it does now.
 
 **Release 3a, dormant.** Deploy everything except the Danger Zone, with `ACCOUNT_DELETION_ENABLED` unset:
 
