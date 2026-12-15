@@ -11,16 +11,15 @@ import type { ReviewJobStatusValue } from "@/lib/reviews/poll-status";
 // ---------------------------------------------------------------------------
 // Active-job lookup
 //
-// Read-only helper used by requestReview()'s active-job precheck below (and
-// available to any other page-data-loading code that needs to distinguish
-// QUEUED / RUNNING / no active job for a submission). This is NOT a
-// client-callable endpoint and does not poll — callers invoke it once per
-// server render/action.
+// Read-only helper for requestReview()'s active-job precheck below. Not
+// exported: every export of a "use server" module is a server action anyone
+// can call with arguments of their choosing, and this one trusts the
+// workspaceId it is given.
 // ---------------------------------------------------------------------------
 
-export type ActiveReviewJobStatus = Extract<ReviewJobStatus, "QUEUED" | "RUNNING">;
+type ActiveReviewJobStatus = Extract<ReviewJobStatus, "QUEUED" | "RUNNING">;
 
-export async function getActiveReviewJobStatus(
+async function getActiveReviewJobStatus(
   submissionId: string,
   workspaceId: string
 ): Promise<ActiveReviewJobStatus | null> {
