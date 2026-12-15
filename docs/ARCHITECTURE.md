@@ -44,6 +44,8 @@ For V2: add `WorkspaceMember` entries, add RLS policies — no entity schema cha
 
 Ownership enforcement in V1 is at the application layer: every Prisma query filters by `workspaceId`.
 
+That `workspaceId` always comes from the signed-in user's membership on the server (`getWorkspaceId(user.id)`), never from the request. Every export of a `"use server"` module is a public endpoint that anyone can call with any arguments, so those modules export only actions, and no action takes a workspace, user, or role as a parameter. `lib/actions/__tests__/server-actions.test.ts` checks this, and `e2e-local/isolation.spec.ts` sends forged ids to every action.
+
 ## Key Files and Routes
 
 | Path | Purpose |
