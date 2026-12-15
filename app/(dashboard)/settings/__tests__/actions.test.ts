@@ -234,16 +234,18 @@ describe("deleteAccount", () => {
     m.record.mockRejectedValue(new Error("account deletion requests are paused"));
     expect((await deleteAccount({}, confirm)).error).toMatch(/isn't available right now/);
     expect(m.run).not.toHaveBeenCalled();
-    expect(m.signOut).not.toHaveBeenCalled();
+    expect(m.adminSignOut).not.toHaveBeenCalled();
+    expect(m.cookieDelete).not.toHaveBeenCalled();
   });
 
-  it("records it, runs it, signs out everywhere, and shows the status page", async () => {
+  it.each([null, { status: 403 }, { status: 503 }])("records it, runs it, signs out, and shows the status page (sign-out: %j)", async (error) => {
     m.recent.mockResolvedValue(user);
+    m.adminSignOut.mockResolvedValue({ error });
     m.run.mockRejectedValue(new Error("boom"));
     await expect(deleteAccount({}, confirm)).rejects.toThrow("REDIRECT:/account-deleted?id=deletion-1");
     expect(m.record).toHaveBeenCalledWith("alice");
     expect(m.run).toHaveBeenCalledWith("deletion-1", { budgetMs: 20_000 });
-    expect(m.signOut).toHaveBeenCalledWith({ scope: "global" });
+    expect(m.adminSignOut).toHaveBeenCalledWith("token", "global");
     expect(m.cookieDelete).toHaveBeenCalledWith("sb-local-auth-token");
     expect(m.cookieDelete).not.toHaveBeenCalledWith("other");
   });

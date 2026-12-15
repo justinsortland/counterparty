@@ -339,6 +339,23 @@ test("deletes everything of one account and nothing of anyone else's, then repor
   }
 });
 
+test("signs this browser out even when Supabase can delete nothing and refuses the sign-out", async ({ browser }) => {
+  const { page, context, id, email } = await account(browser, "del-logout");
+  const { workspaceId } = await seed(page, id);
+  await openDangerZone(page);
+  setFaults({ auth: "delete-unavailable", logout: "network" });
+  const deletionId = await deleteThroughSettings(page, id, email);
+  expect((await context.cookies()).filter((c) => /-auth-token/.test(c.name))).toEqual([]);
+  await page.goto("/submissions");
+  await expect(page).toHaveURL("/login");
+  expect((await deletion(deletionId))?.authDeletedAt).toBeNull();
+
+  clearFaults();
+  await due(deletionId);
+  await workerRun(deletionId);
+  expect(await snapshot(id, workspaceId)).toEqual(EMPTY);
+});
+
 test("a member's deletion leaves the shared workspace and its data", async ({ browser }) => {
   const bob = await account(browser, "shared-owner");
   const alice = await account(browser, "shared-member");

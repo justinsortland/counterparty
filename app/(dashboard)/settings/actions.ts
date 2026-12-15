@@ -2,13 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { db } from "@/lib/db";
 import { getMembership, refuseIfDeleting } from "@/lib/workspace";
 import { cleanName } from "@/lib/profile";
 import { recentlyAuthenticatedUser } from "@/lib/auth/recent-auth";
-import { endSessions } from "@/lib/auth/sessions";
+import { clearSessionCookies, endSessions } from "@/lib/auth/sessions";
 import { INVALID_EMAIL, looksLikeEmail, passwordUpdateError } from "@/lib/auth/messages";
 import { newPasswordError } from "@/lib/auth/password-policy";
 import { DELETED_PATH, accountDeletionAllowed, whileActive } from "@/lib/account-deletion/state";
@@ -118,8 +117,6 @@ export async function changeEmail(_state: SettingsState, formData: FormData): Pr
   return sent;
 }
 
-const AUTH_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
-
 export async function deleteAccount(_state: SettingsState, formData: FormData): Promise<SettingsState> {
   if (!accountDeletionAllowed()) return { error: "Account deletion isn't available." };
 
@@ -157,8 +154,9 @@ export async function deleteAccount(_state: SettingsState, formData: FormData): 
     console.error(`[account-deletion] ${outcome.id} first attempt failed; the worker will retry`);
   });
 
-  await supabase.auth.signOut({ scope: "global" }).catch(() => {});
-  const jar = await cookies();
-  for (const { name } of jar.getAll()) if (AUTH_COOKIE.test(name)) jar.delete(name);
+  // Usually refused, because the Auth user and its sessions are already gone. It
+  // matters when Auth couldn't be reached and the worker will delete the user.
+  await endSessions(supabase, "global");
+  await clearSessionCookies();
   redirect(`${DELETED_PATH}?id=${outcome.id}`);
 }
