@@ -592,7 +592,7 @@ The queue is a table in the same Postgres database as the rest of the app — th
 
 ### Persistence
 
-The Anthropic call happens outside any database transaction. Once `runReview()` returns, `persistReviewResultAndCompleteJob()` writes the `Review` row (with nested `ReviewIssue` rows), updates `submission.status`, and transitions the `ReviewJob` to `SUCCEEDED` — all in one `SERIALIZABLE` transaction (`lib/reviews/persist-review.ts`). The transaction computes `revisionNumber` as `COUNT(*) + 1` inside the transaction itself; under `SERIALIZABLE` isolation, Postgres aborts one of two concurrent transactions racing on the same `submissionId` (Prisma error `P2034`) rather than letting both compute the same revision number. On a `P2034` conflict the whole transaction is retried, up to 3 attempts.
+The Anthropic call happens outside any database transaction. Once `runReview()` returns, `persistReviewResultAndCompleteJob()` writes the `Review` row (with nested `ReviewIssue` rows), updates `submission.status`, and transitions the `ReviewJob` to `SUCCEEDED` — all in one `SERIALIZABLE` transaction (`lib/reviews/persist-review.ts`). The transaction computes `revisionNumber` as `COUNT(*) + 1` inside the transaction itself; under `SERIALIZABLE` isolation, Postgres aborts one of two concurrent transactions racing on the same `submissionId` (Prisma error `P2034`) rather than letting both compute the same revision number. On a `P2034` conflict only this transaction is retried, up to 10 times, and the Anthropic call is not repeated. Each wait is random, from zero up to a limit that starts at 100 ms and doubles to at most 1 second (about 6 seconds in total at worst, plus the transactions themselves). Every try counts the revisions and checks job ownership again. Postgres can also report conflicts between unrelated submissions, because it tracks reads by index page, so more than one worker is enough to cause them.
 
 The `ReviewJob → SUCCEEDED` transition inside that same transaction is ownership-guarded: it only applies `WHERE id = job.id AND status = 'RUNNING' AND lockedBy = job.lockedBy AND attempts = job.attempts`. If that guard matches zero rows — meaning this attempt's ownership was already superseded — the transaction throws and rolls back the entire write, including the `Review` and `Submission` update, rather than committing a review under a job it no longer owns.
 
@@ -601,6 +601,19 @@ The `ReviewJob → SUCCEEDED` transition inside that same transaction is ownersh
 If a worker dies mid-job, its claimed `ReviewJob` would otherwise stay `RUNNING` forever. `recoverStaleReviewJobs()` finds `RUNNING` jobs whose `lockedAt` is older than a 45-minute threshold and requeues them (or dead-letters them if attempts are exhausted) through the same `failReviewJob()` path used for ordinary failures.
 
 Because reclaiming a stale job is just another `failReviewJob()` call, and every completion or failure path is ownership-guarded on `id + lockedBy + attempts`, a worker whose job was reclaimed out from under it (e.g. it was slow, not actually dead) cannot later commit a review or fail the job on behalf of a newer attempt — its write matches zero rows and is a no-op.
+
+### Known limits: repeated model calls and lost reviews
+
+A finished review exists only in the worker's memory until its save commits. The queue guarantees that at most one review is saved per job, not that Anthropic is called once. A call is repeated, and charged again, when:
+
+- **The worker dies or is killed after the call starts and before the save commits** (crash, out of memory, or a deployment that doesn't allow it enough time to finish). The job stays `RUNNING` until stale recovery requeues it after 45 minutes.
+- **The save fails for another reason**, such as a lost database connection or a transaction timeout. Only `P2034` is retried in place.
+- **The save conflicts 10 times in a row.**
+- **A worker is still alive but takes longer than 45 minutes.** Another worker repeats the review, and the first one's save is refused.
+
+Each of these uses one of the job's 3 attempts. When none are left, the job is `DEAD_LETTER` and there is no review. Storing the model's answer before saving the review would close these gaps, but needs a schema change.
+
+A submission deleted while its review is being saved stays deleted: the save fails on the missing row and everything in it rolls back.
 
 ### Runtime and deployment
 
