@@ -542,6 +542,55 @@ test.describe("reviews", () => {
     expect(code).toBe(0);
   });
 
+  test("a deletion while a finished review's save is being retried leaves nothing behind", async ({ browser }) => {
+    const { page, id, email } = await account(browser, "rev-saving");
+    const workspaceId = await workspaceOf(id);
+    const submissionId = await createSubmission(page, "Saving");
+    const anthropic = await fakeAnthropic([reviewMessage()]);
+    const drop = async () => {
+      await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS test_save_conflict ON public.reviews");
+      await db.$executeRawUnsafe("DROP FUNCTION IF EXISTS public.test_save_conflict()");
+    };
+    let stop: Awaited<ReturnType<typeof startWorker>> | undefined;
+    await drop();
+    try {
+      // Every save conflicts for as long as the submission exists
+      await db.$executeRawUnsafe(`CREATE FUNCTION public.test_save_conflict() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW."submissionId" = '${submissionId}' AND EXISTS (SELECT 1 FROM public.submissions WHERE id = '${submissionId}') THEN
+            RAISE EXCEPTION 'test conflict' USING ERRCODE = 'serialization_failure';
+          END IF;
+          RETURN NEW;
+        END $$`);
+      await db.$executeRawUnsafe(`CREATE TRIGGER test_save_conflict BEFORE INSERT ON public.reviews
+        FOR EACH ROW EXECUTE FUNCTION public.test_save_conflict()`);
+
+      // Filled in first, so the deletion lands between two tries
+      await openDangerZone(page);
+      await page.getByLabel("Current password").fill(PASSWORD);
+      await page.getByLabel("Type your email address to confirm").fill(email);
+      stop = await startWorker(anthropic.env);
+      await db.reviewJob.create({ data: { submissionId, idempotencyKey: randomUUID() } });
+      await expect.poll(stop.output, { intervals: [50], timeout: 30_000 }).toContain("SERIALIZABLE conflict");
+      await page.getByRole("button", { name: "Delete my account permanently" }).click();
+      await expect(page).toHaveURL(/\/account-deleted\?id=/);
+
+      await sleep(8_000); // longer than all the waits between tries
+      const { code, output } = await stop();
+      stop = undefined;
+      expect(code).toBe(0);
+      const tries = output.match(/starting transaction/g)!.length;
+      expect(tries).toBeGreaterThan(1);
+      expect(tries).toBeLessThan(10); // stopped by the deletion, not by running out
+      expect(anthropic.requests()).toBe(1);
+      expect(await snapshot(id, workspaceId)).toEqual(EMPTY);
+    } finally {
+      await stop?.();
+      await drop();
+      await anthropic.close();
+    }
+  });
+
   test("with the SDK's retries off, the job retries a transient Anthropic failure once per attempt", async ({ browser }) => {
     const { page } = await account(browser, "rev-retry");
     const submissionId = await createSubmission(page, "Retried");
