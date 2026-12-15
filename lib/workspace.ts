@@ -20,3 +20,11 @@ export async function getWorkspaceId(userId: string): Promise<string> {
   const member = await db.workspaceMember.findFirstOrThrow({ where: { userId }, ...MEMBERSHIP });
   return member.workspaceId;
 }
+
+export async function getMembership(userId: string) {
+  return db.workspaceMember.findFirstOrThrow({
+    where: { userId },
+    orderBy: MEMBERSHIP.orderBy,
+    select: { workspaceId: true, role: true, workspace: { select: { name: true } } },
+  });
+}

@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { findWorkspaceId } from "./workspace";
+import { releaseEmail } from "./users";
 
 // Returns the user's workspace, creating it on their first visit. Next.js renders
 // a layout and its page in parallel, so pages call this too instead of assuming
@@ -24,6 +25,7 @@ export async function bootstrapWorkspace(
     const created = await findWorkspaceId(userId, tx);
     if (created) return created;
 
+    await releaseEmail(tx, userId, email);
     await tx.user.upsert({
       where: { id: userId },
       update: { email },

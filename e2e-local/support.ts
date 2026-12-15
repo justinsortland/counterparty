@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
@@ -40,19 +41,50 @@ export async function cleanUp() {
   }
 }
 
-export async function confirmationLink(email: string): Promise<string> {
+// Faults for the app (e2e-local/faults.mjs)
+type Faults = { logout?: number | "network" };
+export const setFaults = (faults: Faults) => writeFileSync(process.env.FAULTS_FILE!, JSON.stringify(faults));
+export const clearFaults = () => setFaults({});
+
+type MailpitMessage = { ID: string; Subject: string };
+
+async function messages(email: string, subject: string): Promise<MailpitMessage[]> {
+  const query = encodeURIComponent(`to:"${email}" subject:"${subject}"`);
+  const { messages } = (await (await fetch(`${MAILPIT_URL}/api/v1/search?query=${query}`)).json()) as {
+    messages: MailpitMessage[];
+  };
+  return messages;
+}
+
+export const emailCount = async (email: string, subject: string) => (await messages(email, subject)).length;
+
+// The newest link to /auth/confirm in an email with this subject. Pass the link
+// you already have to wait for a newer email.
+export async function emailLink(email: string, subject: string, previous?: string): Promise<string> {
   let link = "";
   await expect
     .poll(async () => {
-      const search = await fetch(`${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`);
-      const { messages } = (await search.json()) as { messages: { ID: string }[] };
-      if (messages.length === 0) return "";
-      const message = await (await fetch(`${MAILPIT_URL}/api/v1/message/${messages[0].ID}`)).json();
-      link = (message.HTML as string).match(/href="([^"]+\/verify[^"]+)"/)?.[1].replaceAll("&amp;", "&") ?? "";
-      return link;
+      const [newest] = await messages(email, subject);
+      if (!newest) return "";
+      const message = await (await fetch(`${MAILPIT_URL}/api/v1/message/${newest.ID}`)).json();
+      link = (message.HTML as string).match(/href="([^"]+\/auth\/confirm\?[^"]+)"/)?.[1].replaceAll("&amp;", "&") ?? "";
+      return link === previous ? "" : link;
     })
     .not.toBe("");
   return link;
+}
+
+export const confirmationLink = (email: string, previous?: string) => emailLink(email, "Confirm your email", previous);
+export const resetLink = (email: string, previous?: string) => emailLink(email, "Reset your password", previous);
+
+// Opens an email link in a page and presses the button that uses it
+export async function openLink(page: Page, link: string) {
+  await page.goto(link);
+  await page.getByRole("button", { name: /^(Confirm email|Continue|Confirm change)$/ }).click();
+}
+
+export async function setPassword(userId: string, password: string) {
+  await db.$executeRaw`UPDATE auth.users SET encrypted_password = extensions.crypt(${password}, extensions.gen_salt('bf')) WHERE id = ${userId}::uuid`;
 }
 
 export async function signUp(page: Page, email: string) {
@@ -71,8 +103,7 @@ export async function signIn(page: Page, email: string, password = PASSWORD) {
 }
 
 // A confirmed account in its own browser session
-export async function account(browser: Browser, name: string) {
-  const email = newEmail(name);
+export async function account(browser: Browser, name: string, email = newEmail(name)) {
   const { data, error } = await admin.auth.admin.createUser({ email, password: PASSWORD, email_confirm: true });
   if (error) throw error;
   const context = await browser.newContext();

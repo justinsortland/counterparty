@@ -105,9 +105,11 @@ npm run local:start   # the first run downloads the images and can take over 20 
 npm run local:dev     # the app and the review worker, until you press Ctrl+C
 ```
 
-1. Open `http://localhost:3000` and sign up with any address, such as `me@example.test`. Use `localhost`, not `127.0.0.1`, or sign-in won't carry across pages.
-2. Open Mailpit at `http://127.0.0.1:54324` and click the confirmation link **in the same browser**. No real email is sent.
+1. Open `http://localhost:3000` and sign up with any address, such as `me@example.test`, and a password of at least 15 characters. Use `localhost`, not `127.0.0.1`, or sign-in won't carry across pages.
+2. Open Mailpit at `http://127.0.0.1:54324`, click the confirmation link, and press **Confirm email**. Any browser works. No real email is sent. Password reset emails arrive in Mailpit the same way.
 3. Optionally, add sample data: `DEMO_EMAIL=me@example.test npm run local:seed`.
+
+For about 10 seconds after `npm run local:start`, Supabase may send emails with its default templates, whose links only work in the same browser. Wait a moment before signing up.
 
 ### Commands
 

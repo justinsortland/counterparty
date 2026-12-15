@@ -1,0 +1,4 @@
+<h2>Confirm your email change</h2>
+<p>Someone asked to change the email address of a Counterparty account from {{ .Email }} to {{ .NewEmail }}.</p>
+<p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email_change">Confirm the change</a></p>
+<p>The change happens only after it is confirmed from both addresses. If you didn't ask for it, don't confirm, and change your password.</p>

@@ -109,18 +109,51 @@
 - [x] Database commands, the worker, the seed script, and the local servers refuse hosted addresses on a developer machine (`lib/safety/environment.ts`, `prisma.config.ts`). Vercel, Railway, and CI behavior checked in a Linux container with fake credentials
 - [x] RLS on every table, and no table access for the Supabase data API roles (migration `20261212210000_restrict_public_table_access`, tests in `e2e-local/permissions.spec.ts`)
   - [x] Production checked read-only on 2026-12-12: the data API roles cannot read or change any table, RLS is off, and the migration is compatible. It is defense in depth, not an urgent fix
-  - [ ] Production: verify the Vercel and Railway connections, back up, apply, and verify, following `docs/SECURITY.md`
-- [ ] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
+  - [x] Production: Vercel and Railway connections verified, backed up, migration applied, and verified, following `docs/SECURITY.md` (done by the user, 2026-12-13)
+- [x] Configuration to check before deployment (2026-12-12 audit; nothing was changed):
   - [x] The local `.env` is not safe for development: its database and Supabase URL are the live site's. The safety checks now refuse it, and `npm run local:*` doesn't use it
   - [x] `SUPABASE_SERVICE_ROLE_KEY` in the local `.env` belongs to the other project, so don't use it. Vercel's key matches the live project: on 2026-12-12 an uploaded PDF opened on the live site, and file links are signed with that key. Railway's key is unchecked; it is used only to download files for extraction
   - [x] Vercel and Railway use the live database (2026-12-12): Railway's settings point to it, and live page loads showed up in its query statistics under `postgres`. Vercel's values remain unreadable
-  - [ ] Sign-up now asks for confirmation links to open `/auth/callback`. Confirm that Supabase's Auth redirect URLs allow `https://<live domain>/auth/callback`, or links fall back to the Site URL
+  - [x] Sign-up now asks for confirmation links to open `/auth/callback`. Supabase's Auth redirect URLs allow the live `/auth/callback`, and email confirmation was verified in production after deployment (2026-12-13)
 - [x] First dashboard load for a brand-new account: pages no longer look up the workspace before it exists, and concurrent first requests share one workspace (`lib/bootstrap.ts`, tests in `lib/__tests__/bootstrap.test.ts`)
 - [x] Issue matching keeps findings whose category is reworded; saved v5-v8 runs recomputed in `evals/README.md`
 - [x] A file uploaded under a name already used in the same submission is shown as `name (2).ext`, `name (3).ext`, and so on. Storage was already safe: every upload has its own path and can't replace or delete another. Attachments that already share a name keep it
 - [x] Print on white, one city and state in the report header, verdict change on its own row in the mobile demo
-- [ ] Check production for accounts that already have two workspaces from the old first-login race (read-only query on `workspace_members`)
+- [x] Check production for accounts that already have two workspaces from the old first-login race. One account had an empty duplicate workspace; the user removed it after deployment and verified the cleanup (2026-12-13)
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
+- [x] Merged to `main` (PR #1) and deployed. Production verification passed on 2026-12-13, including email confirmation, numbering of attachments that share a name, and the duplicate workspace cleanup
+
+## Account Management
+
+Branch `account-management`. Phases 1 and 2 are implemented and tested locally. Phase 3 is not started and needs approval first.
+
+- [x] Phase 1 — Authentication (2026-12-13, local only; see "Authentication" in `docs/SECURITY.md`)
+  - [x] Forgot password and reset by email (`/forgot-password`, `/auth/confirm`, `/reset-password`), checked on the server with a session-bound cookie, then every session signed out
+  - [x] Resend confirmation email (`/resend-confirmation`, after sign-up, and when signing in to an unconfirmed account), with a 60-second wait
+  - [x] Sign-up, resend, and reset show the same message for existing and new addresses; sign-in errors in plain language
+  - [x] Email links work in any browser and survive mail scanners: token-hash templates and a confirm button
+  - [x] Open redirect in `/auth/callback` closed with an allowlist; older links still accepted
+  - [x] New passwords need 15 characters; existing passwords still sign in
+  - [x] Tests: `lib/auth/__tests__/`, `app/auth/confirm/__tests__/`, `e2e-local/auth.spec.ts`, `e2e-local/account-recovery.spec.ts`
+  - [ ] Production: email templates and minimum password length (the user applies them, in the order given in `docs/SECURITY.md`)
+- [x] Phase 2 — Settings (2026-12-13, local only; see "Settings" and "users.email" in `docs/SECURITY.md`)
+  - [x] `/settings` in the app navigation, on wide and narrow screens
+  - [x] Display name, shown in the sidebar
+  - [x] Workspace rename, owner only, checked on the server
+  - [x] Password change after re-entering the current password; other sessions signed out
+  - [x] Email change confirmed from both addresses; `users.email` follows
+  - [x] A used link opened while signed in explains itself instead of opening the dashboard
+  - [x] Stale `users.email` copies refreshed from Supabase Auth, so an old address can't block a new account. The unique index stays
+  - [x] Email and password forms open from "Change email" and "Change password", with Cancel clearing them; show/hide on password fields; primary submit buttons (2026-12-14)
+  - [x] Tests: `app/(dashboard)/settings/__tests__/`, `lib/__tests__/users.test.ts`, `lib/__tests__/profile.test.ts`, `lib/auth/__tests__/recent-auth.test.ts`, `e2e-local/settings.spec.ts`
+  - [ ] Decision: keep or remove the unique index on `users.email` (not changed; needs approval)
+  - [ ] Production: change email template and secure email change (the user applies them; see `docs/SECURITY.md`)
+- [ ] Phase 3 — Account deletion: reauthentication and confirmation, review jobs in progress, database and storage cleanup, Supabase Auth deletion, retry after a partial failure
+  - Approved in principle: a `users.deletionRequestedAt` column. Removing the unique constraint on `users.email` waits for the Phase 2 review. Deletion accepts requests while reviews run. The design is reviewed before Phase 3 starts
+  - Unresolved: recovery must stay possible when the Auth account is deleted but the database cleanup fails, after which the user can no longer sign in to retry
+  - Unresolved: once some storage files are deleted, the data is no longer intact, so a failure after that point can't simply leave the account as it was
+  - Unresolved: uploads and reviews in progress must be coordinated with deletion, so nothing is written for the account after cleanup has passed it
+  - Unresolved: retries must be durable and safe to repeat, including after the user's session is gone
 
 ## Authorization review (2026-12-15)
 

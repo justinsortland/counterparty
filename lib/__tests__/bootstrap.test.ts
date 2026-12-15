@@ -34,6 +34,12 @@ const { store, db, mockGetUser } = vi.hoisted(() => {
         return member;
       },
     },
+    user: {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        await turn();
+        return store.users.get(where.id) ?? null;
+      },
+    },
     submission: { count: async () => 0, findMany: async () => [] },
     review: { findMany: async () => [] },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
@@ -59,6 +65,7 @@ const { store, db, mockGetUser } = vi.hoisted(() => {
           },
         },
         user: {
+          findFirst: async () => null,
           upsert: async ({ create }: { create: { id: string; email: string } }) => {
             await turn();
             pending.push(() => store.users.set(create.id, create));
@@ -88,6 +95,8 @@ const { store, db, mockGetUser } = vi.hoisted(() => {
 vi.mock("@/lib/db", () => ({ db }));
 vi.mock("../db", () => ({ db }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser: mockGetUser } }) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
+vi.mock("../supabase/admin", () => ({ createAdminClient: () => ({}) }));
 vi.mock("@/lib/submissions/get-open-critical-issue-count", () => ({ getOpenCriticalIssueCount: async () => 0 }));
 vi.mock("@/components/app-shell", () => ({ AppShell: () => null }));
 vi.mock("@/components/sign-out-button", () => ({ SignOutButton: () => null }));
