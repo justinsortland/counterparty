@@ -66,6 +66,9 @@
 - [x] Atomic job claim (`claimNextReviewJob()`) via `FOR UPDATE SKIP LOCKED`, single-statement CTE + UPDATE
 - [x] Retry/backoff/dead-letter lifecycle (`failReviewJob()`): exponential backoff capped at 15 minutes, bounded attempts, `DEAD_LETTER` on exhaustion, `FAILED` for non-retryable errors
 - [x] SERIALIZABLE persistence transaction (`lib/reviews/persist-review.ts`): Review + ReviewIssue + Submission status + ReviewJob `SUCCEEDED` committed atomically, with P2034 retry to protect revisionNumber allocation
+- [x] A save conflict retries only the save: up to 10 tries with random backoff instead of 3 immediate ones, so a finished review isn't discarded and requested from Anthropic again (`lib/reviews/persist-review.ts`, `e2e-local/review-saves.spec.ts`). Remaining cases are listed in `docs/TECHNICAL_WRITEUP.md` "Known limits"
+- [ ] Follow-up: "Request Review" pressed in two tabs at the same moment creates two jobs and two charges, because `requestReview()` checks for an active job and then inserts one. Needs an atomic check, such as a lock on the submission row or a partial unique index (schema change)
+- [ ] Follow-up: use Anthropic's `retry-after` header when requeueing a job. Job backoff (30 s, then 60 s) ignores it, so a longer rate limit or outage can use up all 3 attempts
 - [x] Stale RUNNING-job recovery (`recoverStaleReviewJobs()`, 45-minute threshold) and ownership fencing (job id + lockedBy + attempts) so a superseded worker can't commit a reclaimed job
 - [x] Polling worker process (`lib/jobs/review-worker.ts`, `scripts/review-worker.ts`, `npm run worker`): single-concurrency loop, graceful shutdown on SIGINT/SIGTERM
 - [x] Railway deployment of the worker process
