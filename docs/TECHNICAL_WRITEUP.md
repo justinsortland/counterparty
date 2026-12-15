@@ -30,7 +30,7 @@ Browser
                                 (Submission, Review, ReviewIssue, Artifact,
                                  SubmissionTemplate, Workspace, ReviewJob)
 
-Review Worker (Railway, `npm run worker`, long-running Node process)
+Review Worker (Railway, `scripts/review-worker.ts`, long-running Node process)
   └── Polls the review_jobs table for QUEUED rows
         └── claimNextReviewJob() ──> processReviewJob()
               └── runReview() ──> Anthropic SDK ──> Claude API
@@ -69,7 +69,7 @@ Ownership enforcement is at the application layer. Every Prisma query that reads
 
 4. **Request an AI review.** The user clicks "Request Review" on the submission detail page. `requestReview()` checks that no job is already queued or running for the submission, then enqueues a `ReviewJob` row and returns immediately — it does not call the Claude API itself. The page shows a live "Queued" / "Reviewing…" status via client-side polling until the job finishes, then refreshes automatically.
 
-5. **Worker processes the job.** A separate worker process (`npm run worker`, deployed on Railway) claims the queued job, reads the submission and its artifact list, selects a review profile, computes document coverage, builds a structured prompt, and calls the Claude API. See [Review Job Queue and Worker](#review-job-queue-and-worker) for the full mechanics.
+5. **Worker processes the job.** A separate worker process (`scripts/review-worker.ts`, deployed on Railway) claims the queued job, reads the submission and its artifact list, selects a review profile, computes document coverage, builds a structured prompt, and calls the Claude API. See [Review Job Queue and Worker](#review-job-queue-and-worker) for the full mechanics.
 
 6. **Persist review and update status.** The parsed AI response, the derived submission status (`NEEDS_REVISION` if any CRITICAL issue was flagged, `REVIEWED` otherwise), and the job's completion are written to Postgres in a single transaction.
 
@@ -563,7 +563,7 @@ The submission detail page reads the most recent `ReviewJob` for the submission 
 
 ### Worker path
 
-`npm run worker` runs `scripts/review-worker.ts`, which starts `runReviewWorker()` (`lib/jobs/review-worker.ts`) with a randomly generated `workerId` and listens for `SIGINT`/`SIGTERM` for graceful shutdown: stop claiming new jobs, let an in-flight job finish.
+`npm run worker` runs `scripts/review-worker.ts` on a developer machine, and Railway runs the same file with Node directly (see [Runtime and deployment](#runtime-and-deployment)). It starts `runReviewWorker()` (`lib/jobs/review-worker.ts`) with a randomly generated `workerId` and listens for `SIGINT`/`SIGTERM` for graceful shutdown: stop claiming new jobs, let an in-flight job finish.
 
 The worker loop:
 1. Runs `recoverStaleReviewJobs()` on startup and again every 5 minutes.
@@ -619,10 +619,23 @@ A submission deleted while its review is being saved stays deleted: the save fai
 
 - **Vercel** runs the Next.js web app: server components, server actions, and the polling read endpoint. It uses Supabase's transaction-pooled connection string, appropriate for many short-lived serverless invocations.
 - **Supabase** hosts the Postgres database, including the `review_jobs` table. There is no separate queue infrastructure.
-- **Railway** runs the review worker as a long-running Node process (`npm run worker`). It uses Supabase's session-pooled connection string, since a long-lived Prisma client benefits from a persistent session rather than per-query pooling.
+- **Railway** runs the review worker as a long-running Node process, configured as below. It uses Supabase's session-pooled connection string, since a long-lived Prisma client benefits from a persistent session rather than per-query pooling.
 - **Anthropic** is called directly from the Railway worker process, not from Vercel.
 
 No Redis, message broker, or other external queue is involved. The queue is a Postgres table polled by a single worker process.
+
+The worker's Railway settings, which live in the dashboard and not in this repository (2026-12-15):
+
+| Setting | Value |
+|---|---|
+| Builder | Railpack |
+| Start command | `exec node --import tsx scripts/review-worker.ts` |
+| Region | US East (Virginia) |
+| Replicas | 1 |
+| `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS` | `0` |
+| `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `300` |
+
+Don't change the start command to `npm run worker`. On a deployment, Railway sends `SIGTERM` and gives the worker up to 300 seconds to finish its review. In a Linux container, `npm run worker` and `npx tsx` exited within about a second without the worker seeing the signal, which would cut a review off. Running Node directly let it finish. After a deployment, the old worker's log should end with `Review worker … stopped`. A single Anthropic request can take longer than 300 seconds, so deploy when no review is running.
 
 ## Eval Harness
 
