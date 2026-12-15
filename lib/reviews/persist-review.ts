@@ -105,7 +105,19 @@ function deriveRulePackProvenance(appliedRulePacks: AppliedRulePack[]): {
   };
 }
 
-const MAX_SERIALIZABLE_ATTEMPTS = 3;
+// By the time a save runs, the model call is done and paid for. Giving up here
+// fails the whole job, which repeats that call, so a conflict is retried enough
+// times to outlast other workers saving at the same moment. Postgres also
+// reports conflicts between unrelated submissions, whose index entries can
+// share a page. The random wait keeps workers from colliding again in step.
+const MAX_SERIALIZABLE_ATTEMPTS = 10;
+const CONFLICT_BACKOFF_BASE_MS = 100;
+const CONFLICT_BACKOFF_MAX_MS = 1_000;
+
+// Anywhere from 0 to 100 ms after the first conflict, doubling up to 0 to 1 s
+function conflictBackoffMs(attempt: number): number {
+  return Math.random() * Math.min(CONFLICT_BACKOFF_BASE_MS * 2 ** (attempt - 1), CONFLICT_BACKOFF_MAX_MS);
+}
 
 function isSerializationConflict(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
@@ -241,6 +253,9 @@ async function persistReviewCore(
         console.log(
           `[review] SERIALIZABLE conflict (P2034) on attempt ${attempt}/${MAX_SERIALIZABLE_ATTEMPTS} — retrying`
         );
+        // No transaction or lock is held while waiting. Each try starts over:
+        // it counts revisions and checks the job's ownership again.
+        await new Promise((resolve) => setTimeout(resolve, conflictBackoffMs(attempt)));
         continue;
       }
       throw error;

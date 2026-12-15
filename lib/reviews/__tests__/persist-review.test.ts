@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Prisma } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
@@ -1213,9 +1213,8 @@ describe("persistReviewResultAndCompleteJob — ownership guard misses (supersed
     ).rejects.toThrow();
 
     // Only one attempt — proves the ownership-lost error propagated
-    // immediately rather than being swept into the up-to-3-attempt P2034
-    // retry loop that persistReviewCore() uses for genuine serialization
-    // conflicts.
+    // immediately rather than being swept into the P2034 retry
+    // loop that persistReviewCore() uses for genuine serialization conflicts.
     expect(mockTransaction).toHaveBeenCalledTimes(1);
   });
 
@@ -1248,6 +1247,30 @@ describe("persistReviewResultAndCompleteJob — ownership guard misses (supersed
 });
 
 describe("SERIALIZABLE conflict retry (P2034)", () => {
+  let waits: number[];
+
+  beforeEach(() => {
+    waits = [];
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms: number) => {
+      waits.push(ms);
+      queueMicrotask(run);
+    }) as unknown as typeof setTimeout);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const save = (job?: { id: string; lockedBy: string; attempts: number }) => {
+    const params = {
+      workspaceId: "ws-1",
+      submissionId: "sub-1",
+      submission: SUBMISSION,
+      reviewProfileId: "building-adu",
+      reviewProfileVersion: "v1",
+      result: resultWith(),
+    };
+    return job ? persistReviewResultAndCompleteJob(params, job) : persistReviewResult(params);
+  };
+
   it("retries the transaction on a P2034 error and succeeds on the second attempt", async () => {
     let call = 0;
     mockTransaction.mockImplementation(async (callback: (tx: unknown) => Promise<void>) => {
@@ -1269,23 +1292,45 @@ describe("SERIALIZABLE conflict retry (P2034)", () => {
     expect(mockReviewCreate).toHaveBeenCalledTimes(1);
   });
 
-  it("rethrows after 3 total attempts all failing with P2034", async () => {
+  it("waits longer after each conflict, up to a second, and rethrows after 10 tries", async () => {
     mockTransaction.mockImplementation(async () => {
       throw p2034();
     });
 
-    await expect(
-      persistReviewResult({
-        workspaceId: "ws-1",
-        submissionId: "sub-1",
-        submission: SUBMISSION,
-        reviewProfileId: "building-adu",
-        reviewProfileVersion: "v1",
-        result: resultWith(),
-      })
-    ).rejects.toMatchObject({ code: "P2034" });
+    await expect(save()).rejects.toMatchObject({ code: "P2034" });
 
-    expect(mockTransaction).toHaveBeenCalledTimes(3);
+    expect(mockTransaction).toHaveBeenCalledTimes(10);
+    // Math.random() is fixed at 0.5, so each wait is half its limit
+    expect(waits).toEqual([50, 100, 200, 400, 500, 500, 500, 500, 500]);
+  });
+
+  it("counts revisions again on every try, so a review saved in between isn't overwritten or skipped", async () => {
+    mockCount.mockResolvedValueOnce(4).mockResolvedValueOnce(5);
+    mockReviewCreate.mockRejectedValueOnce(p2034()).mockResolvedValueOnce({});
+
+    await save();
+
+    expect(mockReviewCreate.mock.calls.map(([{ data }]) => data.revisionNumber)).toEqual([5, 6]);
+  });
+
+  it("checks ownership again on every try, and stops when another attempt took the job during the wait", async () => {
+    mockReviewJobUpdateMany.mockRejectedValueOnce(p2034()).mockResolvedValueOnce({ count: 0 });
+
+    await expect(save({ id: "job-1", lockedBy: "worker-a", attempts: 1 })).rejects.toBeInstanceOf(ReviewJobOwnershipLostError);
+
+    expect(mockTransaction).toHaveBeenCalledTimes(2);
+    for (const [{ where }] of mockReviewJobUpdateMany.mock.calls) {
+      expect(where).toEqual({ id: "job-1", status: "RUNNING", lockedBy: "worker-a", attempts: 1 });
+    }
+  });
+
+  it("stops when the submission was deleted during the wait", async () => {
+    const gone = new Prisma.PrismaClientKnownRequestError("Foreign key constraint violated", { code: "P2003", clientVersion: "test" });
+    mockReviewCreate.mockRejectedValueOnce(p2034()).mockRejectedValueOnce(gone);
+
+    await expect(save()).rejects.toBe(gone);
+
+    expect(mockTransaction).toHaveBeenCalledTimes(2);
   });
 
   it("does not retry a non-P2034 error — propagates immediately on first occurrence", async () => {
