@@ -119,6 +119,12 @@
 - [ ] Check production for accounts that already have two workspaces from the old first-login race (read-only query on `workspace_members`)
 - [x] Fix the dashboard's open critical issue count to use only each submission's latest revision, with regression tests
 
+## Authorization review (2026-12-15)
+
+- [x] Every server action, page, and signed download link checked for workspace scoping. One finding: `getActiveReviewJobStatus` was exported from the `"use server"` module `lib/actions/review.ts`, so it was a callable action that trusted a `workspaceId` argument and needed no sign-in. It returned only whether a review was queued or running, for ids the caller already knew. No longer exported (branch `authz-hardening`)
+- [x] Tests: a check that no server action takes a workspace, user, or role parameter, and local integration tests sending another workspace's ids to every action
+- [ ] Decide whether `VIEWER` should be read-only. It exists in the schema, but nothing creates such members and no action restricts them
+
 ## CI
 
 - [x] Added GitHub Actions CI (`.github/workflows/ci.yml`, commit `ca24905`), running on pull requests and pushes to `main` on Node `22.13.0`. Fixed the two pre-existing `react-hooks/set-state-in-effect` lint violations first (commit `484d0e2`) so full-project lint is clean. Lint, typecheck (`tsc --noEmit`), unit tests (`vitest run`), Prisma schema validation (`prisma validate`), the eval harness mock smoke test (`npm run eval -- --mock --repeat 1`), and the Next.js build now all gate CI. The workflow uses zero real secrets (fake, non-routable placeholder DB/Supabase env values only) and makes no paid Anthropic calls and no live Supabase calls.
