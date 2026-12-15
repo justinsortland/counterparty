@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { getMembership } from "@/lib/workspace";
 import { cleanName } from "@/lib/profile";
 import { recentlyAuthenticatedUser } from "@/lib/auth/recent-auth";
+import { endSessions } from "@/lib/auth/sessions";
 import { INVALID_EMAIL, looksLikeEmail, passwordUpdateError } from "@/lib/auth/messages";
 import { newPasswordError } from "@/lib/auth/password-policy";
 
@@ -62,7 +63,12 @@ export async function changePassword(_state: SettingsState, formData: FormData):
   }
   // Other devices sign in again. Their access tokens stay valid until they
   // expire, but every page checks the session with getUser().
-  await supabase.auth.signOut({ scope: "others" });
+  if (!(await endSessions(supabase, "others"))) {
+    return {
+      message:
+        "Password changed. We couldn't confirm that your other devices were signed out. To end every session, use Sign out, then sign in again.",
+    };
+  }
   return { message: "Password changed. You were signed out on your other devices." };
 }
 

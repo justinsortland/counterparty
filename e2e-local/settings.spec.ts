@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
-import { PASSWORD, account, admin, db, emailCount, emailLink, newEmail, openLink, signIn } from "./support";
+import { PASSWORD, account, admin, clearFaults, db, emailCount, emailLink, newEmail, openLink, setFaults, signIn } from "./support";
 
 const NEW_PASSWORD = "another-long-enough-password";
 const changeLink = (email: string) => emailLink(email, "Confirm your email change");
@@ -16,6 +16,8 @@ async function openSettings(page: Page) {
 async function fresh(browser: Browser) {
   return (await browser.newContext()).newPage();
 }
+
+test.afterEach(() => clearFaults());
 
 test("is reached from the navigation, also on a phone", async ({ browser }) => {
   const { page } = await account(browser, "nav");
@@ -218,6 +220,36 @@ test.describe("password", () => {
     await signIn(other, email, NEW_PASSWORD);
     await expect(other).toHaveURL("/dashboard");
   });
+
+  for (const logout of [503, "network", 403] as const) {
+    test(`says the sign-out of other devices isn't confirmed when it fails (${logout})`, async ({ browser }) => {
+      const { email, page } = await account(browser, "password-logout");
+      const other = await fresh(browser);
+      await signIn(other, email);
+      await expect(other).toHaveURL("/dashboard");
+
+      await openSettings(page);
+      setFaults({ logout });
+      await submit(page, PASSWORD, NEW_PASSWORD);
+      await expect(page.getByText("Password changed. We couldn't confirm that your other devices were signed out.")).toBeVisible();
+      await expect(page.getByText(/You were signed out on|raw Supabase detail/)).toHaveCount(0);
+      clearFaults();
+
+      // This session goes on, and updateUser() had already ended the other one
+      await page.reload();
+      await expect(page).toHaveURL("/settings");
+      await other.goto("/submissions");
+      await expect(other).toHaveURL("/login");
+
+      // As the message says, Sign out ends every session
+      await signIn(other, email, NEW_PASSWORD);
+      await expect(other).toHaveURL("/dashboard");
+      await page.getByRole("button", { name: "Sign out" }).first().click();
+      await expect(page).toHaveURL("/login");
+      await other.goto("/submissions");
+      await expect(other).toHaveURL("/login");
+    });
+  }
 });
 
 test.describe("email", () => {

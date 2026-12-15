@@ -4,12 +4,14 @@ import {
   PASSWORD,
   account,
   admin,
+  clearFaults,
   confirmationLink,
   db,
   emailCount,
   newEmail,
   openLink,
   resetLink,
+  setFaults,
   setPassword,
   signIn,
   signUp,
@@ -32,6 +34,8 @@ async function choosePassword(page: Page, password: string, confirm = password) 
   await page.getByLabel("Confirm new password").fill(confirm);
   await page.getByRole("button", { name: "Change password" }).click();
 }
+
+test.afterEach(() => clearFaults());
 
 test.describe("password reset", () => {
   test("resets the password from another browser and signs out every session", async ({ browser }) => {
@@ -69,6 +73,70 @@ test.describe("password reset", () => {
     await expect(elsewhere.getByText("Incorrect email or password.")).toBeVisible();
     await signIn(elsewhere, email, NEW_PASSWORD);
     await expect(elsewhere).toHaveURL("/dashboard");
+  });
+
+  // Supabase's SDK reports 401, 403 and 404 as a successful sign-out
+  for (const logout of [503, "network", 401, 403, 404] as const) {
+    test(`signs this browser out and promises nothing when Supabase's sign-out fails (${logout})`, async ({ browser }) => {
+      const { email, id, page: otherDevice } = await account(browser, "reset-logout");
+      // Large enough that the session needs more than one cookie
+      await admin.auth.admin.updateUserById(id, { user_metadata: { filler: "x".repeat(4000) } });
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const cookies = async () => (await context.cookies()).map((c) => c.name);
+      await requestReset(page, email);
+      await openLink(page, await resetLink(email));
+      await expect(page).toHaveURL("/reset-password");
+      expect((await cookies()).filter((name) => /-auth-token\.\d+$/.test(name)).length).toBeGreaterThan(1);
+
+      setFaults({ logout });
+      await choosePassword(page, NEW_PASSWORD);
+      await expect(page.getByText("we couldn't confirm that your other devices were signed out")).toBeVisible();
+      await expect(page).toHaveURL("/login?notice=password_updated_unconfirmed");
+      await expect(page.getByText(/signed out everywhere|raw Supabase detail/)).toHaveCount(0);
+      expect((await cookies()).filter((name) => /-auth-token|cp_recovery/.test(name))).toEqual([]);
+      clearFaults();
+
+      await page.goto("/submissions");
+      await expect(page).toHaveURL("/login");
+      await page.goto("/reset-password");
+      await expect(page.getByRole("heading", { name: "This reset link has expired" })).toBeVisible();
+      // updateUser() had already ended the other device's session
+      await otherDevice.goto("/submissions");
+      await expect(otherDevice).toHaveURL("/login");
+
+      // The change itself was kept
+      await signIn(page, email, PASSWORD);
+      await expect(page.getByText("Incorrect email or password.")).toBeVisible();
+      await signIn(page, email, NEW_PASSWORD);
+      await expect(page).toHaveURL("/dashboard");
+    });
+  }
+
+  // Counterparty relies on this when the sign-out after it fails. It is done by
+  // the Auth server, so an upgrade could change it.
+  test("updateUser alone ends every other session when the password changes", async ({ browser }) => {
+    const { email, id } = await account(browser, "update-user");
+    const { data: link } = await admin.auth.admin.generateLink({ type: "recovery", email });
+    const recovery = visitor();
+    await recovery.auth.verifyOtp({ type: "recovery", token_hash: link.properties!.hashed_token });
+    const normal = visitor();
+    await normal.auth.signInWithPassword({ email, password: PASSWORD });
+
+    let password = PASSWORD;
+    for (const [changer, name] of [[recovery, "recovery"], [normal, "password"]] as const) {
+      if (name === "password") await normal.auth.signInWithPassword({ email, password });
+      const other = visitor();
+      const { data } = await other.auth.signInWithPassword({ email, password });
+      password = `${NEW_PASSWORD}-${name}`;
+      expect((await changer.auth.updateUser({ password })).error).toBeNull();
+
+      expect((await other.auth.getUser(data.session!.access_token)).data.user).toBeNull();
+      expect((await visitor().auth.refreshSession({ refresh_token: data.session!.refresh_token })).data.session).toBeNull();
+      expect((await changer.auth.getUser()).data.user?.id).toBe(id);
+      const [{ n }] = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM auth.sessions WHERE user_id = ${id}::uuid`;
+      expect(n).toBe(1);
+    }
   });
 
   test("a reset link works once", async ({ browser }) => {

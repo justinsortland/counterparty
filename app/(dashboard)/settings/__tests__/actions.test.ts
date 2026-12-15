@@ -4,6 +4,7 @@ const m = vi.hoisted(() => ({
   getUser: vi.fn(),
   updateUser: vi.fn(),
   signOut: vi.fn(),
+  adminSignOut: vi.fn(),
   recent: vi.fn(),
   membership: vi.fn(),
   workspaceUpdate: vi.fn(),
@@ -11,7 +12,15 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ auth: { getUser: m.getUser, updateUser: m.updateUser, signOut: m.signOut } }),
+  createClient: async () => ({
+    auth: {
+      getUser: m.getUser,
+      updateUser: m.updateUser,
+      signOut: m.signOut,
+      getSession: async () => ({ data: { session: { access_token: "token" } } }),
+      admin: { signOut: m.adminSignOut },
+    },
+  }),
 }));
 vi.mock("@/lib/auth/recent-auth", () => ({ recentlyAuthenticatedUser: m.recent }));
 vi.mock("@/lib/workspace", () => ({ getMembership: m.membership }));
@@ -38,6 +47,7 @@ beforeEach(() => {
   m.getUser.mockResolvedValue({ data: { user } });
   m.updateUser.mockResolvedValue({ error: null });
   m.signOut.mockResolvedValue({ error: null });
+  m.adminSignOut.mockResolvedValue({ error: null });
 });
 
 describe("changePassword", () => {
@@ -58,9 +68,22 @@ describe("changePassword", () => {
 
   it("changes it and signs out the other sessions", async () => {
     m.recent.mockResolvedValue(user);
-    expect((await changePassword({}, form({ password: PASSWORD, confirm: PASSWORD }))).message).toMatch(/changed/);
+    expect((await changePassword({}, form({ password: PASSWORD, confirm: PASSWORD }))).message).toBe(
+      "Password changed. You were signed out on your other devices."
+    );
     expect(m.updateUser).toHaveBeenCalledWith({ password: PASSWORD });
-    expect(m.signOut).toHaveBeenCalledWith({ scope: "others" });
+    expect(m.adminSignOut).toHaveBeenCalledWith("token", "others");
+  });
+
+  it("keeps the change but promises nothing when the sign-out isn't confirmed", async () => {
+    m.recent.mockResolvedValue(user);
+    const error = { status: 503, message: "raw Supabase detail" };
+    m.signOut.mockResolvedValue({ error });
+    m.adminSignOut.mockResolvedValue({ error });
+    const state = await changePassword({}, form({ password: PASSWORD, confirm: PASSWORD }));
+    expect(state.error).toBeUndefined();
+    expect(state.message).toMatch(/^Password changed\. We couldn't confirm/);
+    expect(state.message).not.toContain("raw Supabase detail");
   });
 });
 

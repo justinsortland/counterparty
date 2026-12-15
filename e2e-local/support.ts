@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
@@ -39,6 +40,11 @@ export async function cleanUp() {
     if (user.email?.endsWith(`@${EMAIL_DOMAIN}`)) await admin.auth.admin.deleteUser(user.id);
   }
 }
+
+// Faults for the app (e2e-local/faults.mjs)
+type Faults = { logout?: number | "network" };
+export const setFaults = (faults: Faults) => writeFileSync(process.env.FAULTS_FILE!, JSON.stringify(faults));
+export const clearFaults = () => setFaults({});
 
 type MailpitMessage = { ID: string; Subject: string };
 

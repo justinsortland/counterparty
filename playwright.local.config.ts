@@ -11,6 +11,8 @@ if (process.env.MOCK_REVIEWER !== "true" || !process.env.LOCAL_MAILPIT_URL) {
 
 process.env.BLOCKED_HOSTS_LOG ??= path.resolve("test-results-local/blocked-hosts.log");
 const guard = path.resolve("e2e-local/block-network.mjs");
+const faults = path.resolve("e2e-local/faults.mjs");
+process.env.FAULTS_FILE ??= path.resolve("test-results-local/faults.json");
 
 export default defineConfig({
   testDir: "./e2e-local",
@@ -30,7 +32,7 @@ export default defineConfig({
     url: "http://localhost:3000/demo",
     timeout: 240_000,
     reuseExistingServer: false,
-    env: { ...(process.env as Record<string, string>), NODE_OPTIONS: `--import=${guard}` },
+    env: { ...(process.env as Record<string, string>), NODE_OPTIONS: `--import=${guard} --import=${faults}` },
     stdout: "ignore",
   },
 });

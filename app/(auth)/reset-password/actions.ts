@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { endRecovery, recoveryUser } from "@/lib/auth/recovery";
+import { clearSessionCookies, endSessions } from "@/lib/auth/sessions";
 import { passwordUpdateError } from "@/lib/auth/messages";
 import { newPasswordError } from "@/lib/auth/password-policy";
 
@@ -23,10 +24,13 @@ export async function resetPassword(_state: ResetState, formData: FormData): Pro
   const { error } = await supabase.auth.updateUser({ password });
   if (error) return { error: passwordUpdateError(error) };
 
+  // The password has changed, so from here on nothing may fail the request.
   // Ends every session, this one included. Access tokens already issued stay
   // valid until they expire, but Counterparty checks each request with
-  // getUser(), which refuses a session that was signed out.
-  await supabase.auth.signOut({ scope: "global" });
+  // getUser(), which refuses a session that was signed out. This browser
+  // forgets its session even if Supabase couldn't be reached.
   await endRecovery();
-  redirect("/login?notice=password_updated");
+  const confirmed = await endSessions(supabase, "global");
+  await clearSessionCookies();
+  redirect(`/login?notice=${confirmed ? "password_updated" : "password_updated_unconfirmed"}`);
 }

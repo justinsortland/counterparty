@@ -21,6 +21,8 @@ export const LINK_MESSAGES: Record<string, string> = {
 
 export const NOTICE_MESSAGES: Record<string, string> = {
   password_updated: "Your password was changed and you were signed out everywhere. Sign in with your new password.",
+  password_updated_unconfirmed:
+    "Your password was changed, but we couldn't confirm that your other devices were signed out. Sign in with your new password. To end every session, use Sign out after that.",
 };
 
 export const isNetworkError = (error: AuthErrorLike) => !!error && error.status === 0;
