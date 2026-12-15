@@ -425,10 +425,11 @@ So the migration and the code must not be merged together. Vercel could go live 
 
 1. Run the [readiness query](#readiness-query). Every row should match.
 2. Vercel's production variables and Railway's name one project, the one that owns the live database: `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. If they don't, the same-project check refuses every deletion, or the worker can't finish one. The worker uses the service role key to delete Auth users and files.
-3. Vercel preview deployments don't use the production database. The flag check refuses deletions there anyway, but a preview of the code below fails on signed-in pages until the table exists.
+3. Vercel previews are assumed to share production's data: `DATABASE_URL` is set for both Production and Preview (2026-12-15). So never test deletion, or anything else that writes, on a preview, and see [Previews](#previews-that-share-production-data).
 4. On Vercel, "Automatically expose System Environment Variables" is on (Settings → Environment Variables). The flag check needs `VERCEL_ENV`.
 5. `ACCOUNT_DELETION_ENABLED` is not set in any Vercel environment or on Railway.
-6. Railway's watch paths, if any, include `prisma/**`. Otherwise the first release below wouldn't start a deployment.
+6. Railway doesn't create environments for pull requests (project Settings → Environments), or they have their own database. Otherwise opening the first pull request could run the migration against production before it is merged.
+7. Railway's watch paths, if any, include `prisma/**`. Otherwise the first release below wouldn't start a deployment.
 
 **Release 1, the table.** A pull request with only the migration and its Prisma model. No code uses them, so it doesn't matter whether Vercel or Railway finishes first.
 
@@ -444,11 +445,22 @@ If the migration fails, nothing it did is kept, and the live app and worker cont
 2. All checks for pending accounts are live in the app, but the Danger Zone is hidden and the action refuses. Check sign-in, the dashboard, a review, and Settings.
 3. Leave it like this for a day or so, and look for errors in both logs.
 
-**Release 3, switched on.** Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, then redeploy production. Vercel applies a variable change only to deployments created after it, so nothing changes until the new deployment is live.
+**Release 3, switched on.** First finish the steps under [Previews](#previews-that-share-production-data). Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, then redeploy production. Vercel applies a variable change only to deployments created after it, so nothing changes until the new deployment is live.
 
 1. Create a disposable account with a submission and an uploaded file, and delete it.
 2. Confirm with the queries under [Failures and investigating them](#failures-and-investigating-them) that nothing is left. The record shows `completedAt` after the final sweep, 15 to 20 minutes later.
 3. If the request says deletion isn't available, nothing was changed. `CONFIG_MISMATCH` in the Vercel log means check 2 above failed.
+
+### Previews that share production data
+
+A preview refuses to delete accounts, even with every production variable (`accountDeletionAllowed`). But everything else on it works on production's data, and it runs whatever code its branch had:
+
+- **Release 1:** its preview runs the same code as production. Vercel's build doesn't run migrations.
+- **Release 2:** don't push the branch until the table query matches. Its previews fail on signed-in pages while the table is missing. After that, they read and write production data like the live app.
+- **Release 3:** previews and older production deployments built before release 2 don't check for pending deletions. While Supabase Auth hasn't deleted the user yet, someone signed in there could recreate a workspace for the account. So before turning the flag on:
+  1. Give Preview its own Supabase project, or remove the production values from the Preview environment: `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_SERVICE_ROLE_KEY` and the `NEXT_PUBLIC_SUPABASE_*` pair. Keep them for Production.
+  2. That changes only new deployments. Delete the previews created before it, or make sure Deployment Protection covers them.
+  3. Do the same for production deployments created before release 2.
 
 ### Readiness query
 
