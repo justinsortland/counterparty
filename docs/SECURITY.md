@@ -245,23 +245,41 @@ Supabase Auth owns the email address and keeps it unique. `users.email` is a cop
 
 A copy can still be stale: an account that changes its email and doesn't come back keeps its old address in `users`. If a new account then signs up with that address, the unique index would block it. So before any row takes an address, another row holding it is refreshed from Supabase Auth (`lib/users.ts`). An account deleted from Supabase Auth outside the app gets `<id>@deleted.invalid`, which can't belong to anyone.
 
-## Production configuration (not yet applied)
+## Production configuration
 
-Make these changes in the Supabase dashboard for the live project, in this order:
+These are settings in the Supabase dashboard for the live project. The order matters, because the templates and the app depend on each other.
 
-1. Before or with the deployment: **Authentication → Emails → Reset Password**. Subject `Reset your password`, body from `local/supabase/templates/recovery.html`. The live site sends no reset emails yet, so this can be done in advance.
-2. Immediately after the deployment: **Authentication → Emails → Confirm signup**. Subject `Confirm your email`, body from `local/supabase/templates/confirmation.html`. Doing this before the deployment would send links to a page that doesn't exist yet. Emails sent before the change keep working through `/auth/callback`.
-3. After the deployment: **Authentication → Sign In / Providers → Email → Minimum password length** to `15`. It affects only new passwords.
-4. Check, without changing: **Authentication → URL Configuration → Site URL** is the live address, because the templates build links from `{{ .SiteURL }}`. Keep `https://<live domain>/auth/callback` in the redirect URLs for older links. No new redirect URL is needed.
-5. Check: **Email OTP Expiration** is 3600 seconds, which the emails promise ("expires in one hour").
-6. Any time: **Authentication → Emails → Change Email Address**. Subject `Confirm your email change`, body from `local/supabase/templates/email-change.html`. The live site can't start an email change before this deployment, so it is safe in advance, but the links need the new `/auth/confirm` page.
-7. Check: **Authentication → Sign In / Providers → Email → Secure email change** is on, so both addresses must confirm. Without it, only the new address confirms.
-8. Check: a custom SMTP server is configured. Supabase's built-in email service sends very few messages an hour and may deliver only to the project's team members. Because the pages show the same message whatever happens, a failed send would not be visible to users.
+### Before the deployment (done 2026-12-15)
+
+1. **Authentication → Emails → Reset Password.** Subject `Reset your password`, body from `local/supabase/templates/recovery.html`.
+2. **Authentication → Emails → Change Email Address.** Subject `Confirm your email change`, body from `local/supabase/templates/email-change.html`.
+3. **Authentication → URL Configuration → Site URL** is the live address, because the templates build links from `{{ .SiteURL }}`. Keep `https://<live domain>/auth/callback` in the redirect URLs, for every domain the site is used on. Signing up and older links need it.
+4. **Email OTP Expiration** is 3600 seconds, which the emails promise ("expires in one hour").
+5. **Authentication → Sign In / Providers → Email → Secure email change** is on, so both addresses must confirm. Without it, only the new address confirms.
+6. A custom SMTP server is configured. Supabase's built-in email service sends very few messages an hour and may deliver only to the project's team members. Because the pages show the same message whatever happens, a failed send would not be visible to users. Also check the hourly limit under **Authentication → Rate Limits**.
+
+Both templates must be live **before** the deployment, not at any time. The new app can send these emails as soon as it is live, and it gives Supabase no redirect address, so the links in Supabase's default templates wouldn't reach `/auth/confirm` and the reset or email change couldn't be finished. Changing the templates early is safe: the version of the app before this one sends neither email.
+
+### After the deployment (still to do)
+
+1. Immediately: **Authentication → Emails → Confirm signup.** Subject `Confirm your email`, body from `local/supabase/templates/confirmation.html`. Before the deployment, its links would open a page that doesn't exist. Until it is changed, Supabase's default email keeps working through `/auth/callback`, but only in the browser that signed up. Save a copy of the current subject and body first, for a rollback.
+2. **Authentication → Sign In / Providers → Email → Minimum password length** to `15`. It affects only new passwords.
+
+### Rollback
+
+Rolling the app back to a version before this one removes `/auth/confirm`, so every link made by the new templates stops working. In this order:
+
+1. Restore the **Confirm signup** template first, from the saved copy or Supabase's default, whose link is `{{ .ConfirmationURL }}`. It works with both versions of the app, through `/auth/callback`. If the app goes back first, new accounts can't be confirmed until the template is restored.
+2. Roll the app back.
+3. Leave the **Reset Password** and **Change Email Address** templates as they are. The older app sends neither email.
+4. The minimum password length can stay at 15, but the older sign-up page doesn't mention it, and shorter passwords are refused. Set it back to its earlier value if the rollback lasts.
+
+Links already sent to `/auth/confirm` fail while the older app is live. People who signed up in that time may have to sign up again with the same address to get a new confirmation email. When the app is deployed again, change the Confirm signup template again afterwards.
 
 ## Remaining risks
 
 - Supabase's API itself still reveals whether an account exists, through the error and rate-limit responses above, to anyone who calls it directly. The pages hide it, but the API doesn't.
-- Until step 3, a direct API request can still create an account with a 6-character password.
+- Until the minimum password length is raised in production, a direct API request can still create an account with a 6-character password.
 - `/auth/confirm` addresses, including the token, can appear in the hosting provider's request logs. They are usable by someone with log access until the user presses the button, the token is used, or it expires.
 - A mail scanner that runs JavaScript and presses buttons would still use up a link. The user can request a new one.
 - Re-entering the password on the settings page starts a new session in that browser. The session it replaces is no longer in any cookie, and it ends when its refresh token expires.
