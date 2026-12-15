@@ -219,7 +219,7 @@ order by 1;
 ## Password reset
 
 - A session from a reset link has the same `otp` sign-in method as one from a confirmation link. So `/auth/confirm` also sets an httpOnly `cp_recovery` cookie, limited to `/reset-password`, that holds the session's id. Changing the password requires a session confirmed by `getUser()`, that cookie matching the session, and an `otp` sign-in less than 15 minutes old (`lib/auth/recovery.ts`).
-- After the change, every session of the account is signed out, including the one that made the change. Access tokens already issued stay valid until they expire (one hour). Counterparty checks each request with `getUser()`, which asks Supabase and refuses a session that was signed out. The data API roles have no table access and the storage bucket has no policies, so an unexpired token reaches nothing else. Later work must keep using `getUser()`, not `getClaims()` alone, to decide access.
+- After the change, every session of the account is signed out, including the one that made the change. If Supabase doesn't confirm that within 10 seconds, the browser's session cookies are deleted anyway and the page says the sign-out isn't confirmed (see [Ending sessions after a password change](#ending-sessions-after-a-password-change)). Access tokens already issued stay valid until they expire (one hour). Counterparty checks each request with `getUser()`, which asks Supabase and refuses a session that was signed out. The data API roles have no table access and the storage bucket has no policies, so an unexpired token reaches nothing else. Later work must keep using `getUser()`, not `getClaims()` alone, to decide access.
 - Opening a reset link signs the user in, as Supabase does. The cookie limits only who can change the password without the old one.
 
 ## Account enumeration
@@ -234,10 +234,19 @@ New passwords need at least 15 characters and at most 72 bytes (bcrypt's limit),
 
 - `/settings` changes the display name (`users.name`), the workspace name (owner only), the email, and the password. Every action takes the user and workspace from the session, never from the form.
 - Changing the email or password needs the current password. The browser signs in again with it, so it never reaches Counterparty's server and Supabase's per-address sign-in limits still apply. The server action then requires a password sign-in less than 5 minutes old in the session (`lib/auth/recent-auth.ts`).
-- A password change signs out every other session. The current one stays signed in.
+- A password change signs out every other session. The current one stays signed in. If Supabase doesn't confirm the sign-out, the page says so.
 - The email and password forms aren't on the page until "Change email" or "Change password" is pressed, so browsers don't fill them in on load. Cancel removes the form and everything typed in it. The new email field has `autocomplete="off"`, and each form carries the current address as a hidden `username` field so password managers attach the current password to the right account.
 - An email change sends a link to both addresses (Supabase's secure email change), and the email changes only after both are opened. The first link opens a "one address confirmed" page without signing anyone in; the second signs that browser in and lands on the settings page. Supabase refuses an address another account uses (`email_exists`) and sends no email. The page shows the same message as for a successful request.
 - A used or expired link opened by someone who is already signed in shows an explanation, instead of the sign-in page sending them to the dashboard.
+
+## Ending sessions after a password change
+
+Two things end the other sessions, and the page reports only the second:
+
+1. Supabase's Auth server does it itself when `updateUser` changes a password. Only the session that made the change survives. This isn't something the SDK does or reports, so an integration test checks it ("updateUser alone ends every other session"). It was checked on the local stack (Auth v2.199.0), not on the hosted project.
+2. The app then asks for a sign-out: `global` after a reset, `others` from the settings page (`lib/auth/sessions.ts`). It doesn't use `auth.signOut()`, which reports 401, 403 and 404 as success and, after any other error, keeps the browser's session.
+
+The password change stands even if the second step fails. Asking the user to try again would fail with `same_password`.
 
 ## users.email
 
@@ -282,6 +291,7 @@ Links already sent to `/auth/confirm` fail while the older app is live. People w
 - Until the minimum password length is raised in production, a direct API request can still create an account with a 6-character password.
 - `/auth/confirm` addresses, including the token, can appear in the hosting provider's request logs. They are usable by someone with log access until the user presses the button, the token is used, or it expires.
 - A mail scanner that runs JavaScript and presses buttons would still use up a link. The user can request a new one.
+- If the sign-out after a password reset fails, the session the reset link opened stays in Supabase until the user next signs out (which ends every session) or changes the password again, or until a session limit set in Supabase ends it. No browser holds its tokens any more, because the cookies were deleted. Only someone who had copied them earlier could use it.
 - Re-entering the password on the settings page starts a new session in that browser. The session it replaces is no longer in any cookie, and it ends when its refresh token expires.
 - Whoever opens the second email-change link is signed in, in that browser. The link itself proves access to the address, as with a reset link.
 - A pending email change can't be cancelled, only replaced by starting another.
