@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { AuthCard, AuthFrame, TextLink } from "@/components/auth/auth-ui";
+import { CopyStatusLink } from "./copy-status-link";
 
-export const metadata: Metadata = { title: "Account deletion", robots: { index: false } };
+// The address is the status link, so it is never sent on to another page.
+export const metadata: Metadata = { title: "Account deletion", robots: { index: false }, referrer: "no-referrer" };
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -45,7 +47,15 @@ export default async function AccountDeletedPage({ searchParams }: { searchParam
       <AuthFrame>
         <AuthCard
           title="No deletion found"
-          description="This link doesn't match a deletion we have on record. Records of finished deletions are removed after 30 days."
+          description={
+            <div className="space-y-2">
+              <p>This status link has expired or isn&apos;t valid.</p>
+              <p>
+                Status links stop working 30 days after a deletion finishes, when we remove its record. A deletion that was requested is
+                never cancelled, so an expired link doesn&apos;t mean the account still exists.
+              </p>
+            </div>
+          }
         >
           <TextLink href="/">Go to the home page</TextLink>
         </AuthCard>
@@ -58,11 +68,11 @@ export default async function AccountDeletedPage({ searchParams }: { searchParam
     <AuthFrame>
       <AuthCard title={title} description={<p role="status">{body}</p>}>
         <div className="space-y-4 text-sm text-zinc-700">
+          {status !== "completed" && <CopyStatusLink id={id!} />}
           <p>
             Copies can remain for a while in database backups until they expire, in records of past sign-ins, and with Anthropic, which processed
             documents sent for review under its own retention terms.
           </p>
-          {status !== "completed" && <p>Keep this page&apos;s address to check on the deletion later.</p>}
           <p>You can sign up again with the same email address. It starts a new, empty account.</p>
           <TextLink href="/">Go to the home page</TextLink>
         </div>

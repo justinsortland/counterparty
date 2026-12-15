@@ -835,3 +835,113 @@ test("pausing requests in the database refuses every new request and lets pendin
 
   await deleteThroughSettings(page, id, email);
 });
+
+// ---------------------------------------------------------------------------
+// The status link
+// ---------------------------------------------------------------------------
+
+test.describe("the status link", () => {
+  test("copies a link to this deletion that a signed-out browser can open, and that shows nothing about the account", async ({ browser }) => {
+    const { page, id, email, context } = await account(browser, "link-copy");
+    await db.user.update({ where: { id }, data: { name: "Private Name" } });
+    const { workspaceId } = await seed(page, id);
+    const workspace = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const deletionId = await deleteThroughSettings(page, id, email);
+    const status = `http://localhost:3000/account-deleted?id=${deletionId}`;
+
+    // Below the status explanation, before the retention disclosure
+    const card = page.locator("main");
+    const text = await card.innerText();
+    const order = ["Deletion in progress", "You don't need to do anything.", "Check your deletion status", "Copy status link", "Copies can remain"].map((t) =>
+      text.indexOf(t)
+    );
+    expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), text).toBe(true);
+    await expect(page.getByText("Keep this page's address")).toHaveCount(0);
+    const section = page.getByRole("region", { name: "Check your deletion status" });
+    await expect(section).toContainText("Save this link somewhere private so you can check your deletion progress later without signing in.");
+
+    // Extra query parameters in the address bar are not copied
+    await page.goto(`/account-deleted?id=${deletionId}&utm=mail`);
+    await page.keyboard.press("Tab");
+    const copy = page.getByRole("button", { name: "Copy status link" });
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Link copied!" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Status link copied to the clipboard." })).toBeAttached();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(status);
+    await expect(page.getByRole("button", { name: "Copy status link" })).toBeVisible({ timeout: 6_000 });
+
+    const elsewhere = await (await browser.newContext()).newPage();
+    const response = await elsewhere.goto(status);
+    expect(response!.headers()["referrer-policy"] ?? (await elsewhere.locator('meta[name="referrer"]').getAttribute("content"))).toBe("no-referrer");
+    await expect(elsewhere.getByRole("heading", { name: "Deletion in progress" })).toBeVisible();
+    const html = await elsewhere.content();
+    for (const secret of [email, email.split("@")[0], id, "Private Name", workspace.name, workspaceId]) expect(html, secret).not.toContain(secret);
+
+    // The link opens this page and nothing else
+    for (const path of ["/dashboard", "/settings", `/submissions?id=${deletionId}`]) {
+      await elsewhere.goto(path);
+      await expect(elsewhere, path).toHaveURL("/login");
+    }
+    expect((await elsewhere.context().cookies()).map((c) => c.value).join()).not.toContain(deletionId);
+  });
+
+  test("offers the link to copy by hand when the browser refuses the clipboard", async ({ browser }) => {
+    const { id } = await account(browser, "link-manual");
+    const deletionId = await recordDirectly(id, { nextAttemptAt: ago(-60) });
+    const context = await browser.newContext();
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new DOMException("denied", "NotAllowedError")) } });
+    });
+    const page = await context.newPage();
+    await page.goto(`/account-deleted?id=${deletionId}`);
+    await expect(page.getByRole("heading", { name: "Deletion requested" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Copy status link" }).click();
+    const field = page.getByRole("textbox", { name: "Status link" });
+    await expect(field).toHaveValue(`http://localhost:3000/account-deleted?id=${deletionId}`);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute("readonly", "");
+    expect(await field.evaluate((input: HTMLInputElement) => input.value.slice(input.selectionStart!, input.selectionEnd!))).toBe(
+      `http://localhost:3000/account-deleted?id=${deletionId}`
+    );
+    await expect(page.getByRole("region", { name: "Check your deletion status" }).getByRole("alert")).toContainText("Select the link above and copy it yourself.");
+    await expect(page.getByRole("button", { name: "Link copied!" })).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test("is hidden once the deletion is complete, and an expired or made-up link says so", async ({ browser }) => {
+    const { page, id } = await account(browser, "link-done");
+    const deletionId = await recordDirectly(id);
+    await finish(deletionId);
+    const visitorPage = await (await browser.newContext()).newPage();
+    await visitorPage.goto(`/account-deleted?id=${deletionId}`);
+    await expect(visitorPage.getByRole("heading", { name: "Account deleted" })).toBeVisible();
+    await expect(visitorPage.getByText("Check your deletion status")).toHaveCount(0);
+    await expect(visitorPage.getByRole("button", { name: /status link/ })).toHaveCount(0);
+
+    // Purged 30 days after completion
+    await db.accountDeletion.update({ where: { id: deletionId }, data: { completedAt: ago(31 * 24 * 60) } });
+    await workerRun(deletionId);
+    for (const link of [`?id=${deletionId}`, `?id=${randomUUID()}`, "?id=not-a-uuid", "?id=", ""]) {
+      const response = await page.goto(`/account-deleted${link}`);
+      expect(response!.status(), link).toBe(200);
+      await expect(page.getByRole("heading", { name: "No deletion found" }), link).toBeVisible();
+      await expect(page.getByText("This status link has expired or isn't valid.")).toBeVisible();
+      await expect(page.getByRole("button", { name: /status link/ })).toHaveCount(0);
+    }
+  });
+
+  test("status links are random v4 UUIDs, different for every deletion", async ({ browser }) => {
+    const ids = [];
+    for (const name of ["link-id-1", "link-id-2", "link-id-3"]) {
+      const { page, id, email } = await account(browser, name);
+      ids.push(await deleteThroughSettings(page, id, email));
+    }
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(new Set(ids).size).toBe(3);
+  });
+});
