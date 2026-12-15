@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { pendingDeletion } from "@/lib/account-deletion/state";
 
 // Supabase gives a session from a reset link the same "otp" sign-in method as
 // one from a confirmation link, so this cookie records which session came from
@@ -56,6 +57,7 @@ export async function recoveryUser(supabase: SupabaseClient) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
+  if (await pendingDeletion(user.id)) return null;
   const { data } = await supabase.auth.getClaims();
   const grant = (await cookies()).get(RECOVERY_COOKIE)?.value;
   return isRecoveryAuthorized(grant, data?.claims, Math.floor(Date.now() / 1000)) ? user : null;

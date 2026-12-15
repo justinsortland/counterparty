@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { createAdminClient } from "./supabase/admin";
+import { lockUser, pendingDeletion } from "./account-deletion/state";
 
 const MAX_CHAIN = 3;
 
@@ -15,6 +16,13 @@ export async function releaseEmail(tx: Prisma.TransactionClient, userId: string,
   if (!holder) return;
   if (depth >= MAX_CHAIN) throw new Error("Could not refresh stale user emails");
 
+  // Waits for a deletion request that is scrubbing this row, then sees it
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${holder.id} FOR UPDATE`;
+  if (await pendingDeletion(holder.id, tx)) {
+    await tx.user.update({ where: { id: holder.id }, data: { email: `${holder.id}@deleted.invalid`, name: null } });
+    return;
+  }
+
   const { data, error } = await createAdminClient().auth.admin.getUserById(holder.id);
   if (error && error.status !== 404) throw new Error("Could not read the account from Supabase Auth");
   const current = data?.user?.email;
@@ -27,8 +35,11 @@ export async function releaseEmail(tx: Prisma.TransactionClient, userId: string,
   await tx.user.update({ where: { id: holder.id }, data: { email: replacement } });
 }
 
+// Does nothing for an account pending deletion, whose stored email was scrubbed.
 export async function syncUserEmail(userId: string, email: string): Promise<void> {
   await db.$transaction(async (tx) => {
+    await lockUser(tx, userId);
+    if (await pendingDeletion(userId, tx)) return;
     await releaseEmail(tx, userId, email);
     await tx.user.update({ where: { id: userId }, data: { email } });
   });

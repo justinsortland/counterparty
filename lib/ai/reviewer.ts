@@ -1146,7 +1146,9 @@ export async function runReview(input: ReviewInput): Promise<ReviewResult> {
   }
 
   console.log("[reviewer] real mode — calling Anthropic, model:", REVIEW_MODEL);
-  const client = new Anthropic();
+  // No retries inside the SDK: every send goes through the job's own retry,
+  // which checks first that the workspace isn't being deleted.
+  const client = new Anthropic({ maxRetries: 0 });
 
   const response = await client.messages.create({
     model: REVIEW_MODEL,

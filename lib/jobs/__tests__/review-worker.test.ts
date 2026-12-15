@@ -16,10 +16,17 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // `now` is a manually-advanced counter standing in for a real clock.
 // ---------------------------------------------------------------------------
 
-const { mockClaimNextReviewJob, mockRecoverStaleReviewJobs, mockProcessReviewJob } = vi.hoisted(() => ({
+const { mockClaimNextReviewJob, mockRecoverStaleReviewJobs, mockProcessReviewJob, mockSweep, mockReport } = vi.hoisted(() => ({
   mockClaimNextReviewJob: vi.fn(),
   mockRecoverStaleReviewJobs: vi.fn(),
   mockProcessReviewJob: vi.fn(),
+  mockSweep: vi.fn(),
+  mockReport: vi.fn(),
+}));
+
+vi.mock("@/lib/account-deletion/run", () => ({
+  sweepAccountDeletions: mockSweep,
+  reportDeletions: mockReport,
 }));
 
 vi.mock("@/lib/jobs/review-jobs", () => ({
@@ -79,6 +86,49 @@ beforeEach(() => {
   mockProcessReviewJob.mockReset();
   mockRecoverStaleReviewJobs.mockResolvedValue([]);
   mockProcessReviewJob.mockResolvedValue(undefined);
+  mockSweep.mockReset();
+  mockReport.mockReset();
+  mockSweep.mockResolvedValue(undefined);
+  mockReport.mockResolvedValue(undefined);
+});
+
+describe("runReviewWorker — account deletions", () => {
+  it("reports and sweeps deletions at startup, then again once the interval has elapsed", async () => {
+    const controller = new AbortController();
+    const { sleep } = makeAbortableMockSleep();
+    let clock = 0;
+    let claims = 0;
+    mockClaimNextReviewJob.mockImplementation(() => {
+      claims++;
+      clock += 30_000;
+      if (claims >= 3) controller.abort();
+      return Promise.resolve(null);
+    });
+
+    await runReviewWorker({ workerId: WORKER_ID, signal: controller.signal, sleep, now: () => clock });
+
+    expect(mockReport).toHaveBeenCalledTimes(1);
+    // At start, then at 60 seconds
+    expect(mockSweep).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps processing reviews when the deletion sweep fails", async () => {
+    const controller = new AbortController();
+    const { sleep } = makeAbortableMockSleep();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockSweep.mockRejectedValue(new Error("database down"));
+    const job = { id: "job-1", submissionId: "sub-1" };
+    mockClaimNextReviewJob.mockImplementationOnce(() => Promise.resolve(job)).mockImplementation(() => {
+      controller.abort();
+      return Promise.resolve(null);
+    });
+
+    await runReviewWorker({ workerId: WORKER_ID, signal: controller.signal, sleep });
+
+    expect(mockProcessReviewJob).toHaveBeenCalledWith(job);
+    expect(errors.mock.calls.some(([line]) => String(line).includes("deletion sweep failed"))).toBe(true);
+    errors.mockRestore();
+  });
 });
 
 describe("runReviewWorker — startup stale recovery", () => {

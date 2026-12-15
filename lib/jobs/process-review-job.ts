@@ -13,6 +13,7 @@ import { persistReviewResultAndCompleteJob } from "@/lib/reviews/persist-review"
 import { failReviewJob } from "@/lib/jobs/review-jobs";
 import { ensureArtifactExtraction } from "@/lib/documents/ensure-artifact-extraction";
 import { getCoastalZoneStatus } from "../geo/applicability-facts";
+import { workspaceBeingDeleted } from "@/lib/account-deletion/state";
 
 type ErrorClassification = { retryable: boolean; message: string };
 
@@ -206,6 +207,13 @@ export async function processReviewJob(job: ReviewJob): Promise<void> {
       })),
     };
     const input = buildReviewInput(submissionForReview, profile, jurisdictionRules);
+
+    // Last check before anything leaves for Anthropic. A deletion requested
+    // after this point finds the review already under way.
+    if (await workspaceBeingDeleted(submission.workspaceId)) {
+      await failReviewJob(job, "Workspace is being deleted", false);
+      return;
+    }
     const result = await runReview(input);
 
     await persistReviewResultAndCompleteJob(

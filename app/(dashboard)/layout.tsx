@@ -6,6 +6,10 @@ import { syncUserEmail } from "@/lib/users";
 import { AppShell } from "@/components/app-shell";
 import { SignOutButton } from "@/components/sign-out-button";
 
+// Every upload and other action in the app finishes or is stopped by then. The
+// last file sweep of an account deletion waits well past it.
+export const maxDuration = 60;
+
 export default async function DashboardLayout({
   children,
 }: {

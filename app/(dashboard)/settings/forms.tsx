@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { INVALID_EMAIL, looksLikeEmail, signInError } from "@/lib/auth/messages";
 import { MIN_PASSWORD_LENGTH, PASSWORD_HINT, newPasswordError } from "@/lib/auth/password-policy";
 import { MAX_NAME_LENGTH } from "@/lib/profile";
-import { changeEmail, changePassword, renameWorkspace, updateDisplayName, type SettingsState } from "./actions";
+import { changeEmail, changePassword, deleteAccount, renameWorkspace, updateDisplayName, type SettingsState } from "./actions";
 
 type Action = (state: SettingsState, formData: FormData) => Promise<SettingsState>;
 
@@ -112,10 +112,24 @@ function Collapsed({ label, show, toggle, children }: { label: string; show: () 
   );
 }
 
-function Actions({ busy, idle, working, cancel }: { busy: boolean; idle: string; working: string; cancel: () => void }) {
+function Actions({
+  busy,
+  idle,
+  working,
+  cancel,
+  destructive = false,
+  disabled = false,
+}: {
+  busy: boolean;
+  idle: string;
+  working: string;
+  cancel: () => void;
+  destructive?: boolean;
+  disabled?: boolean;
+}) {
   return (
     <div className="flex flex-wrap gap-2">
-      <Button type="submit" disabled={busy}>
+      <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy || disabled}>
         {busy ? working : idle}
       </Button>
       <Button type="button" variant="outline" onClick={cancel} disabled={busy}>
@@ -185,6 +199,62 @@ export function ChangePasswordForm({ email }: { email: string }) {
       />
       <PasswordField id="password-confirm" name="confirm" label="Confirm new password" autoComplete="new-password" required />
       <Actions busy={busy} idle="Update password" working="Saving…" cancel={cancel} />
+    </form>
+  );
+}
+
+export function DeleteAccountForm({ email }: { email: string }) {
+  const [typed, setTyped] = useState("");
+  const matches = typed.trim().toLowerCase() === email.toLowerCase();
+  const { open, show, cancel, toggle, state, clientError, busy, onSubmit } = useReauthenticatedAction(deleteAccount, email, (data) =>
+    String(data.get("confirmEmail") ?? "").trim().toLowerCase() === email.toLowerCase()
+      ? null
+      : "Type your email address exactly as shown to confirm."
+  );
+
+  if (!open) {
+    return (
+      <Collapsed label="Delete account" show={show} toggle={toggle}>
+        <Feedback state={state} />
+      </Collapsed>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      noValidate
+      className="space-y-3"
+      aria-label="Delete account"
+      onReset={() => setTyped("")}
+    >
+      <Feedback state={state} clientError={clientError} />
+      <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
+      <PasswordField id="delete-current-password" name="current" label="Current password" autoComplete="current-password" autoFocus required />
+      <TextField
+        id="delete-confirm-email"
+        name="confirmEmail"
+        label="Type your email address to confirm"
+        hint={email}
+        type="text"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        required
+      />
+      <Actions
+        busy={busy}
+        idle="Delete my account permanently"
+        working="Deleting…"
+        cancel={() => {
+          setTyped("");
+          cancel();
+        }}
+        destructive
+        disabled={!matches}
+      />
     </form>
   );
 }

@@ -8,8 +8,13 @@ vi.mock("../supabase/admin", () => ({ createAdminClient: () => ({ auth: { admin:
 import { releaseEmail } from "../users";
 
 let rows: Map<string, string>;
+let deleting: Set<string>;
 const tx = {
   $executeRaw: vi.fn(async () => 0),
+  $queryRaw: vi.fn(async () => []),
+  accountDeletion: {
+    findUnique: async ({ where }: { where: { userId: string } }) => (deleting.has(where.userId) ? { id: `d-${where.userId}` } : null),
+  },
   user: {
     findFirst: async ({ where }: { where: { email: string; NOT: { id: string } } }) => {
       const id = [...rows].find(([rowId, email]) => email === where.email && rowId !== where.NOT.id)?.[0];
@@ -29,6 +34,7 @@ const authEmails = (emails: Record<string, string | null>) =>
 
 beforeEach(() => {
   rows = new Map();
+  deleting = new Set();
   getUserById.mockReset();
 });
 
@@ -72,5 +78,14 @@ describe("releaseEmail", () => {
     rows.set("alice", "old@example.test");
     getUserById.mockResolvedValue({ data: { user: null }, error: { status: 0, message: "fetch failed" } });
     await expect(releaseEmail(tx as never, "bob", "old@example.test")).rejects.toThrow();
+  });
+
+  it("never gives an account pending deletion its address back from Supabase Auth", async () => {
+    rows.set("alice", "old@example.test");
+    deleting.add("alice");
+    authEmails({ alice: "new@example.test" });
+    await releaseEmail(tx as never, "bob", "old@example.test");
+    expect(rows.get("alice")).toBe("alice@deleted.invalid");
+    expect(getUserById).not.toHaveBeenCalled();
   });
 });

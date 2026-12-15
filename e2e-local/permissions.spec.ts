@@ -99,3 +99,40 @@ test("the data API refuses every table without and with a signed-in user", async
     await db.workspace.delete({ where: { id: `dataapi-${created.user!.id}` } });
   }
 });
+
+test("the account deletion table is as closed as the others, and the data API can't read or add deletions", async () => {
+  const [table] = await db.$queryRaw<{ rls: boolean; policies: number; acl: string | null }[]>`
+    SELECT c.relrowsecurity AS rls, c.relacl::text AS acl,
+      (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND tablename = 'account_deletions') AS policies
+    FROM pg_class c WHERE c.oid = 'public.account_deletions'::regclass`;
+  expect(table.rls).toBe(true);
+  expect(table.policies).toBe(0);
+  expect(table.acl ?? "").not.toMatch(/(^|[{,])(anon|authenticated)?=/);
+  for (const role of [...API_ROLES, "public"]) {
+    const [{ allowed }] = await db.$queryRaw<{ allowed: boolean }[]>`
+      SELECT has_table_privilege(${role}, 'public.account_deletions', ${PRIVILEGES}) AS allowed`;
+    expect(allowed, role).toBe(false);
+  }
+
+  const email = newEmail("dataapi-deletions");
+  const { data: created } = await admin.auth.admin.createUser({ email, password: PASSWORD, email_confirm: true });
+  const signedIn = visitor();
+  await signedIn.auth.signInWithPassword({ email, password: PASSWORD });
+  const id = crypto.randomUUID();
+  await db.accountDeletion.create({ data: { id, userId: `probe-${created.user!.id}`, workspaceIds: [] } });
+  try {
+    for (const client of [visitor(), signedIn]) {
+      const read = await client.from("account_deletions").select("*");
+      expect(read.data).toBeNull();
+      const insert = await client.from("account_deletions").insert({ id: crypto.randomUUID(), userId: created.user!.id, workspaceIds: [] });
+      expect(insert.error).not.toBeNull();
+      const remove = await client.from("account_deletions").delete().eq("id", id);
+      expect(remove.error).not.toBeNull();
+    }
+    expect(await db.accountDeletion.count({ where: { id } })).toBe(1);
+    expect(await db.accountDeletion.count({ where: { userId: created.user!.id } })).toBe(0);
+  } finally {
+    await db.accountDeletion.delete({ where: { id } });
+    await admin.auth.admin.deleteUser(created.user!.id);
+  }
+});

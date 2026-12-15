@@ -14,6 +14,7 @@ const { store, db, mockGetUser } = vi.hoisted(() => {
     workspaces: [] as string[],
     members: [] as Member[],
     locks: new Map<string, Promise<void>>(),
+    deleting: new Set<string>(),
     transactions: 0,
     nextId: 1,
   };
@@ -21,7 +22,14 @@ const { store, db, mockGetUser } = vi.hoisted(() => {
   const oldest = (rows: Member[], userId: string) =>
     rows.filter((m) => m.userId === userId).sort((a, b) => a.createdAt - b.createdAt)[0] ?? null;
 
+  const accountDeletion = {
+    findUnique: async ({ where }: { where: { userId: string } }) => {
+      await turn();
+      return store.deleting.has(where.userId) ? { id: `deletion-${where.userId}` } : null;
+    },
+  };
   const db = {
+    accountDeletion,
     workspaceMember: {
       findFirst: async ({ where }: { where: { userId: string } }) => {
         await turn();
@@ -56,6 +64,7 @@ const { store, db, mockGetUser } = vi.hoisted(() => {
             release();
           });
         },
+        accountDeletion,
         workspaceMember: {
           findFirst: db.workspaceMember.findFirst,
           create: async ({ data }: { data: { userId: string; workspaceId: string } }) => {
@@ -122,6 +131,7 @@ beforeEach(() => {
   store.workspaces.length = 0;
   store.members.length = 0;
   store.transactions = 0;
+  store.deleting.clear();
 });
 
 describe("first dashboard load", () => {
@@ -163,6 +173,32 @@ describe("first dashboard load", () => {
     expect(alice).not.toBe(bob);
     expect(await getWorkspaceId("alice")).toBe(alice);
     expect(await getWorkspaceId("bob")).toBe(bob);
+  });
+
+  it("never recreates an account pending deletion, even with a session Supabase still accepts", async () => {
+    signIn("alice");
+    store.deleting.add("alice");
+    const results = await Promise.allSettled([loadDashboard(), bootstrapWorkspace("alice", "alice@example.test")]);
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      expect(String((result as PromiseRejectedResult).reason)).toContain("REDIRECT:/account-deleted?id=deletion-alice");
+    }
+    expect(store.users.size).toBe(0);
+    expect(store.workspaces).toHaveLength(0);
+    expect(store.members).toHaveLength(0);
+  });
+
+  it("sees a deletion requested while it waited for the user's lock", async () => {
+    // The request holds the lock, then commits its record before releasing it
+    let release!: () => void;
+    store.locks.set("alice", new Promise((resolve) => (release = resolve)));
+    const waiting = bootstrapWorkspace("alice", "alice@example.test");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    store.deleting.add("alice");
+    store.locks.delete("alice");
+    release();
+    await expect(waiting).rejects.toThrow("REDIRECT:/account-deleted");
+    expect(store.workspaces).toHaveLength(0);
   });
 
   it("creates nothing for a signed-out visitor", async () => {

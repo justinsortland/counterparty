@@ -58,7 +58,9 @@ That `workspaceId` always comes from the signed-in user's membership on the serv
 | `/app/(auth)` | Sign in, sign up, forgot password, reset password, and resend confirmation pages (Supabase Auth) |
 | `/app/auth/confirm` | Opens confirmation and reset links from email after a button press; `/app/auth/callback` still accepts links sent before the email templates changed. See "Authentication" in `docs/SECURITY.md` |
 | `/lib/auth/` | Redirect allowlist, password policy, error messages, the reset-link check, and the recent-password check |
-| `/app/(dashboard)/settings` | Display name, workspace name (owner only), email change, and password change |
+| `/app/(dashboard)/settings` | Display name, workspace name (owner only), email change, password change, and account deletion |
+| `/app/account-deleted` | Public status of one deletion: requested, in progress, or completed |
+| `/lib/account-deletion` | Deletion request, steps, same-project check, and the worker's sweep |
 | `/lib/users.ts` | Keeps `users.email` in step with Supabase Auth |
 | `/app/(dashboard)/layout.tsx` | Main shell: sidebar, nav, workspace bootstrap |
 | `/app/(dashboard)/dashboard` | Home: submission counts, critical issues, recent activity |
@@ -98,6 +100,7 @@ updatedAt       DateTime         @updatedAt
 ```
 
 ### Review (append-only)
+Reviews are never edited. The one exception is account deletion, which removes a workspace's reviews along with everything else in it (see `docs/SECURITY.md`).
 ```
 id              String          @id @default(cuid())
 workspaceId     String
@@ -118,6 +121,9 @@ category        String          -- "Egress", "Setback", "Fire separation", etc.
 description     String          -- what the issue is and why it matters
 codeReference   String?         -- "CBC Section 1030.2" — best-effort, not guaranteed
 ```
+
+### AccountDeletion
+One row per deletion request in `account_deletions`: the user and the workspaces only they belonged to, a timestamp per finished step, a claim for the run in progress, and the last error. No foreign keys, so it outlives the rows it deletes. Removed 30 days after completion. RLS is on and the data API roles have no grants.
 
 ### Enums
 ```

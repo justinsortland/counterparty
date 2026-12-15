@@ -4,12 +4,15 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { db } from "@/lib/db";
-import { getMembership } from "@/lib/workspace";
+import { getMembership, refuseIfDeleting } from "@/lib/workspace";
 import { cleanName } from "@/lib/profile";
 import { recentlyAuthenticatedUser } from "@/lib/auth/recent-auth";
-import { endSessions } from "@/lib/auth/sessions";
+import { clearSessionCookies, endSessions } from "@/lib/auth/sessions";
 import { INVALID_EMAIL, looksLikeEmail, passwordUpdateError } from "@/lib/auth/messages";
 import { newPasswordError } from "@/lib/auth/password-policy";
+import { DELETED_PATH, accountDeletionAllowed, whileActive } from "@/lib/account-deletion/state";
+import { checkProject } from "@/lib/account-deletion/project";
+import { deletionAdminClient, recordDeletion, runDeletion } from "@/lib/account-deletion/run";
 
 export type SettingsState = { error?: string; message?: string };
 
@@ -21,6 +24,13 @@ async function signedInUser() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  await refuseIfDeleting(user.id);
+  return user;
+}
+
+async function recentUser(supabase: Awaited<ReturnType<typeof createClient>>) {
+  const user = await recentlyAuthenticatedUser(supabase);
+  if (user) await refuseIfDeleting(user.id);
   return user;
 }
 
@@ -29,7 +39,9 @@ export async function updateDisplayName(_state: SettingsState, formData: FormDat
   const result = cleanName(formData.get("name"), { label: "Name", required: false });
   if ("error" in result) return { error: result.error };
 
-  await db.user.update({ where: { id: user.id }, data: { name: result.value } });
+  // Takes turns with a deletion request, so a scrubbed name can't come back
+  const saved = await whileActive(user.id, (tx) => tx.user.update({ where: { id: user.id }, data: { name: result.value } }));
+  if (!saved) await refuseIfDeleting(user.id);
   revalidatePath("/", "layout");
   return { message: result.value ? "Name saved." : "Name removed." };
 }
@@ -50,7 +62,7 @@ export async function renameWorkspace(_state: SettingsState, formData: FormData)
 
 export async function changePassword(_state: SettingsState, formData: FormData): Promise<SettingsState> {
   const supabase = await createClient();
-  if (!(await recentlyAuthenticatedUser(supabase))) return { error: REAUTH };
+  if (!(await recentUser(supabase))) return { error: REAUTH };
 
   const password = String(formData.get("password") ?? "");
   const invalid = newPasswordError(password);
@@ -74,7 +86,7 @@ export async function changePassword(_state: SettingsState, formData: FormData):
 
 export async function changeEmail(_state: SettingsState, formData: FormData): Promise<SettingsState> {
   const supabase = await createClient();
-  const user = await recentlyAuthenticatedUser(supabase);
+  const user = await recentUser(supabase);
   if (!user) return { error: REAUTH };
 
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
@@ -103,4 +115,48 @@ export async function changeEmail(_state: SettingsState, formData: FormData): Pr
   }
   revalidatePath("/settings");
   return sent;
+}
+
+export async function deleteAccount(_state: SettingsState, formData: FormData): Promise<SettingsState> {
+  if (!accountDeletionAllowed()) return { error: "Account deletion isn't available." };
+
+  const supabase = await createClient();
+  const user = await recentUser(supabase);
+  if (!user?.email) return { error: REAUTH };
+
+  const typed = String(formData.get("confirmEmail") ?? "").trim().toLowerCase();
+  if (typed !== user.email.toLowerCase()) return { error: "Type your email address exactly as shown to confirm." };
+
+  // Nothing is changed unless Supabase Auth and Storage are reachable and
+  // belong to the same project as the database.
+  const health = await checkProject(deletionAdminClient(), user.id);
+  if (health.auth === "mismatch" || health.storage === "mismatch") {
+    console.error("[account-deletion] request refused: CONFIG_MISMATCH");
+    return { error: "Account deletion isn't available right now. Nothing was changed." };
+  }
+  if (health.auth !== "ok" || health.storage !== "ok") {
+    return { error: "We couldn't reach our account service. Nothing was changed. Try again in a few minutes." };
+  }
+
+  // Also refused while requests are paused in the database (docs/SECURITY.md)
+  const outcome = await recordDeletion(user.id).catch((error: unknown) => {
+    const paused = error instanceof Error && error.message.includes("account deletion requests are paused");
+    console.error(`[account-deletion] request ${paused ? "refused: requests are paused" : `failed: ${error instanceof Error ? error.name : "unknown"}`}`);
+    return null;
+  });
+  if (!outcome) return { error: "Account deletion isn't available right now. Try again later." };
+  if ("error" in outcome) {
+    return { error: "You own a workspace that other people belong to, so your account can't be deleted yet." };
+  }
+
+  // Short enough to finish inside the request's time limit. The worker does the rest.
+  await runDeletion(outcome.id, { budgetMs: 20_000 }).catch(() => {
+    console.error(`[account-deletion] ${outcome.id} first attempt failed; the worker will retry`);
+  });
+
+  // Usually refused, because the Auth user and its sessions are already gone. It
+  // matters when Auth couldn't be reached and the worker will delete the user.
+  await endSessions(supabase, "global");
+  await clearSessionCookies();
+  redirect(`${DELETED_PATH}?id=${outcome.id}`);
 }

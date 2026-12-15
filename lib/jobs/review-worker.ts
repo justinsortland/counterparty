@@ -1,9 +1,11 @@
 import { claimNextReviewJob, recoverStaleReviewJobs } from "@/lib/jobs/review-jobs";
 import { processReviewJob } from "@/lib/jobs/process-review-job";
+import { reportDeletions, sweepAccountDeletions } from "@/lib/account-deletion/run";
 
 const IDLE_SLEEP_MS = 5_000;
 const ERROR_BACKOFF_MS = 5_000;
 const STALE_RECOVERY_INTERVAL_MS = 5 * 60 * 1000;
+const DELETION_SWEEP_INTERVAL_MS = 60 * 1000;
 
 export type Sleep = (ms: number, signal: AbortSignal) => Promise<void>;
 
@@ -46,7 +48,20 @@ export type RunReviewWorkerOptions = {
   idleSleepMs?: number;
   errorBackoffMs?: number;
   staleRecoveryIntervalMs?: number;
+  // Account deletions due for a retry, a final file sweep, or purging
+  // (lib/account-deletion/run.ts). Injected for testability.
+  sweepDeletions?: () => Promise<void>;
+  deletionSweepIntervalMs?: number;
 };
+
+// A failing sweep is logged and never stops reviews from being processed.
+async function safely(label: string, workerId: string, run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    console.error(`[review-worker ${workerId}] ${label} failed: ${error instanceof Error ? error.name : String(error)}`);
+  }
+}
 
 // Single-concurrency polling loop for ReviewJob processing. Never claims a
 // second job while a previously-claimed job's processReviewJob() call is
@@ -72,16 +87,26 @@ export async function runReviewWorker(options: RunReviewWorkerOptions): Promise<
     idleSleepMs = IDLE_SLEEP_MS,
     errorBackoffMs = ERROR_BACKOFF_MS,
     staleRecoveryIntervalMs = STALE_RECOVERY_INTERVAL_MS,
+    sweepDeletions = sweepAccountDeletions,
+    deletionSweepIntervalMs = DELETION_SWEEP_INTERVAL_MS,
   } = options;
 
   await recoverStaleReviewJobs();
   let lastRecoveryAt = now();
+  if (!options.sweepDeletions) await safely("deletion report", workerId, reportDeletions);
+  await safely("deletion sweep", workerId, sweepDeletions);
+  let lastDeletionSweepAt = now();
 
   while (!signal.aborted) {
     try {
       if (now() - lastRecoveryAt >= staleRecoveryIntervalMs) {
         await recoverStaleReviewJobs();
         lastRecoveryAt = now();
+      }
+
+      if (now() - lastDeletionSweepAt >= deletionSweepIntervalMs) {
+        await safely("deletion sweep", workerId, sweepDeletions);
+        lastDeletionSweepAt = now();
       }
 
       if (signal.aborted) {

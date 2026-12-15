@@ -297,3 +297,249 @@ Links already sent to `/auth/confirm` fail while the older app is live. People w
 - A pending email change can't be cancelled, only replaced by starting another.
 - A signed-in user who re-enters their password can still find out whether an address belongs to another account: Supabase's API returns `email_exists` to them directly, and no pending change appears after reloading the settings page. The page's message doesn't reveal it.
 - The service role key is now also used on signed-in page loads, but only when a stale address has to be refreshed.
+
+## Account deletion
+
+Settings → Danger zone deletes the signed-in account, immediately and permanently. The code is in `lib/account-deletion/`. The request runs every step at once, and the review worker retries whatever is left.
+
+### The request
+
+1. The action refuses unless `ACCOUNT_DELETION_ENABLED` is `true` **and** the app is Vercel production (`VERCEL=1`, `VERCEL_ENV=production`, on Vercel's Linux) or a machine whose database and Supabase are all local. A Vercel preview refuses even if it inherited every production variable. Anywhere else, including Railway, refuses. The check is `accountDeletionAllowed()` and runs inside the action, not only in the page.
+2. The current password, entered in the browser within 5 minutes (as for email and password changes), and the email typed exactly (case and surrounding spaces ignored).
+3. The same-project check below, for Auth and Storage. A mismatch or an unreachable service refuses the request and **changes nothing**.
+4. One transaction, the point of no return:
+   - takes the user's lock and locks each of the user's workspace rows
+   - refuses an owner of a workspace that has other members
+   - records the deletion in `account_deletions`, with the workspaces only this user belongs to
+   - replaces `users.email` with `<id>@deleted.invalid` and clears `users.name`
+   - removes the user's memberships in workspaces others own
+   - deletes queued review jobs
+5. The steps below, given 20 seconds. Then the user is signed out everywhere (`endSessions`, at most 10 seconds), the session cookies are deleted whether or not that worked, and the user goes to `/account-deleted?id=<deletion id>`.
+
+### The steps
+
+Each step can be repeated safely and records its time on the deletion row:
+
+1. **Auth.** Deletes the Supabase Auth user. "Not found" counts as done. Afterwards `auth.users` is checked through the database, and a row still there means the API reached another project.
+2. **Database.** One transaction locks the workspace rows, checks again that no one else belongs to them, and deletes, in order: review jobs, issues, reviews (with rule-pack rows), artifacts (with extractions), submissions (with applicability facts), templates, memberships, workspaces, and the `users` row.
+3. **Files.** Only for workspaces whose rows are gone. Every file under `<workspace id>/` is listed from `storage.objects`, which also finds files in subfolders, and removed through the Storage API (`storage.from('artifacts').remove()`) in batches of 100. Afterwards the database is checked to confirm each batch is gone. The database is only ever read: deleting `storage.objects` rows with SQL would remove the record of a file but not the stored file, which nothing could then find. The same holds for every other place the app removes files (deleting an artifact or a submission).
+4. **Final sweep.** The worker repeats step 3 at least 15 minutes after the request and the database step. Uploads that passed their checks before the request end within the dashboard's 60-second `maxDuration`, so any file they wrote is there by then. Only this run marks the deletion completed.
+5. **Purge.** 30 days after completion, the worker checks the files once more, in case a Storage call still under way somewhere wrote one late, logs any it removes, and then deletes the row.
+
+Auth deletion never blocks the other steps. Counterparty's files have no owner, because uploads use the service role key and users can't upload with their own session (verified on the local stack). `storage.objects` also has no foreign key to `auth.users`, so files can't stop the Auth user from being deleted.
+
+### Claims
+
+A run first claims the row: a random token, valid for 10 minutes. Every database write checks the token while locking the row, so a run that lost its claim can't write. Before each call to Auth or Storage, the run extends its claim or stops. Each call gives up after 30 seconds. A run that has lost its claim can finish at most one idempotent call already under way, and only on IDs the row names.
+
+### While a deletion is pending
+
+Supabase accepts a session until its Auth user is deleted, and an access token's signature stays valid for up to an hour after that. Every server path calls `getUser()` first, which refuses a deleted or signed-out session at once. Never trust `getClaims()` without it: it checks the signature locally, and a deleted user's token still passes. Until Auth is deleted, these checks also refuse the account:
+
+| Where | Covers |
+|---|---|
+| `lib/workspace.ts` (`getWorkspaceId`, `getMembership`) | every dashboard page and every server action |
+| `bootstrapWorkspace` (before and inside the user's lock) | dashboard layout; recreating a user or workspace |
+| `signedInUser` and `recentUser` in `settings/actions.ts` | name, workspace name, password, email |
+| `recoveryUser` | password reset |
+| `syncUserEmail`, `releaseEmail` | the stored email (below) |
+
+They send the user to the status page. A write that passed these checks just before the request committed either commits first and is deleted by the database step, or waits on the workspace lock and then fails because the workspace is gone.
+
+**Personal details.** The name, the stored-email sync and workspace creation all take the user's lock and check for a deletion before writing. The request takes the same lock. When `releaseEmail` refreshes another account's row, it locks that row first, and gives an account pending deletion `<id>@deleted.invalid`, never the address from Auth. So nothing can write a scrubbed name or address back.
+
+**Reviews.** Right before calling Anthropic, the worker runs a check under a share lock on the workspace row, which waits for a request that holds it. A pending deletion fails the job for good, with nothing sent. A review that passed the check first finishes its call, then fails to save, or its result is deleted. The Anthropic SDK no longer retries by itself (`maxRetries: 0`), so every send goes through this check. Transient failures (429, 408, 409, 5xx, 529, connection errors) are retried by the job instead: up to 3 attempts, 30 then 60 seconds apart, then `DEAD_LETTER`. Before, the SDK also retried twice within each attempt, after a delay of a second or so. Now a review that hits a transient error waits at least 30 seconds for its next attempt.
+
+### Same-project check
+
+The deletion runs only if the database it uses and the Supabase project its keys reach are the same project:
+
+- Project IDs that can be read from `NEXT_PUBLIC_SUPABASE_URL`, `DATABASE_URL`, `DIRECT_URL` and a JWT-format service key must agree. `sb_secret_` keys carry none.
+- **Auth:** the user's `auth.users` row, read through the database, must match `auth.admin.getUserById` on `created_at` and email. "Missing from both" counts as a match.
+- **Storage:** the `artifacts` row in `storage.buckets` must match `storage.getBucket` on `created_at`.
+
+A 401 or 403, a missing bucket, or a difference is a **mismatch**. A mismatch stops every step of that run, including the database step. The network, 408, 429 and 5xx count as **unavailable**: only the step that needs that service is skipped, and it is retried soon.
+
+### Failures and investigating them
+
+Failed runs are retried forever: after 1, 2, 4… minutes, at most hourly. Problems a retry won't fix are retried hourly. Every failure is logged by the worker (Railway) or the app (Vercel):
+
+```
+[account-deletion] <id> attempt <n> failed: <CODE>, will retry
+[account-deletion] <id> attempt <n> failed: <CODE> — NEEDS ATTENTION, see docs/SECURITY.md
+```
+
+A deletion needs attention when its code is in the table below, after 5 attempts, or a day after the request. The worker also lists those deletions each time it starts (`deletion(s) NEED ATTENTION: <id> (<code>)`).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `AUTH_UNAVAILABLE`, `STORAGE_UNAVAILABLE` | Supabase couldn't be reached | Nothing, unless it persists |
+| `UNEXPECTED` | Anything else, often the database | Read the worker log around it |
+| `CONFIG_MISMATCH` | The keys reach another project, or the database role can't read `auth.users` or `storage.*` | Fix the worker's or the app's variables. Nothing was deleted by that run |
+| `WORKSPACE_NOW_SHARED` | Someone joined a workspace after the request | Decide by hand. Nothing in it was deleted |
+| `WORKSPACE_STILL_EXISTS` | A workspace row survived the database step | Investigate before anything else. Files are never deleted while it exists |
+| `FILES_REMAIN` | Storage said files were removed, but they are still listed | Check the Storage API and the bucket |
+
+Read-only queries, for the Supabase SQL editor:
+
+```sql
+-- Pending deletions, oldest first
+select id, "requestedAt", "authDeletedAt", "dataDeletedAt", "filesClearedAt", attempts, "lastError", "lastErrorAt", "nextAttemptAt", "claimExpiresAt"
+from account_deletions where "completedAt" is null order by "requestedAt";
+
+-- What is left of one deletion
+select (select count(*) from auth.users where id::text = d."userId") as auth_users,
+       (select count(*) from users where id = d."userId") as users,
+       (select count(*) from workspaces where id = any(d."workspaceIds")) as workspaces,
+       (select count(*) from storage.objects o, unnest(d."workspaceIds") w
+         where o.bucket_id = 'artifacts' and starts_with(o.name, w || '/')) as files
+from account_deletions d where d.id = '<id>';
+```
+
+Never delete `storage.objects` rows with SQL to clear `FILES_REMAIN`: the stored files would stay, with no record left to find them. Remove a leftover file through the Storage API or the dashboard's Storage page, which delete both.
+
+Once the cause is fixed, the next retry picks the deletion up. To retry sooner, set `"nextAttemptAt" = now()` on that row. Don't edit or delete other columns or rows by hand: the steps rely on them to know what is left. Never clear `"claimToken"` while `"claimExpiresAt"` is in the future, because that run may still be working.
+
+### What remains after deletion
+
+- **Database backups** keep the rows until they expire. A row can't be removed from a backup on its own. Check the project's backup and point-in-time recovery retention.
+- **Supabase Auth's audit log** (`auth.audit_log_entries`) keeps sign-in events, which can include the email. The app doesn't delete them.
+- **Anthropic** keeps what was sent for review (submission text and extracted document text) under its API data retention terms, which the account's agreement sets. Deletion can't recall it.
+- **Email** already sent stays with the email provider and in the recipient's mailbox. Hosting logs (Vercel, Railway) have IDs, and status-page addresses, but no content.
+- `account_deletions` keeps IDs and timestamps, no email or content, for 30 days after completion.
+- Delete any local `pg_dump` taken for an earlier rollout, such as `~/counterparty-backup`.
+
+### Deployment
+
+The app needs the `account_deletions` table on every signed-in page, with the flag on or off. Merging to `main` deploys Vercel and Railway independently, and only Railway runs migrations (confirmed 2026-12-15):
+
+| Railway worker setting | Value |
+|---|---|
+| Pre-deploy command | `npx prisma migrate deploy` |
+| Pre-deploy timeout | none |
+| If the migration fails | Railway's deployment stops and the old worker stays. Vercel isn't affected and deploys anyway |
+
+So the migration and the code must not be merged together. Vercel could go live first, or go live although the migration failed, and every signed-in page would fail. The migration is released by itself instead.
+
+**Before anything, all read-only:**
+
+1. Run the [readiness query](#readiness-query). Every row should match.
+2. Vercel's production variables and Railway's name one project, the one that owns the live database: `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. If they don't, the same-project check refuses every deletion, or the worker can't finish one. The worker uses the service role key to delete Auth users and files.
+3. Vercel previews are assumed to share production's data: `DATABASE_URL` is set for both Production and Preview (2026-12-15). So never test deletion, or anything else that writes, on a preview, and see [Previews](#previews-that-share-production-data).
+4. On Vercel, "Automatically expose System Environment Variables" is on (Settings → Environment Variables). The flag check needs `VERCEL_ENV`.
+5. `ACCOUNT_DELETION_ENABLED` is not set in any Vercel environment or on Railway.
+6. Railway doesn't create environments for pull requests (project Settings → Environments), or they have their own database. Otherwise opening the first pull request could run the migration against production before it is merged.
+7. Railway's watch paths, if any, include `prisma/**`. Otherwise the first release below wouldn't start a deployment.
+
+**Release 1, the table.** A pull request with only the migration and its Prisma model. No code uses them, so it doesn't matter whether Vercel or Railway finishes first.
+
+1. Merge it when no review is running. Use a merge commit, not a squash, so the next pull request contains only the rest.
+2. Railway's pre-deploy log should show 19 migrations and `20261214120000_add_account_deletions` applied, and the worker should start.
+3. Run the readiness query again, with the "after" values, and the [table query](#table-query). **Don't go on until both match.**
+
+If the migration fails, nothing it did is kept, and the live app and worker continue as they were. Prisma records the failure and refuses later deployments until it is resolved. Find the cause, then run `npx prisma migrate resolve --rolled-back 20261214120000_add_account_deletions` as described under [Apply the migration](#4-apply-the-migration), and redeploy the worker.
+
+**Release 2, the code, dormant.** The rest of the branch, with the flag still unset:
+
+1. Merge it when no review is running. Railway reports no pending migrations. The worker's log should show `0 deletion(s) pending`.
+2. All checks for pending accounts are live in the app, but the Danger Zone is hidden and the action refuses. Check sign-in, the dashboard, a review, and Settings.
+3. Leave it like this for a day or so, and look for errors in both logs.
+
+**Release 3, switched on.** First finish the steps under [Previews](#previews-that-share-production-data). Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, then redeploy production. Vercel applies a variable change only to deployments created after it, so nothing changes until the new deployment is live.
+
+1. Create a disposable account with a submission and an uploaded file, and delete it.
+2. Confirm with the queries under [Failures and investigating them](#failures-and-investigating-them) that nothing is left. The record shows `completedAt` after the final sweep, 15 to 20 minutes later.
+3. If the request says deletion isn't available, nothing was changed. `CONFIG_MISMATCH` in the Vercel log means check 2 above failed.
+
+### Previews that share production data
+
+A preview refuses to delete accounts, even with every production variable (`accountDeletionAllowed`). But everything else on it works on production's data, and it runs whatever code its branch had:
+
+- **Release 1:** its preview runs the same code as production. Vercel's build doesn't run migrations.
+- **Release 2:** don't push the branch until the table query matches. Its previews fail on signed-in pages while the table is missing. After that, they read and write production data like the live app.
+- **Release 3:** previews and older production deployments built before release 2 don't check for pending deletions. While Supabase Auth hasn't deleted the user yet, someone signed in there could recreate a workspace for the account. So before turning the flag on:
+  1. Give Preview its own Supabase project, or remove the production values from the Preview environment: `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_SERVICE_ROLE_KEY` and the `NEXT_PUBLIC_SUPABASE_*` pair. Keep them for Production.
+  2. That changes only new deployments. Delete the previews created before it, or make sure Deployment Protection covers them.
+  3. Do the same for production deployments created before release 2.
+
+### Readiness query
+
+A single read-only `SELECT`, for the Supabase SQL editor. It shows names and counts, never content. "Before" means before release 1.
+
+```sql
+-- Read only: a single SELECT, changes nothing
+with t as (select c.oid, c.relrowsecurity, c.relowner::regrole::text as owner, c.relacl from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname = 'account_deletions')
+select '01 migrations applied' as check, (select count(*) || '; latest ' || max(migration_name) from _prisma_migrations where finished_at is not null and rolled_back_at is null) as result, 'before: 18; after: 19, latest 20261214120000_add_account_deletions' as expected
+union all select '02 migrations failed or unfinished', coalesce((select string_agg(migration_name, ', ') from _prisma_migrations where finished_at is null and rolled_back_at is null), 'none'), 'none'
+union all select '03 account_deletions table', coalesce((select 'exists; owner ' || owner || '; RLS ' || relrowsecurity::text from t), 'missing'), 'before: missing; after: exists; owner postgres; RLS true'
+union all select '04 data API grants on it', coalesce((select string_agg(distinct coalesce(r.rolname::text, 'PUBLIC') || ':' || a.privilege_type, ', ') from t, aclexplode(t.relacl) a left join pg_roles r on r.oid = a.grantee where a.grantee = 0 or r.rolname in ('anon', 'authenticated')), 'none'), 'none'
+union all select '05 policies and triggers on it', ((select count(*) from pg_policies where schemaname = 'public' and tablename = 'account_deletions') + (select count(*) from pg_trigger g join t on t.oid = g.tgrelid where not g.tgisinternal))::text, '0'
+union all select '06 app role can read auth and storage', (select string_agg(x || '=' || has_table_privilege('postgres', x, 'SELECT')::text, ', ' order by x) from unnest(array['auth.users', 'storage.buckets', 'storage.objects']) x), 'all true'
+union all select '07 tables that would block deleting an Auth user', coalesce((select string_agg(conrelid::regclass::text || '.' || conname, ', ') from pg_constraint where contype = 'f' and confrelid = 'auth.users'::regclass and confdeltype not in ('c', 'n', 'd')), 'none'), 'none'
+union all select '08 foreign keys between app tables', (select count(*)::text from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace), '13'
+union all select '09 artifacts bucket', coalesce((select case when public then 'PUBLIC' else 'private' end from storage.buckets where id = 'artifacts'), 'missing'), 'private'
+union all select '10 workspaces with more than one member', (select count(*)::text from (select 1 from workspace_members group by "workspaceId" having count(*) > 1) s), '0 (their owners cannot delete their account)'
+union all select '11 reviews queued or running', (select count(*)::text from review_jobs where status in ('QUEUED', 'RUNNING')), '0 when deploying'
+union all select '12 app users without an Auth account', (select count(*)::text from users u where not exists (select 1 from auth.users a where a.id::text = u.id)), 'information only'
+union all select '13 uploaded files whose workspace is gone', (select count(*)::text from storage.objects o where o.bucket_id = 'artifacts' and not exists (select 1 from workspaces w where w.id = split_part(o.name, '/', 1))), 'information only'
+union all select '14 last file the worker read from Storage', coalesce((select max("extractedAt")::text from artifact_extractions where status = 'SUCCEEDED'), 'never'), 'recent: shows that the worker''s service role key reaches this project'
+order by 1;
+```
+
+### Table query
+
+Only after release 1, because it fails while the table is missing:
+
+```sql
+-- Read only
+select (select count(*) from account_deletions) as rows,
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'account_deletions') as columns,
+       (select string_agg(indexname, ', ' order by indexname) from pg_indexes where schemaname = 'public' and tablename = 'account_deletions') as indexes;
+```
+
+Expect `0`, `14`, and `account_deletions_completedAt_nextAttemptAt_idx, account_deletions_pkey, account_deletions_userId_key`.
+
+### Stopping new requests in an emergency
+
+Changing `ACCOUNT_DELETION_ENABLED` on Vercel doesn't change any running deployment. Every deployment keeps the variables it was created with, so the change takes effect only after a new production deployment is live. Even then, deployments created while the flag was `true` still accept requests:
+
+- Each one stays reachable at its own generated `*.vercel.app` address, and its `VERCEL_ENV` is still `production`, so the flag check passes. Whether those addresses need a Vercel login depends on the project's Deployment Protection setting.
+- With Skew Protection on, a tab opened before the change can keep sending its server actions to the deployment it loaded from, for the configured maximum age.
+- Instant Rollback to one of them brings its `true` back to the production domain.
+
+The stop that covers all of them is in the database, since they all write to `account_deletions`. Run this in the Supabase SQL editor for the live project:
+
+```sql
+create function public.account_deletion_requests_paused() returns trigger language plpgsql as $$
+begin raise exception 'account deletion requests are paused'; end $$;
+create trigger account_deletion_requests_paused before insert on public.account_deletions
+  for each row execute function public.account_deletion_requests_paused();
+```
+
+From the next request on, every deployment refuses with "Account deletion isn't available right now. Try again later." and changes nothing, because the record and the scrub are one transaction. The log shows `[account-deletion] request refused: requests are paused`. The worker never inserts rows, so pending deletions still finish. Tested on the local stack (`e2e-local/account-deletion.spec.ts`, "pausing requests…").
+
+`revoke insert … from postgres` does **not** work instead: on Supabase, `postgres` also gets `INSERT` through its membership in `service_role`.
+
+Then:
+
+1. Unset the flag for Production on Vercel and redeploy, so the Danger Zone disappears from the production domain.
+2. Don't use Instant Rollback to a deployment created while the flag was `true` while the trigger is gone. Delete those deployments, or make sure Deployment Protection covers their generated addresses.
+3. Leave the trigger in place until those deployments are deleted, or deletion is meant to come back.
+
+To resume, run `drop trigger account_deletion_requests_paused on public.account_deletions; drop function public.account_deletion_requests_paused();`. The trigger is not part of the Prisma migrations: `prisma migrate deploy` ignores it, but `prisma migrate diff` and `migrate dev` report it as drift.
+
+### Rollback
+
+- To stop new requests, use the pause above. Unsetting the flag alone doesn't stop them.
+- Pending deletions keep running either way, because the worker doesn't check the flag.
+- Rolling the app or worker back to a version before release 2 is safe only while `select count(*) from account_deletions where "completedAt" is null` returns 0. Older app versions don't check for pending deletions and would let a signed-in user back in and recreate a workspace. An older worker doesn't finish deletions. Otherwise, roll forward.
+- Prisma has no down migrations. The table can stay after a code rollback. Railway's pre-deploy command also succeeds on a version that doesn't have the migration file (tested locally). Removing it would be a manual `drop table account_deletions` once no deletion is pending.
+- A completed deletion can't be undone: Supabase deletes the Auth user permanently, and restoring a backup would also undo every other account's changes since then.
+
+### Remaining risks
+
+- A file written by a Storage call that outlives both its request's time limit and the 15-minute wait is found only by the purge-time reconciliation, 30 days later.
+- With the Anthropic SDK's retries off, a review hitting a brief overload waits at least 30 seconds for its next attempt, and gives up after 3 attempts instead of up to 9 sends.
+- `WORKSPACE_NOW_SHARED` can't happen today, since nothing adds members. Any future code that adds or changes memberships must lock the workspace row and refuse while a deletion names it.
+- The status link (`/account-deleted?id=<deletion id>`, offered with a copy button until the deletion completes) works for anyone who has it. The id is a random v4 UUID (`crypto.randomUUID()`, 122 random bits), unrelated to the user or workspace ids. The page shows only whether a deletion was requested, is in progress, or has completed, and the id is accepted nowhere else, so it grants nothing. The page sets `no-referrer`. The link stops working when the record is purged, 30 days after completion.
+- Old access tokens stay cryptographically valid for up to an hour after deletion. Every current path calls `getUser()`, and a unit test or review should keep it that way.
