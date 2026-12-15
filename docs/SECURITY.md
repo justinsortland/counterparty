@@ -314,7 +314,7 @@ Settings → Danger zone deletes the signed-in account, immediately and permanen
    - replaces `users.email` with `<id>@deleted.invalid` and clears `users.name`
    - removes the user's memberships in workspaces others own
    - deletes queued review jobs
-5. The steps below, given 20 seconds. Then the user is signed out everywhere (`signOut({ scope: "global" })`), the session cookies are deleted, and the user goes to `/account-deleted?id=<deletion id>`.
+5. The steps below, given 20 seconds. Then the user is signed out everywhere (`endSessions`, at most 10 seconds), the session cookies are deleted whether or not that worked, and the user goes to `/account-deleted?id=<deletion id>`.
 
 ### The steps
 
@@ -411,22 +411,81 @@ Once the cause is fixed, the next retry picks the deletion up. To retry sooner, 
 
 ### Deployment
 
-Production checks before any release, all read-only:
+The app needs the `account_deletions` table on every signed-in page, with the flag on or off. Merging to `main` deploys Vercel and Railway independently, and only Railway runs migrations (confirmed 2026-12-15):
 
-1. Railway's worker and Vercel's production variables name one project, the one that owns the live database. If they don't, the same-project check refuses every deletion, and requests stay pending.
-2. The production database role can read `auth.users`, `storage.buckets` and `storage.objects`: `select has_table_privilege('auth.users', 'SELECT'), has_table_privilege('storage.buckets', 'SELECT'), has_table_privilege('storage.objects', 'SELECT')`, run as the role in `DATABASE_URL`. Only `SELECT` is needed: files are removed through the Storage API, never with SQL. Without these, the same-project check reports `CONFIG_MISMATCH` before any step, and nothing is deleted.
-3. Which database Vercel preview deployments use. The flag check refuses previews anyway, but previews should not point at production.
-4. **Still to verify: Railway's pre-deploy command** (worker service → Settings → Deploy). On 2026-12-15 Railway's production deployment logs showed "18 migrations found in prisma/migrations" and "No pending migrations to apply", so something in that deployment runs `prisma migrate deploy`. Nothing in this repository does. Find out what runs it, against which database, and whether a failed migration stops the deployment.
+| Railway worker setting | Value |
+|---|---|
+| Pre-deploy command | `npx prisma migrate deploy` |
+| Pre-deploy timeout | none |
+| If the migration fails | Railway's deployment stops and the old worker stays. Vercel isn't affected and deploys anyway |
 
-   Until that is known, assume that merging to `main` applies the migration below from Railway while Vercel deploys on its own schedule. If the app goes live before the table exists, every signed-in page fails. So apply the migration by itself before merging, following [Apply the migration](#4-apply-the-migration). Railway then finds nothing pending, as it does now.
+So the migration and the code must not be merged together. Vercel could go live first, or go live although the migration failed, and every signed-in page would fail. The migration is released by itself instead.
 
-**Release 3a, dormant.** Deploy everything except the Danger Zone, with `ACCOUNT_DELETION_ENABLED` unset:
+**Before anything, all read-only:**
 
-1. Migration `20261214120000_add_account_deletions`. It only adds a table. Older code ignores it.
-2. The worker (Railway). Its log should show `0 deletion(s) pending`.
-3. The app (Vercel). All checks for pending accounts are live, but with the flag unset the Danger Zone stays hidden and the action refuses.
+1. Run the [readiness query](#readiness-query). Every row should match.
+2. Vercel's production variables and Railway's name one project, the one that owns the live database: `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. If they don't, the same-project check refuses every deletion, or the worker can't finish one. The worker uses the service role key to delete Auth users and files.
+3. Vercel preview deployments don't use the production database. The flag check refuses deletions there anyway, but a preview of the code below fails on signed-in pages until the table exists.
+4. On Vercel, "Automatically expose System Environment Variables" is on (Settings → Environment Variables). The flag check needs `VERCEL_ENV`.
+5. `ACCOUNT_DELETION_ENABLED` is not set in any Vercel environment or on Railway.
+6. Railway's watch paths, if any, include `prisma/**`. Otherwise the first release below wouldn't start a deployment.
 
-**Release 3b.** Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, then redeploy production. Vercel applies a variable change only to deployments created after it, so nothing changes until the new deployment is live. Test with a disposable account on the live site, then confirm with the queries above that it completes.
+**Release 1, the table.** A pull request with only the migration and its Prisma model. No code uses them, so it doesn't matter whether Vercel or Railway finishes first.
+
+1. Merge it when no review is running. Use a merge commit, not a squash, so the next pull request contains only the rest.
+2. Railway's pre-deploy log should show 19 migrations and `20261214120000_add_account_deletions` applied, and the worker should start.
+3. Run the readiness query again, with the "after" values, and the [table query](#table-query). **Don't go on until both match.**
+
+If the migration fails, nothing it did is kept, and the live app and worker continue as they were. Prisma records the failure and refuses later deployments until it is resolved. Find the cause, then run `npx prisma migrate resolve --rolled-back 20261214120000_add_account_deletions` as described under [Apply the migration](#4-apply-the-migration), and redeploy the worker.
+
+**Release 2, the code, dormant.** The rest of the branch, with the flag still unset:
+
+1. Merge it when no review is running. Railway reports no pending migrations. The worker's log should show `0 deletion(s) pending`.
+2. All checks for pending accounts are live in the app, but the Danger Zone is hidden and the action refuses. Check sign-in, the dashboard, a review, and Settings.
+3. Leave it like this for a day or so, and look for errors in both logs.
+
+**Release 3, switched on.** Set `ACCOUNT_DELETION_ENABLED=true` for **Production only** on Vercel, then redeploy production. Vercel applies a variable change only to deployments created after it, so nothing changes until the new deployment is live.
+
+1. Create a disposable account with a submission and an uploaded file, and delete it.
+2. Confirm with the queries under [Failures and investigating them](#failures-and-investigating-them) that nothing is left. The record shows `completedAt` after the final sweep, 15 to 20 minutes later.
+3. If the request says deletion isn't available, nothing was changed. `CONFIG_MISMATCH` in the Vercel log means check 2 above failed.
+
+### Readiness query
+
+A single read-only `SELECT`, for the Supabase SQL editor. It shows names and counts, never content. "Before" means before release 1.
+
+```sql
+-- Read only: a single SELECT, changes nothing
+with t as (select c.oid, c.relrowsecurity, c.relowner::regrole::text as owner, c.relacl from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname = 'account_deletions')
+select '01 migrations applied' as check, (select count(*) || '; latest ' || max(migration_name) from _prisma_migrations where finished_at is not null and rolled_back_at is null) as result, 'before: 18; after: 19, latest 20261214120000_add_account_deletions' as expected
+union all select '02 migrations failed or unfinished', coalesce((select string_agg(migration_name, ', ') from _prisma_migrations where finished_at is null and rolled_back_at is null), 'none'), 'none'
+union all select '03 account_deletions table', coalesce((select 'exists; owner ' || owner || '; RLS ' || relrowsecurity::text from t), 'missing'), 'before: missing; after: exists; owner postgres; RLS true'
+union all select '04 data API grants on it', coalesce((select string_agg(distinct coalesce(r.rolname::text, 'PUBLIC') || ':' || a.privilege_type, ', ') from t, aclexplode(t.relacl) a left join pg_roles r on r.oid = a.grantee where a.grantee = 0 or r.rolname in ('anon', 'authenticated')), 'none'), 'none'
+union all select '05 policies and triggers on it', ((select count(*) from pg_policies where schemaname = 'public' and tablename = 'account_deletions') + (select count(*) from pg_trigger g join t on t.oid = g.tgrelid where not g.tgisinternal))::text, '0'
+union all select '06 app role can read auth and storage', (select string_agg(x || '=' || has_table_privilege('postgres', x, 'SELECT')::text, ', ' order by x) from unnest(array['auth.users', 'storage.buckets', 'storage.objects']) x), 'all true'
+union all select '07 tables that would block deleting an Auth user', coalesce((select string_agg(conrelid::regclass::text || '.' || conname, ', ') from pg_constraint where contype = 'f' and confrelid = 'auth.users'::regclass and confdeltype not in ('c', 'n', 'd')), 'none'), 'none'
+union all select '08 foreign keys between app tables', (select count(*)::text from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace), '13'
+union all select '09 artifacts bucket', coalesce((select case when public then 'PUBLIC' else 'private' end from storage.buckets where id = 'artifacts'), 'missing'), 'private'
+union all select '10 workspaces with more than one member', (select count(*)::text from (select 1 from workspace_members group by "workspaceId" having count(*) > 1) s), '0 (their owners cannot delete their account)'
+union all select '11 reviews queued or running', (select count(*)::text from review_jobs where status in ('QUEUED', 'RUNNING')), '0 when deploying'
+union all select '12 app users without an Auth account', (select count(*)::text from users u where not exists (select 1 from auth.users a where a.id::text = u.id)), 'information only'
+union all select '13 uploaded files whose workspace is gone', (select count(*)::text from storage.objects o where o.bucket_id = 'artifacts' and not exists (select 1 from workspaces w where w.id = split_part(o.name, '/', 1))), 'information only'
+union all select '14 last file the worker read from Storage', coalesce((select max("extractedAt")::text from artifact_extractions where status = 'SUCCEEDED'), 'never'), 'recent: shows that the worker''s service role key reaches this project'
+order by 1;
+```
+
+### Table query
+
+Only after release 1, because it fails while the table is missing:
+
+```sql
+-- Read only
+select (select count(*) from account_deletions) as rows,
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'account_deletions') as columns,
+       (select string_agg(indexname, ', ' order by indexname) from pg_indexes where schemaname = 'public' and tablename = 'account_deletions') as indexes;
+```
+
+Expect `0`, `14`, and `account_deletions_completedAt_nextAttemptAt_idx, account_deletions_pkey, account_deletions_userId_key`.
 
 ### Stopping new requests in an emergency
 
@@ -461,8 +520,8 @@ To resume, run `drop trigger account_deletion_requests_paused on public.account_
 
 - To stop new requests, use the pause above. Unsetting the flag alone doesn't stop them.
 - Pending deletions keep running either way, because the worker doesn't check the flag.
-- Rolling the app or worker back to a version before 3a is safe only while `select count(*) from account_deletions where "completedAt" is null` returns 0. Older app versions don't check for pending deletions and would let a signed-in user back in and recreate a workspace. An older worker doesn't finish deletions. Otherwise, roll forward.
-- Prisma has no down migrations. The table can stay after a code rollback. Removing it would be a manual `drop table account_deletions` once no deletion is pending.
+- Rolling the app or worker back to a version before release 2 is safe only while `select count(*) from account_deletions where "completedAt" is null` returns 0. Older app versions don't check for pending deletions and would let a signed-in user back in and recreate a workspace. An older worker doesn't finish deletions. Otherwise, roll forward.
+- Prisma has no down migrations. The table can stay after a code rollback. Railway's pre-deploy command also succeeds on a version that doesn't have the migration file (tested locally). Removing it would be a manual `drop table account_deletions` once no deletion is pending.
 - A completed deletion can't be undone: Supabase deletes the Auth user permanently, and restoring a backup would also undo every other account's changes since then.
 
 ### Remaining risks

@@ -161,7 +161,7 @@ Branch `account-management`. Phases 1 and 2 are implemented and tested locally. 
   - [x] Tests: unit tests, the integration and failure plan in `e2e-local/account-deletion.spec.ts`, permission tests for the new table
   - [x] Docs: `docs/SECURITY.md` (deletion, retention, investigating stuck deletions, deployment and rollback), `docs/ARCHITECTURE.md`, `README.md`
   - [ ] Manual browser QA
-  - [ ] Production read-only checks, then release 3a (migration, worker, app, with the flag unset) and 3b (flag on for Vercel production only), as in `docs/SECURITY.md`
+  - [ ] Production read-only checks, then three releases, as in `docs/SECURITY.md`: the migration alone, the code with the flag unset, then the flag on for Vercel production only
 
 ## Authorization review (2026-12-15)
 
