@@ -33,7 +33,7 @@ describe("landing page", () => {
 
   it("offers a way to get in touch", () => {
     expect(page).toContain("Working on a permit application?");
-    expect(page).toMatch(/href="mailto:jssortland20@gmail\.com\?subject=[^"]+"[^>]*>Contact Justin/);
+    expect(page).toMatch(/href="mailto:justin@counterparty\.build\?subject=[^"]+"[^>]*>Contact Justin/);
   });
 
   it("states its limits", () => {

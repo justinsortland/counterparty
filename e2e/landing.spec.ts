@@ -33,7 +33,7 @@ test("links to coverage, contact, and account pages", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Limits and current coverage" })).toBeInViewport();
   await expect(page.getByRole("link", { name: "Contact Justin" })).toHaveAttribute(
     "href",
-    /^mailto:jssortland20@gmail\.com\?subject=/,
+    /^mailto:justin@counterparty\.build\?subject=/,
   );
   await page.getByRole("link", { name: "Get started" }).click();
   await expect(page.getByRole("heading", { name: "Create an account" })).toBeVisible();

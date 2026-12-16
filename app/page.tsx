@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 };
 
 const WALKTHROUGH_URL = "https://www.youtube.com/watch?v=hC9Pf9LV-sg";
-const CONTACT_URL = `mailto:jssortland20@gmail.com?subject=${encodeURIComponent("Trying Counterparty with my projects")}`;
+const CONTACT_URL = `mailto:justin@counterparty.build?subject=${encodeURIComponent("Trying Counterparty with my projects")}`;
 const GITHUB_URL = "https://github.com/justinsortland/counterparty";
 
 const CONTAINER = "mx-auto w-full max-w-6xl px-5 sm:px-8";
