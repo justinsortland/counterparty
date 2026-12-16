@@ -33,3 +33,11 @@ test("starts keyboard navigation with a skip link", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
 });
+
+test("keeps both hero links on screen at the two-column breakpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await expectNoSidewaysScroll(page);
+  await expect(page.getByRole("link", { name: "Watch Walkthrough" })).toBeInViewport({ ratio: 1 });
+});

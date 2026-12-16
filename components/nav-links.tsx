@@ -1,5 +1,6 @@
 "use client";
 
+import { Files, LayoutDashboard, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -10,6 +11,12 @@ export type NavLink = {
   // Active only on this exact path, not its descendants
   exact?: boolean;
 };
+
+const icons = new Map([
+  ["Dashboard", LayoutDashboard],
+  ["Submissions", Files],
+  ["Settings", Settings],
+]);
 
 const APP_LINKS: NavLink[] = [
   { label: "Dashboard", href: "/dashboard" },
@@ -23,6 +30,7 @@ export function NavLinks({ links = APP_LINKS }: { links?: NavLink[] }) {
   return (
     <nav aria-label="Main" className="flex gap-1 md:flex-col md:gap-0.5">
       {links.map(({ label, href, exact }) => {
+        const Icon = icons.get(label);
         const active = pathname === href || (!exact && pathname.startsWith(href + "/"));
         return (
           <Link
@@ -30,12 +38,13 @@ export function NavLinks({ links = APP_LINKS }: { links?: NavLink[] }) {
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "tap-target rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "tap-target flex items-center gap-2 rounded-md p-2 text-sm md:gap-3 md:px-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "bg-zinc-200/70 font-medium text-zinc-900"
+                ? "bg-blue-50 font-semibold text-primary"
                 : "text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900"
             )}
           >
+            {Icon && <Icon className="hidden size-4 md:block" strokeWidth={1.8} aria-hidden="true" />}
             {label}
           </Link>
         );

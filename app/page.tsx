@@ -1,3 +1,4 @@
+import { Wordmark } from "@/components/wordmark";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { buttonVariants } from "@/lib/button-variants";
@@ -27,7 +28,7 @@ const CONTAINER = "mx-auto w-full max-w-6xl px-5 sm:px-8";
 const SECTION_HEADING = "text-2xl font-semibold tracking-tight text-balance text-zinc-900 sm:text-3xl";
 const TEXT_LINK =
   "tap-target rounded-sm text-zinc-600 underline-offset-4 hover:text-zinc-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const LARGE_BUTTON = "h-11 px-5 text-[0.9375rem]";
+const LARGE_BUTTON = "h-11 px-5 text-[0.9375rem] lg:max-[1152px]:px-2 lg:max-[1152px]:text-sm";
 
 const STEPS = [
   {
@@ -135,16 +136,16 @@ export default function LandingPage() {
       </a>
 
       <header className="border-b border-zinc-200">
-        <div className={`${CONTAINER} flex flex-wrap items-center gap-x-8 sm:h-16 sm:flex-nowrap`}>
+        <div className={`${CONTAINER} flex flex-wrap items-center gap-x-2 md:h-[72px] md:flex-nowrap md:gap-x-7`}>
           <Link
             href="/"
             className="flex h-14 items-center rounded-sm text-base font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Counterparty
+            <Wordmark />
           </Link>
           <nav
             aria-label="Main"
-            className="order-last -mx-5 flex w-[calc(100%+2.5rem)] items-center gap-6 border-t border-zinc-100 px-5 py-2.5 text-sm sm:order-none sm:mx-0 sm:w-auto sm:border-0 sm:p-0"
+            className="order-last -mx-5 flex w-[calc(100%+2.5rem)] items-center gap-6 border-t border-zinc-100 px-5 py-2.5 text-sm md:order-none md:mx-0 md:w-auto md:border-0 md:p-0"
           >
             <a href="#how-it-works" className={TEXT_LINK}>
               How it works
@@ -153,11 +154,11 @@ export default function LandingPage() {
               Interactive Demo
             </Link>
           </nav>
-          <div className="ml-auto flex items-center gap-4 text-sm">
+          <div className="ml-auto flex items-center gap-2 text-sm max-[365px]:text-xs sm:gap-4">
             <AuthLink href="/login" className={TEXT_LINK}>
               Sign in
             </AuthLink>
-            <AuthLink href="/signup" className={cn(buttonVariants({ variant: "outline" }), "bg-white")}>
+            <AuthLink href="/signup" className={cn(buttonVariants({ variant: "outline" }), "bg-white max-[365px]:px-1.5 max-[365px]:text-xs")}>
               Get started
             </AuthLink>
           </div>
@@ -334,7 +335,7 @@ export default function LandingPage() {
         <div
           className={`${CONTAINER} flex flex-col gap-4 py-6 text-sm sm:flex-row sm:items-center sm:justify-between`}
         >
-          <span className="font-semibold tracking-tight">Counterparty</span>
+          <Wordmark />
           <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-3">
             <Link href="/demo" className={TEXT_LINK}>
               Interactive demo
