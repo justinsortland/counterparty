@@ -15,7 +15,8 @@ const footer = page.slice(page.indexOf("<footer"));
 describe("landing page", () => {
   it("leads with the headline and the demo", () => {
     expect(page.match(/<h1/g)).toHaveLength(1);
-    expect(page).toContain("Catch permit issues before you submit.");
+    const headline = page.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<[^>]*>/g, "");
+    expect(headline).toBe("Catch permit issues before you submit.");
     expect(page).toContain("No account required. Explore with sample data.");
     expect(page.match(/href="\/demo"[^>]*>Explore Interactive Demo/g)).toHaveLength(2);
     expect(page).toContain("https://www.youtube.com/watch?v=hC9Pf9LV-sg");

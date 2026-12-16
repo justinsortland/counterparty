@@ -3,15 +3,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { buttonVariants } from "@/lib/button-variants";
 import { cn } from "@/lib/utils";
-import { ProductShot } from "./_landing/product-shot";
-import compareNarrow from "./_landing/images/compare-narrow.png";
-import compareWide from "./_landing/images/compare-wide.png";
-import coverageNarrow from "./_landing/images/coverage-narrow.png";
-import coverageWide from "./_landing/images/coverage-wide.png";
-import issuesNarrow from "./_landing/images/issues-narrow.png";
-import issuesWide from "./_landing/images/issues-wide.png";
-import reportNarrow from "./_landing/images/report-narrow.png";
-import reportWide from "./_landing/images/report-wide.png";
+import { PlanChange } from "./_landing/plan-change";
+import { ProductTour } from "./_landing/product-tour";
 
 // Static on purpose. middleware.ts sends signed-in visitors to /dashboard, so
 // this page never needs to know who is looking at it.
@@ -48,36 +41,12 @@ const STEPS = [
   },
 ];
 
-const FEATURES = [
-  {
-    title: "Know what to fix first",
-    body: "Issues are marked critical, major, or minor, and the next steps are listed in that order. Each finding shows the part of your application it came from.",
-    wide: issuesWide,
-    narrow: issuesNarrow,
-    alt: "A review of an electrical panel upgrade, marked Likely Reject, with one critical, one major, and one minor issue. Three recommended next steps are listed, most severe first.",
-  },
-  {
-    title: "Find missing documents early",
-    body: "Counterparty compares the files you attach and label with a typical document list for your project type, so you can see what still needs to be added.",
-    wide: coverageWide,
-    narrow: coverageNarrow,
-    alt: "The expected documents for a new home. The architectural plan set and grading plan are checked off, and four other documents are not.",
-  },
-  {
-    title: "Share a clear report",
-    body: "Print the latest review or save it as a PDF, with the summary, issues, missing documents, and next steps in one place for your client or project team.",
-    wide: reportWide,
-    narrow: reportNarrow,
-    alt: "A printable permit review report for a new home, with a summary followed by issues grouped by severity.",
-  },
-];
-
 const AUDIENCES = [
-  { who: "Contractors", benefit: "Find gaps before the application reaches the permit counter." },
-  { who: "Architects", benefit: "Check that a revision addressed the last round of issues." },
-  { who: "Permit expediters", benefit: "Keep open issues across projects in one place." },
-  { who: "ADU builders", benefit: "Use a document list written for ADU permits." },
-  { who: "Homeowners", benefit: "See what is missing and what to do next." },
+  { who: "Contractors", href: "/demo/submissions/harbor-panel-upgrade", benefit: "Find gaps before the application reaches the permit counter." },
+  { who: "Architects", href: "/demo/submissions/maple-street-adu/compare?from=1&to=2", benefit: "Check that a revision addressed the last round of issues." },
+  { who: "Permit expediters", href: "/demo/submissions/ridgeview-new-home/report", benefit: "Keep open issues across projects in one place." },
+  { who: "ADU builders", href: "/demo/submissions/maple-street-adu", benefit: "Use a document list written for ADU permits." },
+  { who: "Homeowners", href: "/demo/submissions/juniper-kitchen-remodel", benefit: "See what is missing and what to do next." },
 ];
 
 const METHOD = [
@@ -147,8 +116,8 @@ export default function LandingPage() {
             aria-label="Main"
             className="order-last -mx-5 flex w-[calc(100%+2.5rem)] items-center gap-6 border-t border-zinc-100 px-5 py-2.5 text-sm md:order-none md:mx-0 md:w-auto md:border-0 md:p-0"
           >
-            <a href="#how-it-works" className={TEXT_LINK}>
-              How it works
+            <a href="#product" className={TEXT_LINK}>
+              Product tour
             </a>
             <Link href="/demo" className={TEXT_LINK}>
               Interactive Demo
@@ -166,15 +135,15 @@ export default function LandingPage() {
       </header>
 
       <main id="main">
-        <section className={`${CONTAINER} pt-10 pb-10 sm:pt-16 sm:pb-20`}>
-          <div className="grid gap-x-12 gap-y-6 lg:grid-cols-12">
-            <h1 className="text-[2.5rem] leading-[1.08] font-semibold tracking-[-0.03em] text-balance sm:text-6xl sm:leading-[1.04] lg:col-span-7">
-              Catch permit issues before you submit.
+        <section className={`${CONTAINER} pt-7 pb-10 sm:pt-12 sm:pb-16`}>
+          <div className="grid items-center gap-x-8 gap-y-5 lg:grid-cols-12">
+            <h1 className="text-[clamp(1.875rem,10vw,3.75rem)] leading-[1.04] font-[660] tracking-[-0.056em] text-balance text-[#121b32] lg:col-span-7 lg:text-[clamp(3.5rem,5.5vw,4.25rem)]">
+              Catch permit issues <span className="block text-primary">before you submit.</span>
             </h1>
-            <div className="lg:col-span-5 lg:pt-2">
+            <div className="lg:col-span-5">
               <p className="max-w-xl text-base leading-relaxed text-zinc-600 sm:text-lg">
-                Review residential permit applications, identify missing documents, and track issues
-                across revisions with AI-assisted document analysis.
+                Use AI to spot missing documents and conflicting details in residential permit plans.
+                Compare revisions to see what changed.
               </p>
               <div className="mt-6 flex flex-col gap-3 sm:flex-row">
                 <DemoLink />
@@ -199,19 +168,17 @@ export default function LandingPage() {
               </p>
             </div>
           </div>
-          <div className="mt-8 sm:mt-10">
-            <ProductShot
-              wide={compareWide}
-              narrow={compareNarrow}
-              alt="Counterparty comparing two reviews of a backyard ADU. Revision 1 is marked Likely Reject and revision 2 Conditional, with 2 issues resolved, 2 still open, and 1 new. The critical setback issue is no longer reported: the first site plan showed 3 ft to the rear property line, and the revised plan shows 4 ft 6 in."
-              sizes="(min-width: 1152px) 1088px, 100vw"
-              eager
-              className="shadow-[0_12px_40px_-16px_rgb(24_24_27/0.18)]"
-            />
-            <p className="mt-3 text-sm text-zinc-600">
-              A sample ADU application, before and after the owner revised the site plan.
-            </p>
+          <div className="mt-8 sm:mt-12">
+            <PlanChange />
           </div>
+        </section>
+
+        <section id="product" aria-labelledby="tour-title" className={`${CONTAINER} scroll-mt-6 pb-10 sm:pb-16`}>
+          <h2 id="tour-title" className={SECTION_HEADING}>From missing files to a shareable report.</h2>
+          <p className="mt-3 mb-6 text-sm text-zinc-600">
+            Select a screenshot to enlarge it, or open a fictional project in the interactive demo.
+          </p>
+          <ProductTour />
         </section>
 
         <section id="how-it-works" className="scroll-mt-4 border-y border-zinc-200 bg-background">
@@ -231,42 +198,15 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section aria-labelledby="product" className={`${CONTAINER} py-10 sm:py-20`}>
-          <h2 id="product" className={`${SECTION_HEADING} max-w-2xl`}>
-            A clear list of what is wrong and what is missing.
-          </h2>
-          <p className="mt-3 text-sm text-zinc-600">
-            Screens are from the interactive demo. Projects and reviews are fictional samples.
-          </p>
-          <div className="mt-8 space-y-10 sm:mt-12 sm:space-y-20">
-            {FEATURES.map(({ title, body, wide, narrow, alt }, i) => (
-              <div key={title} className="grid items-center gap-x-16 gap-y-4 lg:grid-cols-12">
-                <div className={cn("lg:col-span-5", i % 2 === 1 && "lg:order-last")}>
-                  <h3 className="text-xl font-semibold tracking-tight">{title}</h3>
-                  <p className="mt-2.5 max-w-lg text-base leading-relaxed text-zinc-600">{body}</p>
-                </div>
-                <div className="lg:col-span-7">
-                  <ProductShot
-                    wide={wide}
-                    narrow={narrow}
-                    alt={alt}
-                    sizes="(min-width: 1152px) 608px, (min-width: 1024px) 55vw, 100vw"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
         <section aria-labelledby="audience" className="border-t border-zinc-200">
           <div className={`${CONTAINER} py-9 sm:py-16`}>
             <h2 id="audience" className="text-xl font-semibold tracking-tight">
-              For the people who prepare the application
+              Explore a sample for your role
             </h2>
             <dl className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-5">
-              {AUDIENCES.map(({ who, benefit }) => (
+              {AUDIENCES.map(({ who, benefit, href }) => (
                 <div key={who}>
-                  <dt className="text-[0.9375rem] font-medium">{who}</dt>
+                  <dt className="text-[0.9375rem] font-semibold"><Link prefetch={false} className="tap-target text-primary hover:underline" href={href}>{who} →</Link></dt>
                   <dd className="mt-0.5 text-[0.9375rem] leading-relaxed text-zinc-600">{benefit}</dd>
                 </div>
               ))}
