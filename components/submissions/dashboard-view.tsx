@@ -1,3 +1,4 @@
+import { CircleAlert, Files, FilePenLine } from "lucide-react";
 import Link from "next/link";
 import { SeverityCounts, VerdictBadge } from "./badges";
 import type { IssueSeverity, PermitType, ReviewVerdict, SubmissionStatus } from "@prisma/client";
@@ -55,6 +56,7 @@ function StatCard({
   value: number;
   alert?: "amber" | "red";
 }) {
+  const Icon = alert === "red" ? CircleAlert : alert === "amber" ? FilePenLine : Files;
   const valueColor =
     alert && value > 0
       ? alert === "red"
@@ -63,8 +65,11 @@ function StatCard({
       : "text-zinc-900";
   return (
     <div className="rounded-lg border border-zinc-200 bg-white px-3 py-3 sm:px-5 sm:py-4">
-      <p className={`text-2xl font-semibold tabular-nums ${valueColor}`}>{value}</p>
-      <p className="mt-0.5 text-xs text-zinc-600 sm:text-sm">{label}</p>
+      <div className="flex items-center justify-between">
+        <p className={`text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl ${valueColor}`}>{value}</p>
+        <Icon aria-hidden="true" strokeWidth={1.7} className={`hidden size-5 sm:block ${alert ? valueColor : "text-primary"}`} />
+      </div>
+      <p className="mt-1 text-xs font-medium text-zinc-600 sm:text-sm">{label}</p>
     </div>
   );
 }
@@ -80,11 +85,11 @@ function SectionHeader({
 }) {
   return (
     <div className="mb-3 flex items-center justify-between">
-      <h2 className="text-sm font-medium text-zinc-700">{title}</h2>
+      <h2 className="text-base font-semibold tracking-tight text-zinc-900">{title}</h2>
       {href && linkLabel && (
         <Link
           href={href}
-          className="tap-target text-xs text-zinc-600 hover:text-zinc-900 hover:underline underline-offset-4"
+          className="tap-target text-sm font-medium text-primary hover:text-zinc-900 hover:underline underline-offset-4"
         >
           {linkLabel} →
         </Link>
@@ -122,7 +127,7 @@ export function DashboardView({
     <div className="px-4 py-6 sm:p-8">
       {/* Header */}
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-zinc-900">Dashboard</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-[#121b32] sm:text-2xl">Dashboard</h1>
         {headerAction}
       </div>
 

@@ -15,7 +15,8 @@ const footer = page.slice(page.indexOf("<footer"));
 describe("landing page", () => {
   it("leads with the headline and the demo", () => {
     expect(page.match(/<h1/g)).toHaveLength(1);
-    expect(page).toContain("Catch permit issues before you submit.");
+    const headline = page.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<[^>]*>/g, "");
+    expect(headline).toBe("Catch permit issues before you submit.");
     expect(page).toContain("No account required. Explore with sample data.");
     expect(page.match(/href="\/demo"[^>]*>Explore Interactive Demo/g)).toHaveLength(2);
     expect(page).toContain("https://www.youtube.com/watch?v=hC9Pf9LV-sg");
@@ -32,7 +33,7 @@ describe("landing page", () => {
 
   it("offers a way to get in touch", () => {
     expect(page).toContain("Working on a permit application?");
-    expect(page).toMatch(/href="mailto:jssortland20@gmail\.com\?subject=[^"]+"[^>]*>Contact Justin/);
+    expect(page).toMatch(/href="mailto:justin@counterparty\.build\?subject=[^"]+"[^>]*>Contact Justin/);
   });
 
   it("states its limits", () => {

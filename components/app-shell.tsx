@@ -1,3 +1,4 @@
+import { Wordmark } from "@/components/wordmark";
 import { NavLinks } from "@/components/nav-links";
 import type { NavLink } from "@/components/nav-links";
 
@@ -22,13 +23,11 @@ export function AppShell({
       </a>
 
       <header className="flex shrink-0 flex-wrap items-center border-b border-zinc-200 bg-sidebar px-4 md:w-[220px] md:flex-col md:flex-nowrap md:items-stretch md:border-r md:border-b-0 md:px-0 print:hidden">
-        <div className="flex h-14 items-center md:border-b md:border-zinc-100 md:px-4">
-          <span className="text-sm font-semibold tracking-tight text-zinc-900">
-            Counterparty
-          </span>
+        <div className="flex h-14 items-center md:h-16 md:border-b md:border-zinc-100 md:px-4">
+          <Wordmark />
         </div>
 
-        <div className="order-last -mx-4 w-[calc(100%+2rem)] border-t border-zinc-200 px-2 py-1 md:order-none md:mx-0 md:w-auto md:flex-1 md:overflow-y-auto md:border-0 md:py-3">
+        <div className="order-last -mx-4 w-[calc(100%+2rem)] border-t border-zinc-200 px-2 py-1 md:order-none md:mx-0 md:w-auto md:flex-1 md:overflow-y-auto md:border-0 md:py-4">
           <NavLinks links={navLinks} />
         </div>
 
